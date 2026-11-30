@@ -75,7 +75,7 @@ final class PricingModel {
     @ObservationIgnored private var watchID = UUID()
     @ObservationIgnored private var sweepID = UUID()
     private static let currencyKey = "priceDisplayCurrency"
-    private let persistsCurrency = !CommandLine.arguments.contains("--synthetic")
+    private let persistsCurrency = !isSyntheticLaunch
     private var preferredCurrency = "USD"
 
     init() {

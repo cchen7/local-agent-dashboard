@@ -46,6 +46,7 @@ struct LoginItemRegistration: Sendable {
     }, register: { try SMAppService.mainApp.register() },
     unregister: { try SMAppService.mainApp.unregister() })
 
+    #if AGENTDASH_SYNTHETIC_ONLY
     /// App smoke tests get an in-memory service and never write OS login items.
     static let synthetic: Self = {
         let fixture = LoginItemFixture()
@@ -53,11 +54,14 @@ struct LoginItemRegistration: Sendable {
                      register: { fixture.status.withLock { $0 = .requiresApproval } },
                      unregister: { fixture.status.withLock { $0 = .notRegistered } })
     }()
+    #endif
 }
 
+#if AGENTDASH_SYNTHETIC_ONLY
 private final class LoginItemFixture: Sendable {
     let status = Mutex<LoginItemStatus>(.notRegistered)
 }
+#endif
 
 struct LaunchAtLoginControls: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -65,8 +69,11 @@ struct LaunchAtLoginControls: View {
     @State private var changing = false
     @State private var failed = false
     @State private var revision = 0
-    private let registration = CommandLine.arguments.contains("--synthetic")
-        ? LoginItemRegistration.synthetic : .native
+    #if AGENTDASH_SYNTHETIC_ONLY
+    private let registration = isSyntheticLaunch ? LoginItemRegistration.synthetic : .native
+    #else
+    private let registration = LoginItemRegistration.native
+    #endif
 
     var body: some View {
         Section {

@@ -60,13 +60,17 @@ final class DashboardModel {
 
     init() {
         let prefix: String?
-        if CommandLine.arguments.contains("--synthetic") {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if isSyntheticLaunch {
             // Opt-in relaunch tests own only their exact UUID namespace.
             prefix = ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_PRESENTATION_ID"]
                 .flatMap(UUID.init(uuidString:)).map { "syntheticPresentation.\($0.uuidString)." }
         } else {
             prefix = ""
         }
+        #else
+        prefix = ""
+        #endif
         presentationPrefix = prefix
         clockFormat = prefix.flatMap { UserDefaults.standard.string(forKey: $0 + "clockFormat") }
             .flatMap(DashboardClockFormat.init(rawValue:)) ?? .system
@@ -129,11 +133,13 @@ final class DashboardModel {
     private(set) var statusThresholds = StatusInferenceThresholds.default
     private(set) var savingStatusThresholds = false
     private static let statusPreferenceKey = "statusInferenceThresholdsSeconds"
-    private var synthetic: Bool { CommandLine.arguments.contains("--synthetic") }
+    private var synthetic: Bool { isSyntheticLaunch }
+    #if AGENTDASH_SYNTHETIC_ONLY
     nonisolated static var syntheticActivity: Bool {
-        CommandLine.arguments.contains("--synthetic") &&
+        isSyntheticLaunch &&
             ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ACTIVITY"] == "1"
     }
+    #endif
     private(set) var store: AgentStore?
     var usageStore: AgentStore? { store }
     private(set) var searchField = SearchFieldQuery()
@@ -218,7 +224,7 @@ final class DashboardModel {
         do {
             let result = try await Task.detached {
                 let directory: URL
-                let synthetic = CommandLine.arguments.contains("--synthetic")
+                let synthetic = isSyntheticLaunch
                 #if AGENTDASH_SYNTHETIC_ONLY
                 let startup = try SyntheticStartupFixture.request()
                 let live = try SyntheticLiveUpdateFixture.request()
@@ -257,13 +263,9 @@ final class DashboardModel {
                     throw StoreError.invalidLocation
                 }
                 #else
-                if synthetic {
-                    directory = FileManager.default.temporaryDirectory.appendingPathComponent("AgentDashboard-\(UUID().uuidString)")
-                } else {
-                    directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                            appropriateFor: nil, create: true)
-                        .appendingPathComponent("AgentDashboard", isDirectory: true)
-                }
+                directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                        appropriateFor: nil, create: true)
+                    .appendingPathComponent("AgentDashboard", isDirectory: true)
                 #endif
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let store = try AgentStore(databaseURL: directory.appendingPathComponent("index.sqlite"))
@@ -304,8 +306,12 @@ final class DashboardModel {
                 if let resources, resources.mode == .prepare { try await resources.seed(store) }
                 #endif
                 let needsOnboarding = try store.needsSourceOnboarding()
+                #if AGENTDASH_SYNTHETIC_ONLY
                 let onboarding = synthetic ? CommandLine.arguments.contains("--synthetic-onboarding") && needsOnboarding
                                            : needsOnboarding
+                #else
+                let onboarding = needsOnboarding
+                #endif
                 let retention = try store.archiveRetention()
                 if retention != .forever {
                     _ = try store.expireArchivedSessions(now: Self.archiveNow(), hostHome: home)
@@ -315,12 +321,12 @@ final class DashboardModel {
                         try store.sessionExclusionPatterns(), try store.indexThinkingBlocksEnabled(), retention,
                         try store.toolOutputArchiveLimit(), try store.sourceIDsResumingIndexing())
             }.value
-            if CommandLine.arguments.contains("--synthetic"),
+            #if AGENTDASH_SYNTHETIC_ONLY
+            if synthetic,
                let query = ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_SEARCH_QUERY"],
                query.utf8.count <= 512 {
                 replaceSearchQuery(query)
             }
-            #if AGENTDASH_SYNTHETIC_ONLY
             if SyntheticResourceFixture.current?.mode == .usage || SyntheticUsagePeriod.measuring || SyntheticRepricing.measuring { page = .tokens }
             #endif
             store = result.0
@@ -343,7 +349,14 @@ final class DashboardModel {
                ModelContextWindow.areValid(rules) {
                 contextWindowRules = rules
             }
-            if !synthetic || ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_TOPICS"] == "1" {
+            #if AGENTDASH_SYNTHETIC_ONLY
+            let runsTopics = !synthetic || ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_TOPICS"] == "1"
+            let runsStatus = !synthetic || Self.syntheticActivity || CommandLine.arguments.contains("--synthetic-status")
+            #else
+            let runsTopics = true
+            let runsStatus = true
+            #endif
+            if runsTopics {
                 let store = result.0
                 // SyntheticQA keeps a short wait so UI checks still observe topics promptly.
                 let delay: Duration = synthetic ? .seconds(1) : .seconds(30)
@@ -353,7 +366,7 @@ final class DashboardModel {
                     }
                 }
             }
-            if !synthetic || Self.syntheticActivity || CommandLine.arguments.contains("--synthetic-status") {
+            if runsStatus {
                 statusThresholds = loadStatusThresholds()
                 let initial = statusThresholds
                 let pipeline = SessionStatusPipeline(store: result.0)
