@@ -1143,7 +1143,6 @@ without a chart; a second round under heavier load was not reliable. NFR-5
 covers Token Usage periods, not Projects; making the Projects period switch
 fast at this scale is separate work.
 
-
 ## DEV-114 — Keep archive compression in the writer (NFR-3, DEV-108)
 
 DEV-108 named moving LZFSE out of the single writer as the largest
@@ -1171,8 +1170,8 @@ statuses, tool actions, per-minute usage over the last 24 hours and one
 Codex limit reading. Nothing is derived from real sessions. Times are
 relative to the launch minute and the jitter is seeded, so captures differ
 only in clock labels and in how usage falls into the chart's 5-minute
-buckets; totals are the same. Usage is quoted with the bundled price table and uses
-only priced models, so no unpriced or missing-rate notes appear. Sources use
+buckets; totals are the same. Usage is quoted with the bundled price table
+and uses only priced models, so no unpriced or missing-rate notes appear. Sources use
 the default roots under the synthetic home, so sessions group by project
 across agents. `ReadmeShowcaseTests` captures Sessions search, Token Usage
 and Projects in English and Simplified Chinese at 1120×720 in dark
