@@ -1112,6 +1112,6 @@ sources and the general pasteboard. The app target builds without
 whole-module optimization, so another file's constant does not remove a
 branch. Before this change, a normal build could get the flag only as the
 executable name (`argv[0]`). It passed the entry check and opened a
-temporary index; it now opens the normal index. Every other launch is
-unchanged.
+temporary index; it now runs as an ordinary launch, with the normal index,
+preferences, sources and price table. Every other launch is unchanged.
 
