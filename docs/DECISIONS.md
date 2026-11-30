@@ -1078,3 +1078,15 @@ inserts, updates or deletes only the differing terms. Document frequency
 follows term presence through the same insert and delete triggers, so the
 stored ledger and frequencies are identical to a full replacement.
 
+## DEV-111 — Refresh topics at most once per wait (SPEC §7 step 5, §10.2)
+
+Topic refresh ran as soon as any session had queued work, so a long live
+session re-read all of its messages after every committed import batch
+(about 10% CPU over 10 minutes in the 0.1.2 measurement). The pipeline now
+waits 30 s after queued work appears, as SPEC §7 step 5 asks, and then
+refreshes everything queued by then. A busy session refreshes once per wait
+instead of once per batch, and its labels are at most one wait behind.
+Queued work stays in `topic_jobs`, so quitting during the wait loses
+nothing. SyntheticQA waits 1 s so UI checks still see topics promptly;
+package tests pass an explicit delay.
+

@@ -5,16 +5,24 @@ import ADStore
 public actor TopicIndexPipeline {
     private let store: AgentStore
     private let scoring: IndexTopicScoring
+    private let delay: Duration
 
-    public init(store: AgentStore) throws {
+    /// SPEC §7 step 5: keywords refresh 30 s after new events (DEV-111).
+    public init(store: AgentStore, delay: Duration = .seconds(30)) throws {
         self.store = store
+        self.delay = delay
         scoring = try LocalIndexMaintenance.topicScoring()
     }
 
+    /// After queued work appears, wait once and then refresh everything queued
+    /// by then. A busy session refreshes at most once per delay instead of
+    /// after every committed batch, and never waits longer than one delay.
     public func run() async throws {
         for try await revision in store.topicWorkUpdates() {
             try Task.checkCancellation()
-            if revision != nil { try refresh() }
+            guard revision != nil else { continue }
+            if delay > .zero { try await Task.sleep(for: delay) }
+            try refresh()
         }
     }
 
