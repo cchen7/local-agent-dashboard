@@ -345,8 +345,12 @@ final class DashboardModel {
             }
             if !synthetic || ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_TOPICS"] == "1" {
                 let store = result.0
+                // SyntheticQA keeps a short wait so UI checks still observe topics promptly.
+                let delay: Duration = synthetic ? .seconds(1) : .seconds(30)
                 topicsTask = Task(priority: .utility) {
-                    if let pipeline = try? TopicIndexPipeline(store: store) { try? await pipeline.run() }
+                    if let pipeline = try? TopicIndexPipeline(store: store, delay: delay) {
+                        try? await pipeline.run()
+                    }
                 }
             }
             if !synthetic || Self.syntheticActivity || CommandLine.arguments.contains("--synthetic-status") {

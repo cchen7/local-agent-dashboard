@@ -23,13 +23,13 @@ enum TopicRanking {
         WHERE f.role IS NOT 'prompt_history'
         """
 
-    /// nil means legacy labels have not yet been replaced. A pending refresh
-    /// of a computed document is different: hide stale labels until ready.
+    /// nil means legacy labels have not yet been replaced. While newer work
+    /// waits for the next refresh (DEV-111), the last computed labels stay;
+    /// privacy changes clear the ledger instead, and every label still needs
+    /// literal search proof in this snapshot.
     static func sessionTopics(_ id: Int64, db: Database) throws -> [String]? {
         guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM topic_documents WHERE session_id=?)",
                                arguments: [id]) == true else { return nil }
-        if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM topic_jobs WHERE session_id=?)",
-                             arguments: [id]) == true { return [] }
         let candidates = try String.fetchAll(db, sql: """
             WITH corpus AS (\(corpus))
             SELECT t.term FROM topic_term_counts t JOIN term_df d ON d.term=t.term CROSS JOIN corpus
@@ -46,7 +46,6 @@ enum TopicRanking {
             WITH corpus AS (\(corpus)), project_counts AS (
                 SELECT t.term,sum(t.count) AS weighted FROM json_each(?) member
                 JOIN topic_term_counts t ON t.session_id=member.value
-                WHERE NOT EXISTS (SELECT 1 FROM topic_jobs j WHERE j.session_id=t.session_id)
                 GROUP BY t.term
             )
             SELECT p.term FROM project_counts p JOIN term_df d ON d.term=p.term CROSS JOIN corpus

@@ -1078,3 +1078,24 @@ inserts, updates or deletes only the differing terms. Document frequency
 follows term presence through the same insert and delete triggers, so the
 stored ledger and frequencies are identical to a full replacement.
 
+## DEV-111 — Wait 30 s before refreshing topics (SPEC §7 step 5, §10.2)
+
+Topic refresh ran as soon as any session had queued work, so a long live
+session re-read all of its messages after every committed import batch
+(about 10% CPU over 10 minutes in the 0.1.2 measurement). The pipeline now
+waits 30 s after queued work appears, as SPEC §7 step 5 asks, and then
+refreshes everything queued by then. A busy session refreshes about once per
+wait instead of once per batch; work that lands while a refresh runs is read
+in that same refresh. Queued work stays in `topic_jobs`, so quitting during
+the wait loses nothing. SyntheticQA waits 1 s so UI checks still see topics
+promptly; package tests pass an explicit delay.
+
+Refines DEV-076: while newer work waits, a session and its projects keep
+their last computed labels instead of showing none, so a live session's
+labels trail its newest messages by about one wait. Turning on index
+redaction still clears every computed label at once, an exclusion deletes
+the session with its counts, and each shown label still needs literal search
+proof in the current snapshot. Two cases can now trail by up to one wait:
+with index redaction off, a value the topic masker recognizes as a secret
+only after a later fragment of the same message arrives; and a session whose
+file became prompt history, which shows no labels once refreshed.

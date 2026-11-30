@@ -16,7 +16,7 @@ func liveTopicsFollowNormalIngestAndPrivacy() async throws {
         box.text(key, "two", "syntheticsecretpart\norbital inspection", seq: 2),
         box.text(key, "prompt", "信号追踪", seq: 3, kind: .user),
     ])
-    let pipeline = try TopicIndexPipeline(store: box.store)
+    let pipeline = try TopicIndexPipeline(store: box.store, delay: .zero)
     let worker = Task { try await pipeline.run() }
     defer { worker.cancel() }
 
@@ -55,7 +55,7 @@ func liveProjectTopicsDoNotMixWorkspaces() async throws {
         box.text(b, "b", "orbital", seq: 1, kind: .user),
         box.text(c, "c", "outsideterm", seq: 1, kind: .user),
     ])
-    let pipeline = try TopicIndexPipeline(store: box.store)
+    let pipeline = try TopicIndexPipeline(store: box.store, delay: .zero)
     _ = try await pipeline.refresh()
     var projects = box.store.indexedProjectUpdates().makeAsyncIterator()
     let catalog = try #require(try await projects.next())
@@ -92,12 +92,66 @@ func liveTopicCorpusMasksStructuredValues() async throws {
         .session(box.session(key)),
         box.text(key, "json", #"{"API_TOKEN":"aaastructuredsecret","operation":"orbital"}"#, seq: 1, kind: .user),
     ])
-    let pipeline = try TopicIndexPipeline(store: box.store)
+    let pipeline = try TopicIndexPipeline(store: box.store, delay: .zero)
     _ = try await pipeline.refresh()
     var overview = box.store.sessionOverviewUpdates(in: key).makeAsyncIterator()
     let result = try #require(try await overview.next() ?? nil)
     #expect(result.topics.contains("orbital"))
     #expect(!result.topics.contains("aaastructuredsecret"))
+}
+
+@Test("§7 step 5 / DEV-111: a burst of writes waits once and refreshes together", .timeLimit(.minutes(1)))
+func topicRefreshWaitsOnceForABurst() async throws {
+    let box = try LiveTopicFixture()
+    defer { box.remove() }
+    let key = box.key("burst")
+    try box.store.write([.session(box.session(key)), box.text(key, "one", "orbital inspection", seq: 1)])
+    let pipeline = try TopicIndexPipeline(store: box.store, delay: .seconds(3))
+    let worker = Task { try await pipeline.run() }
+    defer { worker.cancel() }
+
+    try await Task.sleep(for: .milliseconds(300))
+    try box.store.write([box.text(key, "two", "harmonic resonance", seq: 2, kind: .user)])
+    try await Task.sleep(for: .milliseconds(300))
+    // 600 ms after the first write nothing is shown yet; refreshing per write
+    // would already show both labels here.
+    var values = box.store.sessionOverviewUpdates(in: key).makeAsyncIterator()
+    var topics = try await values.next().flatMap { $0 }?.topics ?? []
+    #expect(topics.isEmpty)
+    while !(topics.contains("orbital") && topics.contains("harmonic")) {
+        guard let next = try await values.next() else { break }
+        topics = next?.topics ?? []
+    }
+    #expect(topics.contains("orbital") && topics.contains("harmonic"))
+}
+
+@Test("DEV-111: session and project labels stay visible while newer work waits", .timeLimit(.minutes(1)))
+func topicLabelsSurviveQueuedWork() async throws {
+    let box = try LiveTopicFixture()
+    defer { box.remove() }
+    let key = box.key("queued")
+    try box.store.write([.session(box.session(key)), box.text(key, "one", "orbital inspection", seq: 1, kind: .user)])
+    let pipeline = try TopicIndexPipeline(store: box.store, delay: .zero)
+    _ = try await pipeline.refresh()
+    var projects = box.store.indexedProjectUpdates().makeAsyncIterator()
+    let project = try #require(try await projects.next()?.first { $0.path == "/synthetic/shared" })
+
+    // The new message queues a refresh; until it runs, the last labels remain.
+    try box.store.write([box.text(key, "two", "harmonic resonance", seq: 2, kind: .user)])
+    var overview = box.store.sessionOverviewUpdates(in: key).makeAsyncIterator()
+    let queued = try #require(try await overview.next() ?? nil)
+    #expect(queued.topics.contains("orbital") && !queued.topics.contains("harmonic"))
+    var projectTopics = box.store.indexedProjectTopicUpdates(project.pinTarget).makeAsyncIterator()
+    let queuedProject = try #require(try await projectTopics.next())
+    #expect(queuedProject.contains("orbital") && !queuedProject.contains("harmonic"))
+
+    #expect(try await pipeline.refresh() == 1)
+    var topics = queued.topics
+    while !topics.contains("harmonic") {
+        guard let next = try await overview.next() else { break }
+        topics = next?.topics ?? []
+    }
+    #expect(topics.contains("orbital") && topics.contains("harmonic"))
 }
 
 private struct LiveTopicFixture {
