@@ -9,6 +9,13 @@ import Foundation
 extension DashboardModel {
     nonisolated static func installSyntheticFixtures(in directory: URL, store: AgentStore,
                                                               previewUsage: Bool) throws {
+        if SyntheticShowcase.requested {
+            // DEV-115: invented README data replaces the other preview fixtures.
+            // "/synthetic" is the synthetic launch's home, as in load().
+            try SyntheticShowcase.seed(store, home: "/synthetic",
+                                       priceTable: Bundle.main.url(forResource: "pricing", withExtension: "json"))
+            return
+        }
         let args = CommandLine.arguments
         let env = ProcessInfo.processInfo.environment
         if previewUsage { try prepareUsageFixture(in: directory, store: store) }

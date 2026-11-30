@@ -1160,3 +1160,20 @@ writer (14.7% of its time before, 0% after), yet the writer stayed 94–96%
 busy; the cause was not isolated. The prototype added a second encoding
 path for no measured gain, so it was not adopted. Compression stays in the
 writer.
+
+## DEV-115 — Capture README screenshots from invented showcase data (§15.4, DEV-107)
+
+README screenshots come from `--synthetic-showcase`, a launch mode of the
+SyntheticQA bundle only; Debug and Release compile none of it (DEV-107). It
+seeds 13 invented sessions from Claude Code, Codex and Copilot CLI in five
+projects under `/Users/demo/Projects`, in English and Chinese, with mixed
+statuses, tool actions, per-minute usage over the last 24 hours and one
+Codex limit reading. Nothing is derived from real sessions. Times are
+relative to the launch minute and the jitter is seeded, so captures differ
+only in clock labels. Usage is quoted with the bundled price table and uses
+only priced models, so no unpriced or missing-rate notes appear. Sources use
+the default roots under the synthetic home, so sessions group by project
+across agents. `ReadmeShowcaseTests` captures Sessions search, Token Usage
+and Projects in English and Simplified Chinese at 1120×720 in dark
+appearance. It is opt-in (`AGENTDASH_README_CAPTURE=1`), so routine UI runs
+do not produce README images.
