@@ -1170,10 +1170,11 @@ projects under `/Users/demo/Projects`, in English and Chinese, with mixed
 statuses, tool actions, per-minute usage over the last 24 hours and one
 Codex limit reading. Nothing is derived from real sessions. Times are
 relative to the launch minute and the jitter is seeded, so captures differ
-only in clock labels. Usage is quoted with the bundled price table and uses
+only in clock labels and in how usage falls into the chart's 5-minute
+buckets; totals are the same. Usage is quoted with the bundled price table and uses
 only priced models, so no unpriced or missing-rate notes appear. Sources use
 the default roots under the synthetic home, so sessions group by project
 across agents. `ReadmeShowcaseTests` captures Sessions search, Token Usage
 and Projects in English and Simplified Chinese at 1120×720 in dark
 appearance. It is opt-in (`AGENTDASH_README_CAPTURE=1`), so routine UI runs
-do not produce README images.
+report its two tests as skipped and produce no README images.
