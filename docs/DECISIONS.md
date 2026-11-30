@@ -1143,7 +1143,6 @@ without a chart; a second round under heavier load was not reliable. NFR-5
 covers Token Usage periods, not Projects; making the Projects period switch
 fast at this scale is separate work.
 
-
 ## DEV-114 — Keep archive compression in the writer (NFR-3, DEV-108)
 
 DEV-108 named moving LZFSE out of the single writer as the largest
@@ -1160,3 +1159,21 @@ writer (14.7% of its time before, 0% after), yet the writer stayed 94–96%
 busy; the cause was not isolated. The prototype added a second encoding
 path for no measured gain, so it was not adopted. Compression stays in the
 writer.
+
+## DEV-115 — Capture README screenshots from invented showcase data (§15.4, DEV-107)
+
+README screenshots come from `--synthetic-showcase`, a launch mode of the
+SyntheticQA bundle only; Debug and Release compile none of it (DEV-107). It
+seeds 13 invented sessions from Claude Code, Codex and Copilot CLI in five
+projects under `/Users/demo/Projects`, in English and Chinese, with mixed
+statuses, tool actions, per-minute usage over the last 24 hours and one
+Codex limit reading. Nothing is derived from real sessions. Times are
+relative to the launch minute and the jitter is seeded, so captures differ
+only in clock labels and in how usage falls into the chart's 5-minute
+buckets; totals are the same. Usage is quoted with the bundled price table
+and uses only priced models, so no unpriced or missing-rate notes appear. Sources use
+the default roots under the synthetic home, so sessions group by project
+across agents. `ReadmeShowcaseTests` captures Sessions search, Token Usage
+and Projects in English and Simplified Chinese at 1120×720 in dark
+appearance. It is opt-in (`AGENTDASH_README_CAPTURE=1`), so routine UI runs
+report its two tests as skipped and produce no README images.
