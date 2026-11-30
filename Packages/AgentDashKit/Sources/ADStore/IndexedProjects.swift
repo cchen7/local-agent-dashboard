@@ -118,7 +118,10 @@ public extension AgentStore {
         .values(in: databasePool, bufferingPolicy: .bufferingNewest(1))
     }
 
-    internal static func projectCatalog(_ db: Database, hostHome: String?) throws -> [IndexedProject] {
+    /// `sessionUsage` attaches each member's committed rollup, as Sessions rows
+    /// read it (DEV-113). Other catalog readers leave it off and do not track usage.
+    internal static func projectCatalog(_ db: Database, hostHome: String?,
+                                        sessionUsage: Bool = false) throws -> [IndexedProject] {
         let catalog = try Row.fetchAll(db, sql: """
             SELECT id,key,display_name,root_path,repo_url FROM projects
             """).map(CatalogProject.init)
@@ -135,8 +138,10 @@ public extension AgentStore {
                    coalesce(s.last_event_at,s.started_at) AS activity,s.source_deleted_at,s.source_id,s.project_id,
                    source.label AS source_label,source.environment AS source_environment,
                    source.agent AS source_agent,source.root_path AS source_root,source.path_mappings_json,source.removed
+                   \(sessionUsage ? "," + IndexedSessionUsageSummary.joinedColumns : "")
             FROM titled_sessions AS s JOIN sources AS source ON source.id=s.source_id
             LEFT JOIN source_files AS file ON file.id=s.file_id
+            \(sessionUsage ? "LEFT JOIN session_usage_rollup AS u ON u.session_id=s.id" : "")
             WHERE file.role IS NULL OR file.role<>?
             ORDER BY activity DESC,s.id DESC
             """, arguments: [SourceFile.Role.promptHistory.rawValue])
@@ -146,7 +151,7 @@ public extension AgentStore {
         var groups: [IndexedProject.ID: ProjectGroup] = [:]
         var order: [IndexedProject.ID] = []
         try rows.forEach { row in
-            let session = try IndexedSession(row)
+            let session = try IndexedSession(row, usage: sessionUsage ? IndexedSessionUsageSummary(joined: row) : nil)
             let sourceID: Int64 = row["source_id"]
             let source: WorkspaceSource
             if let cached = sources[sourceID] {

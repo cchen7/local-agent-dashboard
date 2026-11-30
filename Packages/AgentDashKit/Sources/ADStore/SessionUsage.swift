@@ -18,6 +18,18 @@ public struct IndexedSessionUsageSummary: Equatable, Sendable {
                        unpricedTokens: row["unpriced_tokens"], records: row["records"])
         hasApproximateQuote = (row["approximate_records"] as Int) > 0
     }
+
+    /// Session rows select these from `LEFT JOIN session_usage_rollup AS u`
+    /// on the session's row ID, a primary-key lookup (DEV-078, DEV-113).
+    static let joinedColumns = """
+        u.session_id AS usage_session_id,u.input_fresh,u.cache_read,u.cache_write,u.cache_write_1h,
+        u.output,u.reasoning,u.cost_micro_usd,u.unpriced_tokens,u.records,u.approximate_records
+        """
+
+    /// A session without a rollup row has no committed usage yet and reads as empty.
+    init(joined row: Row) {
+        self.init((row["usage_session_id"] as Int64?) == nil ? nil : row)
+    }
 }
 
 public struct IndexedSessionUsage: Equatable, Sendable {

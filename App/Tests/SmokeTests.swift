@@ -294,6 +294,7 @@ final class SmokeTests: XCTestCase {
     }
 
     func testProjectSessionsTabListsMemberSessionRows() throws {
+        app.launchEnvironment["AGENTDASH_SYNTHETIC_PROJECT_USAGE"] = "1"
         _ = try launch(size: CGSize(width: 1120, height: 720), appearance: "dark", projects: true)
         openLibrary("projects")
         let tabs = element("projects.tabs")
@@ -305,6 +306,13 @@ final class SmokeTests: XCTestCase {
         // Each row is one button whose label combines the session cell's texts.
         let row = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Verify synthetic checkout")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+        // Rows show the committed usage a Sessions row shows (DEV-113), including
+        // the worktree session's usage from before the selected Day period.
+        for usage in ["20 tokens · List-price estimate: $0.000061", "13 tokens · Unpriced"] {
+            let label = list.descendants(matching: .any).matching(NSPredicate(
+                format: "label CONTAINS %@ OR value CONTAINS %@", usage, usage)).firstMatch
+            XCTAssertTrue(label.waitForExistence(timeout: 5), "Missing project row usage: \(usage)")
+        }
     }
 
     func testProjectUsageChangesPeriodAndShowsOnlyProjectFacts() throws {

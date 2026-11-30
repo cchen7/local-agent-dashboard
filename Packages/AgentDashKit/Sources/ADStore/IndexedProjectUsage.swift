@@ -32,7 +32,8 @@ enum ProjectUsageRead {
     static func snapshot(_ db: Database, hostHome: String?, period: UsagePeriod, custom: UsageRange?,
                          timeZone: TimeZone, chartFor projectID: IndexedProject.ID?, now: Int64)
         throws -> IndexedProjectUsageSnapshot {
-        let projects = try catalog(db, hostHome: hostHome)
+        // Member rows carry the same committed session usage as Sessions rows (DEV-113).
+        let projects = try catalog(db, hostHome: hostHome, sessionUsage: true)
         let membership = try Membership(projects)
         let first = period == .all ? try membership.firstDatedTimestamp(db, before: now) : nil
         guard let window = try? UsageWindow.make(period, now: now, firstTimestamp: first, custom: custom,
@@ -62,8 +63,8 @@ enum ProjectUsageRead {
         var agents: Set<AgentKind> = []
     }
 
-    static func catalog(_ db: Database, hostHome: String?) throws -> [IndexedProject] {
-        let live = try AgentStore.projectCatalog(db, hostHome: hostHome)
+    static func catalog(_ db: Database, hostHome: String?, sessionUsage: Bool = false) throws -> [IndexedProject] {
+        let live = try AgentStore.projectCatalog(db, hostHome: hostHome, sessionUsage: sessionUsage)
         return try ProjectPinPreferences.ordered(live + archivedOnlyProjects(db, live: live))
     }
 

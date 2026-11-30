@@ -213,6 +213,95 @@ func catalogAttributionKeepsMappedSessionsTogether(worktree: Bool) async throws 
     #expect(ambiguous.map { $0.sessions.map(\.session.id) } == [[a.key], [b.key], [c.key]])
 }
 
+@Test("§11.3 / DEV-113: project member rows read the same committed session usage as Sessions rows and stay live",
+      .timeLimit(.minutes(1)))
+func projectMemberRowsShowCommittedSessionUsage() async throws {
+    let box = try ProjectFixture()
+    defer { box.remove() }
+    let codex = try box.source(.codex, label: "Codex")
+    let claude = try box.source(.claudeCode, label: "Claude")
+    let path = "/host/code/client"
+    let primary = box.session(.codex, codex, "priced", path, activity: 300)
+    let peer = box.session(.claudeCode, claude, "unpriced", path + "/.claude/worktrees/preview", activity: 200)
+    let idle = box.session(.codex, codex, "idle", path, activity: 100)
+    let other = box.session(.codex, codex, "other", "/host/code/other", activity: 50)
+    let basis = TokenRateBasis(reference: "synthetic", bytes: Data([7]))
+    _ = try box.store.activatePricing { input, original in
+        guard input.model == "known" else { return nil }
+        return TokenQuote(microUSD: input.counts.total * 2, status: input.precision == .call ? .priced : .approximate,
+                          basis: original ?? basis)
+    }
+    try box.store.write([
+        .session(primary), .session(peer), .session(idle), .session(other),
+        .tokens(.init(session: primary.key, timestamp: 1_000, model: "known",
+                      counts: .init(inputFresh: 10, cacheRead: 20, cacheWrite: 5, cacheWrite1h: 3, output: 7, reasoning: 2),
+                      dedupeKey: "member:call")),
+        .tokens(.init(session: primary.key, timestamp: 61_000, model: "known",
+                      counts: .init(inputFresh: 5), precision: .checkpoint, dedupeKey: "member:coarse")),
+        .tokens(.init(session: primary.key, timestamp: 0, model: "later",
+                      counts: .init(inputFresh: 1), dedupeKey: "member:untimed")),
+        .tokens(.init(session: peer.key, timestamp: 2_000, model: nil,
+                      counts: .init(output: 13), precision: .snapshot, dedupeKey: "member:unpriced")),
+        .tokens(.init(session: other.key, timestamp: 1_000, model: "known",
+                      counts: .init(inputFresh: 900), dedupeKey: "member:other")),
+    ])
+    func usage(_ key: SessionKey, in snapshot: IndexedProjectUsageSnapshot) -> IndexedSessionUsageSummary? {
+        snapshot.projects.flatMap(\.sessions).first { $0.id == key }?.session.usage
+    }
+
+    // The period holds only the priced call; rows still show each session's committed total.
+    let range = try UsageRange(lowerBound: 500, upperBound: 1_500)
+    var updates = box.store.indexedProjectUsageUpdates(hostHome: "/host", period: .custom, custom: range,
+                                                       timeZone: .gmt, now: { 100_000 }).makeAsyncIterator()
+    var library = box.store.indexedSessionUpdates().makeAsyncIterator()
+    let before = try #require(try await updates.next())
+    let project = try #require(before.projects.first { $0.path == path })
+    #expect(project.sessions.map(\.session.id) == [primary.key, peer.key, idle.key])
+    #expect(before.totals[project.id]?.counts.total == 45 && before.totals[project.id]?.costMicroUSD == 90)
+    let priced = try #require(usage(primary.key, in: before))
+    #expect(priced.totals.counts == .init(inputFresh: 16, cacheRead: 20, cacheWrite: 5, cacheWrite1h: 3,
+                                          output: 7, reasoning: 2))
+    #expect(priced.totals.counts.total == 51 && priced.totals.records == 3)
+    #expect(priced.totals.costMicroUSD == 100 && priced.totals.unpricedTokens == 1 && priced.hasApproximateQuote)
+    let unpriced = try #require(usage(peer.key, in: before))
+    #expect(unpriced.totals.counts.total == 13 && unpriced.totals.records == 1)
+    #expect(unpriced.totals.costMicroUSD == 0 && unpriced.totals.unpricedTokens == 13)
+    #expect(!unpriced.totals.hasPricedUsage && !unpriced.hasApproximateQuote)
+    #expect(usage(idle.key, in: before) == IndexedSessionUsageSummary(nil))
+    #expect(usage(other.key, in: before)?.totals.counts.total == 900)
+    let rows = try #require(try await library.next())
+    for member in before.projects.flatMap(\.sessions) {
+        #expect(member.session.usage == rows.first { $0.id == member.id }?.usage)
+    }
+
+    // A write outside the period changes only a member row, which still refreshes.
+    try box.store.write([.tokens(.init(session: peer.key, timestamp: 5_000, model: "known",
+                                       counts: .init(output: 4), dedupeKey: "member:later-call"))])
+    let after = try #require(try await updates.next())
+    #expect(after.totals == before.totals)
+    let partial = try #require(usage(peer.key, in: after))
+    #expect(partial.totals.counts.total == 17 && partial.totals.records == 2)
+    #expect(partial.totals.costMicroUSD == 8 && partial.totals.unpricedTokens == 13)
+    #expect(partial.totals.hasPricedUsage && !partial.hasApproximateQuote)
+    #expect(usage(primary.key, in: after) == priced)
+    let refreshed = try #require(try await library.next())
+    #expect(refreshed.first { $0.id == peer.key }?.usage == partial)
+
+    // Without a valid period the snapshot reads no token events; the rollup alone keeps rows live.
+    var invalid = box.store.indexedProjectUsageUpdates(hostHome: "/host", period: .custom, custom: nil,
+                                                       timeZone: .gmt).makeAsyncIterator()
+    let unbounded = try #require(try await invalid.next())
+    #expect(unbounded.window == nil && unbounded.totals.isEmpty)
+    #expect(usage(peer.key, in: unbounded) == partial)
+    try box.store.write([.tokens(.init(session: idle.key, timestamp: 6_000, model: "known",
+                                       counts: .init(cacheRead: 3), dedupeKey: "member:idle-call"))])
+    let woken = try #require(try await invalid.next())
+    let started = try #require(usage(idle.key, in: woken))
+    #expect(started.totals.counts.total == 3 && started.totals.costMicroUSD == 6 && started.totals.records == 1)
+    // Grouping, topics and project controls read the catalog without the rollup.
+    #expect(try await projects(in: box.store).flatMap(\.sessions).allSatisfy { $0.session.usage == nil })
+}
+
 private func projects(in store: AgentStore) async throws -> [IndexedProject] {
     var updates = store.indexedProjectUpdates(hostHome: "/host").makeAsyncIterator()
     return try #require(try await updates.next())
