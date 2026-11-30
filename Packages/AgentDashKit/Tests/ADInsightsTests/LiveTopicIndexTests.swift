@@ -106,7 +106,7 @@ func topicRefreshWaitsOnceForABurst() async throws {
     defer { box.remove() }
     let key = box.key("burst")
     try box.store.write([.session(box.session(key)), box.text(key, "one", "orbital inspection", seq: 1)])
-    let pipeline = try TopicIndexPipeline(store: box.store, delay: .seconds(2))
+    let pipeline = try TopicIndexPipeline(store: box.store, delay: .seconds(3))
     let worker = Task { try await pipeline.run() }
     defer { worker.cancel() }
 
@@ -120,6 +120,35 @@ func topicRefreshWaitsOnceForABurst() async throws {
     #expect(topics.isEmpty)
     while !(topics.contains("orbital") && topics.contains("harmonic")) {
         guard let next = try await values.next() else { break }
+        topics = next?.topics ?? []
+    }
+    #expect(topics.contains("orbital") && topics.contains("harmonic"))
+}
+
+@Test("DEV-111: session and project labels stay visible while newer work waits", .timeLimit(.minutes(1)))
+func topicLabelsSurviveQueuedWork() async throws {
+    let box = try LiveTopicFixture()
+    defer { box.remove() }
+    let key = box.key("queued")
+    try box.store.write([.session(box.session(key)), box.text(key, "one", "orbital inspection", seq: 1, kind: .user)])
+    let pipeline = try TopicIndexPipeline(store: box.store, delay: .zero)
+    _ = try await pipeline.refresh()
+    var projects = box.store.indexedProjectUpdates().makeAsyncIterator()
+    let project = try #require(try await projects.next()?.first { $0.path == "/synthetic/shared" })
+
+    // The new message queues a refresh; until it runs, the last labels remain.
+    try box.store.write([box.text(key, "two", "harmonic resonance", seq: 2, kind: .user)])
+    var overview = box.store.sessionOverviewUpdates(in: key).makeAsyncIterator()
+    let queued = try #require(try await overview.next() ?? nil)
+    #expect(queued.topics.contains("orbital") && !queued.topics.contains("harmonic"))
+    var projectTopics = box.store.indexedProjectTopicUpdates(project.pinTarget).makeAsyncIterator()
+    let queuedProject = try #require(try await projectTopics.next())
+    #expect(queuedProject.contains("orbital") && !queuedProject.contains("harmonic"))
+
+    #expect(try await pipeline.refresh() == 1)
+    var topics = queued.topics
+    while !topics.contains("harmonic") {
+        guard let next = try await overview.next() else { break }
         topics = next?.topics ?? []
     }
     #expect(topics.contains("orbital") && topics.contains("harmonic"))

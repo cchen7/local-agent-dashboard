@@ -15,8 +15,8 @@ public actor TopicIndexPipeline {
     }
 
     /// After queued work appears, wait once and then refresh everything queued
-    /// by then. A busy session refreshes at most once per delay instead of
-    /// after every committed batch, and never waits longer than one delay.
+    /// by then, including work that lands during that refresh. A busy session
+    /// refreshes about once per delay instead of after every committed batch.
     public func run() async throws {
         for try await revision in store.topicWorkUpdates() {
             try Task.checkCancellation()
