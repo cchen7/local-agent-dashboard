@@ -1115,3 +1115,30 @@ executable name (`argv[0]`). It passed the entry check and opened a
 temporary index; it now runs as an ordinary launch, with the normal index,
 preferences, sources and price table. Every other launch is unchanged.
 
+## DEV-113 — Show committed session usage in project member rows (§11.3, DEV-078)
+
+Projects → Sessions rows read the same per-session rollup as Sessions rows,
+so both pages show the same tokens, cost, partial, unpriced and approximate
+states for one session. The value is the session's committed total and does
+not follow the project period, which applies only to the project totals and
+chart; the product owner confirmed this on 2026-11-30. A session with no
+usage yet shows the empty indicator. The Projects snapshot joins the rollup
+by session row ID inside its existing read, with no IN lists or per-row
+observers. Because the snapshot reads the rollup, its observation tracks
+that table and refreshes rows even when the period is invalid and no token
+events are read. A rollup changes only in the same transaction as a token
+event insert, delete or ownership move, a foreground price correction, a
+background quote backfill batch, or a session delete, and each of these also
+writes token events or sessions, so this adds no unrelated wakeups. The
+catalog read by session grouping, topics and project controls omits usage
+and does not track the rollup.
+
+With 20,000 sessions, all with usage, an optimized package build measured
+the catalog read at 50.6 ms median, up from 43.5 ms. The whole store-side
+Projects usage snapshot (200 projects, 100,000 token events over 30 days;
+P95 of 20 warm runs, Day, Month and All, with and without chart) was already
+100–332 ms before this change, and 143–384 ms after it in the first round on
+a busy machine. Its first-round medians suggest the join adds about 20–30 ms
+without a chart; a second round under heavier load was not reliable. NFR-5
+covers Token Usage periods, not Projects; making the Projects period switch
+fast at this scale is separate work.
