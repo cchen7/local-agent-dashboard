@@ -176,8 +176,11 @@ extension DashboardModel {
 
     nonisolated private static func prepareUsageFixture(in directory: URL, store: AgentStore) throws {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
+        // A credential-shaped unpriced model ID checks Pricing's display masking.
+        let credentialModel = ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_UNPRICED_CREDENTIAL"] == "1"
         var records: [NormalizedRecord] = []
         for (index, agent, model) in [(0, AgentKind.claudeCode, "claude-haiku-5-5"), (1, .codex, "gpt-6.2-sol")] {
+            let unpriced = credentialModel && index == 1 ? "API_TOKEN=synthetic-unpriced-model" : "synthetic-unpriced"
             let sourceID = try store.upsertSource(.init(agent: agent, label: "Synthetic usage",
                 rootURL: directory.appendingPathComponent("synthetic-usage-\(index)"), environment: "Synthetic"))
             let key = SessionKey(agent: agent, nativeID: "preview-usage-\(index)")
@@ -189,7 +192,7 @@ extension DashboardModel {
                 let counts = TokenCounts(inputFresh: Int64(fresh), cacheRead: Int64(fresh * 2),
                                          cacheWrite: Int64(25 + spike), output: Int64(50 + spike * 12))
                 records.append(.tokens(.init(session: key, timestamp: timestamp,
-                    model: sample == 0 ? "synthetic-unpriced" : model, counts: counts,
+                    model: sample == 0 ? unpriced : model, counts: counts,
                     dedupeKey: "preview-usage:\(index):\(sample)")))
             }
         }

@@ -52,7 +52,7 @@ struct SettingsView: View {
                 .tabItem { Label("Privacy", systemImage: "lock.shield") }
                 .tag(SettingsPage.privacy)
 
-            PricingSettingsPane(model: model.pricing, store: model.store)
+            PricingSettingsPane(model: model.pricing, store: model.store, dashboard: model)
                 .tabItem { Label("Pricing", systemImage: "tag") }
                 .tag(SettingsPage.pricing)
 

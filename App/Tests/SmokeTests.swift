@@ -995,6 +995,29 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(settings.buttons["Copy Unpriced Models"].exists)
     }
 
+    func testUnpricedModelsFollowDisplayMasking() throws {
+        app.launchEnvironment["AGENTDASH_SYNTHETIC_USAGE"] = "1"
+        app.launchEnvironment["AGENTDASH_SYNTHETIC_UNPRICED_CREDENTIAL"] = "1"
+        _ = try launch(size: CGSize(width: 1120, height: 720), appearance: "dark")
+        app.buttons["openSettings"].click()
+        let settings = app.windows["settingsWindow"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.buttons["Pricing"].click()
+        XCTAssertTrue(element("settings.pricing").waitForExistence(timeout: 5))
+        let masked = settings.staticTexts["API_TOKEN=••••••"]
+        let raw = settings.staticTexts["API_TOKEN=synthetic-unpriced-model"]
+        XCTAssertTrue(masked.waitForExistence(timeout: 5))
+        XCTAssertFalse(raw.exists)
+        settings.buttons["Privacy"].click()
+        let display = element("privacy.maskDisplay")
+        XCTAssertTrue(display.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        display.click()
+        settings.buttons["Pricing"].click()
+        XCTAssertTrue(raw.waitForExistence(timeout: 5))
+        XCTAssertFalse(masked.exists)
+        XCTAssertTrue(settings.staticTexts["synthetic-unpriced"].exists)
+    }
+
     func testInheritedConversationExpandsOnlyConfirmedAndMaskedRows() throws {
         let window = try openInheritedTranscript(size: CGSize(width: 1120, height: 720), appearance: "dark")
         let disclosure = window.buttons["transcript.inherited.toggle"]
