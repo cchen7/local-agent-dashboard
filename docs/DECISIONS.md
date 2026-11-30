@@ -1099,3 +1099,19 @@ proof in the current snapshot. Two cases can now trail by up to one wait:
 with index redaction off, a value the topic masker recognizes as a secret
 only after a later fragment of the same message arrives; and a session whose
 file became prompt history, which shows no labels once refreshed.
+
+## DEV-112 — Resolve the synthetic launch flag at compile time (SEC-7, DEV-107)
+
+Refines DEV-107. Shared app code reads `isSyntheticLaunch`, which checks
+`--synthetic` only in the SyntheticQA build and is a constant `false` in
+Debug and Release. Code that exists only for SyntheticQA compiles only with
+`AGENTDASH_SYNTHETIC_ONLY`: synthetic option and environment reads, the launch
+window size and appearance, and the in-memory login item. The constant still
+guards normal behavior that SyntheticQA skips, such as preferences, default
+sources and the general pasteboard. The app target builds without
+whole-module optimization, so another file's constant does not remove a
+branch. Before this change, a normal build could get the flag only as the
+executable name (`argv[0]`). It passed the entry check and opened a
+temporary index; it now opens the normal index. Every other launch is
+unchanged.
+

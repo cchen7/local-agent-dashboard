@@ -77,7 +77,7 @@ private struct DashboardWindowContent: View {
         MainWindow(model: model)
             .environment(\.dashboardClockFormat, model.clockFormat)
             .frame(minWidth: contentMinimum.width, minHeight: contentMinimum.height)
-            .background(WindowConfigurationView(identifier: "dashboardWindow", size: SyntheticLaunchOptions.current?.windowSize,
+            .background(WindowConfigurationView(identifier: "dashboardWindow", size: syntheticWindowSize,
                                                 minimumOuterSize: CGSize(width: 960, height: 600),
                                                 contentMinimum: contentMinimum,
                                                 updateContentMinimum: { contentMinimum = $0 }))
@@ -89,6 +89,24 @@ private struct DashboardWindowContent: View {
                 SourceOnboardingView(model: model)
             }
     }
+
+    private var syntheticWindowSize: CGSize? {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        SyntheticLaunchOptions.current?.windowSize
+        #else
+        nil
+        #endif
+    }
+}
+
+/// DEV-107, DEV-112: Debug and Release exit at launch when `--synthetic` is present, so
+/// only the SyntheticQA build reads it; elsewhere this is a constant `false`.
+var isSyntheticLaunch: Bool {
+    #if AGENTDASH_SYNTHETIC_ONLY
+    CommandLine.arguments.contains("--synthetic")
+    #else
+    false
+    #endif
 }
 
 @MainActor
@@ -134,11 +152,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     #endif
 
+    #if AGENTDASH_SYNTHETIC_ONLY
     func applicationWillFinishLaunching(_ notification: Notification) {
         if let appearance = SyntheticLaunchOptions.current?.appearance {
             NSApp.appearance = NSAppearance(named: appearance)
         }
     }
+    #endif
 
     let model = DashboardModel()
 
@@ -175,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
+#if AGENTDASH_SYNTHETIC_ONLY
 /// Only synthetic validation may select one of the SPEC sizes or an app-local
 /// appearance. Unknown options and all options outside --synthetic are ignored.
 private struct SyntheticLaunchOptions {
@@ -202,6 +223,7 @@ private struct SyntheticLaunchOptions {
         }
     }
 }
+#endif
 
 /// SwiftUI frame minimums apply to content; SPEC minimums describe the outer window.
 /// Native chrome measurements translate between them without a fixed titlebar height.
