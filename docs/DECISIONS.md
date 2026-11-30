@@ -1142,3 +1142,19 @@ a busy machine. Its first-round medians suggest the join adds about 20–30 ms
 without a chart; a second round under heavier load was not reliable. NFR-5
 covers Token Usage periods, not Projects; making the Projects period switch
 fast at this scale is separate work.
+
+
+## DEV-114 — Keep archive compression in the writer (NFR-3, DEV-108)
+
+DEV-108 named moving LZFSE out of the single writer as the largest
+non-SQLite first-index candidate. A prototype compressed archived tool
+output on the parse threads before the write transaction and let the writer
+use the result only when its in-transaction redaction setting, archive
+limit and text matched (DEV-031), so stored bytes stayed identical. On the
+5 GB synthetic corpus (`swift test -c release`, interleaved runs on a busy
+machine), the baseline indexed in 97.2–108.7 s over four runs and the
+prototype in 100.7 and 120.8 s over two. In 15 s samples about 20 s into a
+run, compression left the writer (14.7% of its time before, 0% after), yet
+the writer stayed 94–96% busy and the run did not get shorter; the cause
+was not isolated. The prototype added a second encoding path for no
+measured gain, so it was not adopted. Compression stays in the writer.
