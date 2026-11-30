@@ -45,7 +45,7 @@ public extension AgentStore {
                        s.cwd,s.git_branch,s.environment,s.status,s.status_reason,s.started_at,
                        coalesce(s.last_event_at,s.started_at) AS activity,s.source_deleted_at,
                        \(IndexedSessionUsageSummary.joinedColumns)
-                FROM titled_sessions s LEFT JOIN session_usage_rollup u ON u.session_id=s.id
+                FROM titled_sessions s \(IndexedSessionUsageSummary.rollupJoin)
                 ORDER BY activity DESC,s.id DESC
                 """).map { row in
                     try IndexedSession(row, usage: IndexedSessionUsageSummary(joined: row))

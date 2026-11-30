@@ -141,7 +141,7 @@ public extension AgentStore {
                    \(sessionUsage ? "," + IndexedSessionUsageSummary.joinedColumns : "")
             FROM titled_sessions AS s JOIN sources AS source ON source.id=s.source_id
             LEFT JOIN source_files AS file ON file.id=s.file_id
-            \(sessionUsage ? "LEFT JOIN session_usage_rollup AS u ON u.session_id=s.id" : "")
+            \(sessionUsage ? IndexedSessionUsageSummary.rollupJoin : "")
             WHERE file.role IS NULL OR file.role<>?
             ORDER BY activity DESC,s.id DESC
             """, arguments: [SourceFile.Role.promptHistory.rawValue])

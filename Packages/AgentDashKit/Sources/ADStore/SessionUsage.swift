@@ -19,8 +19,10 @@ public struct IndexedSessionUsageSummary: Equatable, Sendable {
         hasApproximateQuote = (row["approximate_records"] as Int) > 0
     }
 
-    /// Session rows select these from `LEFT JOIN session_usage_rollup AS u`
-    /// on the session's row ID, a primary-key lookup (DEV-078, DEV-113).
+    /// Session rows join their committed rollup by the session row ID `s.id`,
+    /// a primary-key lookup (DEV-078, DEV-113), and select `joinedColumns` from it.
+    static let rollupJoin = "LEFT JOIN session_usage_rollup AS u ON u.session_id=s.id"
+
     static let joinedColumns = """
         u.session_id AS usage_session_id,u.input_fresh,u.cache_read,u.cache_write,u.cache_write_1h,
         u.output,u.reasoning,u.cost_micro_usd,u.unpriced_tokens,u.records,u.approximate_records

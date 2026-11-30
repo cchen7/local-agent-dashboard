@@ -287,6 +287,21 @@ func projectMemberRowsShowCommittedSessionUsage() async throws {
     let refreshed = try #require(try await library.next())
     #expect(refreshed.first { $0.id == peer.key }?.usage == partial)
 
+    // A background re-quote prices the undated record; only the member row's cost changes.
+    let sweep = try box.store.activatePricing { input, original in
+        guard input.model == "known" || input.model == "later" else { return nil }
+        return TokenQuote(microUSD: input.counts.total * (input.model == "later" ? 4 : 2),
+                          status: input.precision == .call ? .priced : .approximate, basis: original ?? basis)
+    }
+    #expect(try box.store.backfillUnpriced(sweep).priced == 1)
+    let requoted = try #require(try await updates.next())
+    #expect(requoted.totals == before.totals)
+    let repriced = try #require(usage(primary.key, in: requoted))
+    #expect(repriced.totals.counts == priced.totals.counts && repriced.totals.records == 3)
+    #expect(repriced.totals.costMicroUSD == 104 && repriced.totals.unpricedTokens == 0 && repriced.hasApproximateQuote)
+    #expect(usage(peer.key, in: requoted) == partial)
+    #expect(try #require(try await library.next()).first { $0.id == primary.key }?.usage == repriced)
+
     // Without a valid period the snapshot reads no token events; the rollup alone keeps rows live.
     var invalid = box.store.indexedProjectUsageUpdates(hostHome: "/host", period: .custom, custom: nil,
                                                        timeZone: .gmt).makeAsyncIterator()
