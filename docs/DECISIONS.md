@@ -1151,10 +1151,12 @@ non-SQLite first-index candidate. A prototype compressed archived tool
 output on the parse threads before the write transaction and let the writer
 use the result only when its in-transaction redaction setting, archive
 limit and text matched (DEV-031), so stored bytes stayed identical. On the
-5 GB synthetic corpus (`swift test -c release`, interleaved runs on a busy
-machine), the baseline indexed in 97.2–108.7 s over four runs and the
-prototype in 100.7 and 120.8 s over two. In 15 s samples about 20 s into a
-run, compression left the writer (14.7% of its time before, 0% after), yet
-the writer stayed 94–96% busy and the run did not get shorter; the cause
-was not isolated. The prototype added a second encoding path for no
-measured gain, so it was not adopted. Compression stays in the writer.
+5 GB synthetic corpus (`swift test -c release`, interleaved runs on a
+machine busy with other work, hence slower than DEV-108's runs), the
+baseline indexed in 100.2–108.7 s over three logged runs and the prototype
+in 100.7 and 120.8 s over two: no measurable gain. In 15 s samples about
+20 s into one run of each (sampling slows a run), compression had left the
+writer (14.7% of its time before, 0% after), yet the writer stayed 94–96%
+busy; the cause was not isolated. The prototype added a second encoding
+path for no measured gain, so it was not adopted. Compression stays in the
+writer.
