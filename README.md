@@ -1,6 +1,6 @@
 # Agent Dashboard
 
-[English](README.en.md) · [下载](https://github.com/cchen7/local-agent-dashboard/releases/latest)
+[English](README.en.md) · [下载](https://github.com/cchen7/local-agent-dashboard/releases/latest) · [更新记录](CHANGELOG.md)
 
 把 Claude Code、Codex（命令行和桌面应用）和 GitHub Copilot CLI 的本地会话收进一个 Mac 应用。用中文或英文搜到上周讨论过的那个报错，按项目回顾最近的进展，看清每个助手用了多少 Token、大约花了多少钱。
 

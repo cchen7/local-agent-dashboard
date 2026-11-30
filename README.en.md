@@ -1,6 +1,6 @@
 # Agent Dashboard
 
-[简体中文](README.md) · [Download](https://github.com/cchen7/local-agent-dashboard/releases/latest)
+[简体中文](README.md) · [Download](https://github.com/cchen7/local-agent-dashboard/releases/latest) · [Changelog](CHANGELOG.en.md)
 
 All your local Claude Code, Codex (CLI and desktop app) and GitHub Copilot CLI sessions in one Mac app. Search in English or Chinese to find last week's error discussion, catch up on a project's recent work, and see how many tokens each agent used and roughly what they cost.
 
