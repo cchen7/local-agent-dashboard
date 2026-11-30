@@ -233,6 +233,9 @@ final class PricingModel {
 struct PricingSettingsPane: View {
     let model: PricingModel
     let store: AgentStore?
+    /// Masking is read in this pane, not in SettingsView, so toggling it does
+    /// not re-evaluate the TabView.
+    let dashboard: DashboardModel
 
     var body: some View {
         Form {
@@ -274,7 +277,7 @@ struct PricingSettingsPane: View {
                             LabeledContent {
                                 Text(row.tokens.formatted()).monospacedDigit()
                             } label: {
-                                if let id = row.model { Text(verbatim: SecretMasker.mask(id)).lineLimit(1) }
+                                if let id = row.model { Text(verbatim: dashboard.displayText(id)).lineLimit(1) }
                                 else { Text("Unknown model") }
                             }
                         }
