@@ -1095,4 +1095,7 @@ their last computed labels instead of showing none, so a live session's
 labels trail its newest messages by about one wait. Turning on index
 redaction still clears every computed label at once, an exclusion deletes
 the session with its counts, and each shown label still needs literal search
-proof in the current snapshot.
+proof in the current snapshot. Two cases can now trail by up to one wait:
+with index redaction off, a value the topic masker recognizes as a secret
+only after a later fragment of the same message arrives; and a session whose
+file became prompt history, which shows no labels once refreshed.
