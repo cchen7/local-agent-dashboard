@@ -1177,3 +1177,14 @@ across agents. `ReadmeShowcaseTests` captures Sessions search, Token Usage
 and Projects in English and Simplified Chinese at 1120×720 in dark
 appearance. It is opt-in (`AGENTDASH_README_CAPTURE=1`), so routine UI runs
 report its two tests as skipped and produce no README images.
+
+## DEV-116 — Adopt the gated M6 Dynamic Island contract (FR-001 v0.3)
+
+The owner confirmed D-I1–D-I7 on 2026-12-03; their values are in
+[SPEC §17](SPEC.md#17-decision-log). The 0.1.x read-only dashboard ships first.
+M6 Observe needs no hooks. Connected adds a private file exchange; only the
+user-run installer may edit personal hook entries. Respond is independently
+opt-in per agent, after a real client proves fallback to its native prompt.
+Precise Jump is the only planned Apple Events use. The v0.3 display fit and
+failure criteria are in [SPEC §19](SPEC.md#19-dynamic-island-fr-001-v03-m6).
+No entitlement, runtime behavior or agent capability is established by this decision.
