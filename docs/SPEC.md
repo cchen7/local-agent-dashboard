@@ -2,7 +2,7 @@
 
 | Item | Value |
 |---|---|
-| Version | 1.1 (2026-11-17; status precedence clarified with product-owner approval; decisions D-1, D-2, D-4, D-5, D-6 confirmed, see §17 and DECISIONS.md) |
+| Version | 1.2 (2026-12-04; adds the accepted FR-001 v0.3 requirements for M6; see §17 and §19). For shipped behavior see the [0.1.x release scope](RELEASE-SCOPE.md). |
 | Product owner | Xin Chen |
 | Platform | macOS 27 only, Apple silicon (arm64) only |
 | Design | Agent Dashboard macOS prototype (maintainer-shared Figma file; see §11) |
@@ -51,8 +51,8 @@ remains a goal for a later release, after format capture and validation.
 
 - Any network feature: auto-update, crash reporting, analytics, fetching prices or exchange rates.
 - Any AI feature (summaries, Q&A, semantic or vector search).
-- Telemetry (OpenTelemetry etc.): not received, not parsed. Only the session files agents keep on disk are read.
-- Modifying, deleting or moving any agent file; launching or resuming agents (only "Copy Resume Command").
+- Telemetry (OpenTelemetry etc.): not received, not parsed. M6 adds only user-installed, local file-based island hooks (§19); Observe still reads the existing index.
+- The App never modifies, deletes or moves agent files, or launches/resumes agents (only "Copy Resume Command"). Only the separate, user-run M6 installer may edit its own hook entries (§19).
 - Saving or sharing session transcripts from the dashboard.
 - Cloud sessions (Copilot cloud agent, Codex cloud, anything running remotely).
 - Reconciling with real bills: cost is an estimate from API list prices; subscription spend differs.
@@ -67,12 +67,13 @@ remains a goal for a later release, after format capture and validation.
 |---|---|---|
 | SEC-1 | **Zero network.** The app never opens or accepts a network connection, including localhost. | App Sandbox ON; entitlements MUST NOT contain `com.apple.security.network.client` or `com.apple.security.network.server`. Without them the kernel denies network access. Checked in CI (§14.4). |
 | SEC-2 | No networking APIs in code. | CI grep forbids: `URLSession`, `NSURLConnection`, `import Network`, `NWConnection`, `NWListener`, `CFSocket`, `CFStream`, `socket(`, `getaddrinfo`, `WKWebView`, `SFSafariViewController`. |
-| SEC-3 | **Read-only** access to agent files. | Open with read-only APIs (`FileHandle(forReadingFrom:)` etc.). Read other apps' SQLite files only from a snapshot copy (§6.6). No file locks, no timestamp changes. |
+| SEC-3 | All agent sources remain **read-only** for the App and event bridge. The only M6 exception is the separate user-run installer, for the listed personal hook entries and their backups (§19). | Open sources read-only; snapshot external SQLite (§6.6); no source locks or timestamp changes. The App never executes the installer. |
 | SEC-4 | No third-party SDKs. Dependency allow-list: GRDB.swift (pinned). A zstd decoder (BSD, vendored as source) is allowed **only if** `.jsonl.zst` files actually exist on the machine. | `Package.resolved` committed; CI checks the dependency list. |
-| SEC-5 | No child processes (`Process`, `posix_spawn`), no Apple Events. | CI grep. Opening other apps only via `NSWorkspace` URLs (§11.2). |
+| SEC-5 | No child processes in the App or either island helper. No Apple Events except the M6 App's opt-in precise terminal jump (§12.1, D-I4). | Default to local app activation; require Automation consent for the specific allow-listed terminal. Denial, missing support or error falls back to app activation. Never send commands or keystrokes. |
 | SEC-6 | No embedded AI: no model calls of any kind, including the on-device Foundation Models framework and NaturalLanguage embeddings/classifiers. "Main topics" and "latest progress" use deterministic rules (§10). | Code review; CI grep for `FoundationModels`, `NLEmbedding`, `CoreML`, `CreateML`. |
-| SEC-7 | Session content lives only in the app's own sandbox container. No Spotlight indexing, no iCloud/CloudKit, no shared locations. | No Core Spotlight; no iCloud entitlements. |
+| SEC-7 | Keep the index and archived transcripts in the App's sandbox container. Only M6 Connected/Respond exchange minimal, masked, short-lived records in the user's private island spool (§19); never a transcript. | No Spotlight indexing, cloud storage or other shared locations. |
 | SEC-8 | No session content in logs. | `os.Logger` only; every content interpolation uses `privacy: .private`; no custom log files. |
+| SEC-9 | The island never grants a request automatically. Respond is opt-in per agent and client. With no explicit answer, the tool must not execute and the agent must show its own prompt. | Prove this for each supported version in EXP-I2 and the §19 failure cases before enabling a blocking hook. Otherwise show a reminder only. Hide the island from screen capture/sharing by default (ISL-6); verify by recording. |
 
 ---
 
@@ -134,8 +135,12 @@ remains a goal for a later release, after format capture and validation.
 | `ADInsights` | Titles, keywords, latest progress, status inference | ADCore, ADStore |
 | `ADPrivacy` | Secret-masking rules, excluded paths | ADCore |
 | `ADPricing` | Price table loading and validation, model matching, cost calculation (shared by the app and `Tools/pricing`) | ADCore |
+| `ADIsland` (M6, planned) | Island state, request queue and views; combines indexed state with optional local hook events | ADBridgeKit, existing index/insight interfaces |
+| `ADBridgeKit` (M6, planned) | File protocol and masking before anything leaves the process | Foundation; no external packages |
 
 The app target depends only on `AgentDashKit` and never touches SQL directly.
+In M6, the signed helpers `adb-hook` (called by the agent) and `adb-hooks`
+(run by the user) use only Foundation and ADBridgeKit. Neither is launched by the App.
 
 ### 4.3 Concurrency
 
@@ -1025,11 +1030,17 @@ Every list and chart needs: first indexing in progress, no data, no search resul
 
 All user-facing strings go through a String Catalog (`Localizable.xcstrings`). Ship English and Simplified Chinese; macOS picks the language from the user's settings. Dates and numbers use the user's locale and time zone; "today" starts at local midnight.
 
+### 11.13 Dynamic Island (M6)
+
+The optional top-of-display panel complements the menu bar. Hover to see live sessions;
+⌘-click opens the same session in the Dashboard. §19 defines what can be shown or
+answered at each installation tier, focus behavior, display fit and acceptance.
+
 ---
 
 ## 12. Privacy and security
 
-### 12.1 Entitlements (complete list — add nothing else)
+### 12.1 Entitlements (shipped baseline and gated M6 changes)
 
 ```xml
 <key>com.apple.security.app-sandbox</key><true/>
@@ -1048,7 +1059,19 @@ All user-facing strings go through a String Catalog (`Localizable.xcstrings`). S
 - `/.config/agent-dashboard/` is only used to read the price table; the app never writes there.
 - Temporary-exception entitlements need a justification only in App Store review; this app is distributed with Developer ID for personal use and is not reviewed.
 - **Verify in M0** that the signed app can read these directories. If not, fall back to onboarding: let the user pick each directory with `NSOpenPanel` (pre-navigated, hidden files shown) and store bookmarks.
-- Hardened Runtime ON with no exceptions.
+- Hardened Runtime ON with no exceptions in 0.1.x and M6 Observe.
+
+M6 adds permissions only when the corresponding feature is implemented and EXP-I4
+has verified the signed sandboxed build. For Connected/Respond, the only new
+home-relative read-write exception is `/.agent-dashboard/island/`; if unavailable,
+use a user-selected bookmark to that spool only. No write grant to any agent directory,
+the helper binaries, or their symlinks. For opt-in precise Jump only, the App may
+request `com.apple.security.temporary-exception.apple-events` for
+`com.apple.Terminal`, `com.googlecode.iterm2`, and `com.mitchellh.ghostty`,
+with `com.apple.security.automation.apple-events` and `NSAppleEventsUsageDescription`.
+Consent is per target. No network entitlement, Accessibility grant, helper-side
+Automation, or other Hardened Runtime exception. These are planned limits,
+not grants in the current product.
 
 ### 12.2 Secret masking (default on)
 
@@ -1177,6 +1200,13 @@ One change per commit; reference requirement IDs, e.g. `feat(ADP-CX): count toke
 3. Dependency check: only allow-listed packages in `Package.resolved`.
 4. Unit tests and performance tests (with baselines; > 20% regression fails).
 
+M6: when a helper or a permission ships, extend these checks in that same PR.
+Check the **exact** expected signed entitlements per artifact; scan both helpers
+as well as the App for networking and child processes. Reject Apple Events outside
+the App's precise Jump adapter and targets. Exercise a failing case for an
+out-of-scope target, permission or API; do not relax the shipped baseline to pass
+a spike. See §19 for protocol and native acceptance.
+
 ---
 
 ## 15. Testing and acceptance
@@ -1251,6 +1281,7 @@ sources or request input permissions. See the [input QA matrix](reports/FIXED-IN
 | M3 Search and insights | Tokenizer, query syntax, snippets, match navigation, Overview tab, Projects page, status inference | NFR-4 met; Chinese search tests pass |
 | M4 Token Usage, cost, menu bar | All periods, readouts, chart, table, metric switch, limits; price-table interface and `Tools/pricing`, cost calculation and recomputation; first real `pricing.json` filled from official vendor pages; menu bar panel | NFR-5 and NFR-10 met; matches Figma |
 | M5 Polish and release | Responsive rules, archive and retention, masking and exclusions, launch at login, performance tuning, signing and notarization | Every box in §15.5 checked |
+| M6 Dynamic Island (after M5) | I0 exploration → I1 Observe → I2 Connected → I3 Respond → I4 Polish | [M6 development gates](DEVELOPMENT_PLAN.md#m6-dynamic-island); §19 evidence on the candidate, per agent/client. No support claim for unverified paths. |
 
 ---
 
@@ -1263,8 +1294,20 @@ sources or request input permissions. See the [input QA matrix](reports/FIXED-IN
 | D-1 | What are the "separate environments"? | Use the observed storage layout and record fields to distinguish profiles; see EXP-1 (§5.1.1) and FORMATS.md. |
 | D-2 | Which agents in v1? | Claude Code, Codex (CLI and desktop app), GitHub Copilot CLI (including the Copilot App), Grok Build. Not Gemini CLI / Antigravity, not Cursor. |
 | D-4 | Token accounting | Totals include cache reads and writes. Add cost estimates from vendor list prices; the price table is a static file an agent updates periodically (§8.4–8.5). |
-| D-5 | Telemetry | Ignore telemetry; read only session data agents keep locally; open no ports. |
+| D-5 | Telemetry | Ignore telemetry; read local session data and open no ports. M6 adds only the opt-in local hook exchange in D-I2; it does not ingest telemetry. |
 | D-6 | On-device models | Not used: insights are deterministic and must not depend on on-device AI. |
+
+**M6 decisions confirmed 2026-12-03 (FR-001 v0.3):**
+
+| ID | Decision |
+|---|---|
+| D-I1 | Respond is opt-in per agent, only after EXP-I2 proves native-prompt fallback on that client/version. |
+| D-I2 | Use a private file spool; no sockets, localhost, HTTP hooks or quota APIs. |
+| D-I3 | Only the user runs the installer that changes personal hook configuration. The App stays read-only toward agents. |
+| D-I4 | Precise Jump is opt-in: Terminal, iTerm2 and Ghostty 1.3+ only, after Automation consent. All other targets stay at app level. |
+| D-I5 | Sounds on for approval, question, plan ready, done and failed; session started off. |
+| D-I6 | Show count in the collapsed right ear by default. |
+| D-I7 | Ship the dashboard first; the island is M6, after M5. |
 
 **Defaults still in effect (no objection raised; can change any time):**
 
@@ -1301,6 +1344,143 @@ Figma sync status (2026-11-17): items 1, 2, 4, 5, 6, 7 and 9 are in the prototyp
 12. Search filters shown as tokens in the search field; "Smart Groups" in the sidebar.
 13. "Environments" sidebar section when there is more than one (after the Codex environments are confirmed).
 14. Clickable active sessions in the menu bar panel; optional local notification when approval is needed.
+
+---
+
+## 19. Dynamic Island (FR-001 v0.3, M6)
+
+The island answers “which session needs me?” without interrupting typing. It
+never sends new prompts, runs a shell, exports a transcript or implements an
+“always allow” rule. The requirements below describe the next milestone; they
+are not a capability report. A missing client, terminal or display is **untested**.
+
+For the first island release, P0 covers shell, Monitor, verified permission
+requests, app-level Jump, Done/Failed, core settings and fit (ISL-1–4, 10–15,
+20–25, 50–51, 60–61, 70–72, 80–85 and 87). P1 adds alternate readouts,
+capture exclusion, questions, Claude plans, precise Jump, sound controls,
+local notifications, health and compact ears (ISL-5–6, 30–31, 40–41, 52–55,
+62–63, 65, 73–74, 86 and 88). Other agents' plan flows and imported sound packs
+are P2 (ISL-42, 64); ISL-56 lists unsupported jumps. Priority never overrides
+agent evidence or the user's consent.
+
+### 19.1 Installation tiers and user actions
+
+| Tier | What the user gets | Boundary |
+|---|---|---|
+| Observe (no hooks) | Working, Done and Failed from existing ingest and §10.4; Monitor cards, usage and banners. | No exact terminal or pending request can be inferred. Use Open in Dashboard. No configuration, spool or permission changes. |
+| Connected (non-blocking hooks) | Precise events and terminal hints; Jump to the app; a reminder when the user is needed. | Hooks return immediately; the terminal remains responsible for its own prompt. |
+| Respond (additional opt-in) | The user can explicitly answer a verified request in the island. | Require verified decision **and fallback** on that agent/client/version. With no proof, do not install a blocking hook. |
+
+**Agent coverage.** Claude Code is targeted for permission, question and plan;
+Codex CLI/app for permission; Copilot CLI/app for Connected, with permission
+only on a verified surface. Test desktop apps separately: if personal hooks
+do not reach an app, it stays Observe-only. Grok Build v1 is at most Connected
+with reminders: never install a blocking hook. Its indexing is still deferred
+in [the shipped release scope](RELEASE-SCOPE.md). For other agents' questions
+and plans, use a reminder and Jump unless EXP-I3 proves a supported answer
+path within that tier. No cloud sessions or quota lookups.
+
+**Panel and Monitor (ISL-1–6, ISL-10–15).** Use a borderless, non-activating
+panel on all Spaces, also above full-screen windows. Centre equal ears around
+the screen's measured notch; on a selected display without a notch use a
+floating pill. Only explicit editing of a request text field may take key focus.
+Priority: Needs you > Failed > Done (6 s) > Working > Idle (hidden). The right
+ear defaults to count; alternatives are the indexed Codex 5 h used % and today's
+estimated cost, matching the menu readouts. Expand on 0.3 s hover, click or
+⌃⌥Space without Accessibility; collapse on Esc or 0.4 s after pointer exit.
+
+One card per live session shows agent, title, project, elapsed time, status,
+last prompt, current action and terminal when known. Sort needs-you first, then
+running by activity, then waiting for reply. Filter All / Needs you / Running;
+scroll after five visible cards. A click jumps when a target is known; ⌘-click
+opens the indexed session. Review opens its request. Show running/needs-you
+counts, available Codex limits and a footer with Open Dashboard (⌘D), today's
+tokens/cost, mute and Settings. Prefer a hook's state for the same agent + session
+ID, use inference for gaps, and label unmatched hook sessions “live, not indexed yet”.
+
+**Decisions (ISL-20–25, ISL-30–31, ISL-40–42).** Show the oldest pending
+request first, the number queued, agent, project and raw tool name. Show a
+masked numbered diff (200 lines then Open in Dashboard), full command and cwd,
+or MCP server/tool and formatted arguments (40 lines). The user can Allow,
+Deny with optional reason, or Answer in terminal. Offer Allow for this session
+only for a verified matching permission scope. A request opens directly, sounds
+once, and remains pending if the view collapses. Default timeout 60 s (choices
+30/60/120); cap it at the agent hook timeout minus 5 s.
+
+For a verified Claude question, support single/multiple choices, Other text,
+multi-step questions, keys 1–9 and Return; compare the resulting transcript to
+a terminal answer. Render a 300-line plan natively (including lists, code and
+tables; no web view). Show the agent's actual plan choices: explicitly approve
+and accept edits in its supported mode, approve and review each edit, or keep
+planning with feedback. No default choice is submitted for the user.
+
+**Jump (ISL-50–56).** Record terminal hints at session start. Level 0 activates
+the recorded app, or opens the local project folder in the VS Code family.
+Level 1 is limited to D-I4: select the matching TTY in Terminal or iTerm2;
+in Ghostty 1.3+ probe its scripting interface for each jump and match cwd then
+title. Offer a chooser for multiple matches, remembering the selection for
+that session. Disabled scripting, no match or error → Level 0. Show what was
+focused; ⇧⌘J jumps to the oldest waiting request. No tmux/zellij pane selection
+or Alacritty window selection. Never guess a split or broaden Automation access.
+
+**Banners, sound and Settings (ISL-60–65, ISL-70–74).** Pause the Done timer
+on hover. Show turn summary, changed lines, tokens/cost and a masked last reply
+(≤300 characters) when known. On failure show the error and Jump / Copy resume
+command where supported. Synthesize the built-in sounds locally (≤1.5 s);
+offer per-event toggles, volume/mute and default suppression when that terminal
+is frontmost. Use a local needs-you notification if the island is hidden.
+Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
+malformed packs). Island settings control displays, expansion, readout, sounds
+and response timeout; Respond is off until eligible hooks exist and the user opts in.
+Show per-agent hook status, trust/error, config path and a **copy command**
+action. Read installer status from the spool and show last event/pending count.
+The App never runs an installer or silently edits any configuration.
+
+### 19.2 Private hook exchange and failure behavior
+
+The agent invokes the signed, zero-network `adb-hook` via stdin. It writes
+versioned files only to `~/.agent-dashboard/island/`: `events/`, `requests/`,
+`responses/`, `sessions/` and a heartbeat. Use atomic same-directory rename,
+0700 directories and 0600 files. Mask before writing, keep only displayed
+fields, truncate previews and reject files over 256 KB. Discard consumed events
+and responses; expire stale files after 24 h (launch and hourly). Skip unknown
+schema versions and count them in health; ignore unknown fields of a known
+version. Log only counts and error codes, including in both helpers.
+
+Non-blocking hooks emit no stdout, exit 0 and do not wait for the App. Suppress
+duplicate Claude callbacks inherited by Grok. Blocking requires a live heartbeat
+(updated every 2 s, stale after 5 s); match only the outstanding request's
+random 128-bit ID, owner and 0600 response. On quit release pending requests;
+on crash, expiry, explicit release, unreadable spool or invalid input return
+control to the agent's own native prompt. “No output” is an acceptable release
+**only** where EXP-I2 proved the tool stays stopped and the prompt appears.
+
+The helpers ship in the bundle; the user runs `adb-hooks` in Terminal to create
+stable links under `~/.agent-dashboard/bin/`. Install only the verified entries
+in the selected personal hook files (Claude: `~/.claude/settings.json`; Codex:
+`~/.codex/hooks.json`; Copilot/Grok: `~/.copilot/hooks/agent-dashboard.json`
+or `~/.grok/hooks/agent-dashboard.json`, respectively). Never touch project
+hooks. Provide status, dry-run, exact diff, confirmation, backup and scoped
+uninstall. Repeat install must change nothing. Uninstall removes only owned
+entries, preserving later user edits; with no intervening edits, the original
+config must be restored byte for byte. The installer reports required agent trust.
+
+### 19.3 Display fit and release evidence
+
+| Case | Required outcome |
+|---|---|
+| Fit (ISL-80–82, ISL-85) | Compute bounds for the actual display after display/Dock/lid changes. Width ≤ display width − 32 pt (preferred 660 pt monitor/request, 700 plan, 600 done). Height ≤ min(80% of display height, distance from display top to visible-frame bottom − 12 pt). Pin header/filters and actions/footer; only the middle scrolls. Fold queue, hide hints, then scroll down to 4 diff lines, 120 pt plan, 2 options or 2 cards. Below that, show a one-line summary and Open in Dashboard with pinned actions. |
+| Compact (ISL-83–84, ISL-86–88) | Below 560 pt width shorten metadata/pills/hints and move scoped allow to the overflow menu. Compact cards below 760 pt display height or when fewer than three full cards fit. Collapse on outside click without answering; support needs-you-only in full screen. Standard/Compact ears are 112/36 pt; automatic selection requires EXP-I8. |
+| Display matrix (ISL-87, NFR-I7) | Snapshot 1024×640, 1280×800, 1512×982, 1728×1117, external 2560×1440 and lid-closed external-only; Dock bottom/left/auto-hidden, light/dark, English/Simplified Chinese. Check pinned actions without scrolling, nothing off-screen or covered by the Dock, and notch alignment within 2 pt on 14″ and 16″ models. Separate geometry tests from actual hardware evidence. |
+| Performance (NFR-I1–I6) | p95 hook event → visible ≤300 ms; click → agent unblocked ≤500 ms; non-blocking bridge exit ≤50 ms. Island idle CPU <0.5%, added memory <30 MB, animations at display refresh rate. Verify uninterrupted terminal input, no duplicate sounds, 30 live sessions and 10 queued requests. |
+| Failure and privacy | Exercise App absent, graceful quit mid-request, crash/stale heartbeat, deadline, malformed payload, full disk and deleted spool. Each supported blocking client must visibly prompt with no tool execution. Verify default capture exclusion with a real recording; a window setting alone is not evidence. |
+
+The [M6 development gates](DEVELOPMENT_PLAN.md#m6-dynamic-island) define the
+I0 experiments and required evidence before implementing the matching feature.
+Use unit tests for state priority, queue/timers, masking, layout, Markdown and
+spool boundaries; replay sanitized hook payloads and expected decisions with
+a fake agent for integration tests. These checks complement, but cannot replace,
+real-client fallback, signed-sandbox and device evidence.
 
 ---
 

@@ -76,6 +76,45 @@ thresholds, privacy rules, and any new settings input. Report actual Apple Pinyi
 and ABC results separately from prefilled functional tests; an unverified input
 case remains open for release.
 
+## M6 Dynamic Island
+
+FR-001 v0.3 is accepted for **after M5**. [SPEC §19](SPEC.md#19-dynamic-island-fr-001-v03-m6)
+is the implementation contract. Keep the 0.1.x baseline until each gated change
+ships; planning an exception does not change a signed binary or prove a client
+supports it. Each independently acceptable work item gets its own branch and PR.
+
+| In order | Deliverable | Evidence before moving on |
+|---|---|---|
+| I0 · Explore | Record observed versions, client surfaces, sanitized fixtures and outcomes in [FORMATS.md](FORMATS.md); update the agent/terminal capability tables from evidence. | EXP-I1–I7 below each have a result or explicit unavailable/deferred disposition. Missing evidence disables the matching feature; it must not delay no-hooks Observe. EXP-I8 is optional. |
+| I1 · Observe | Non-activating panel, notch/external layouts, Monitor and Done/Failed, sounds and usage readout from the existing index. | With **no hooks**, type in a terminal while two representative sessions update. Hover to expand, then ⌘-click the correct indexed session. Check focus, 1024×640 and a no-notch display, and measure NFR-I4. |
+| I2 · Connected | Signed helpers, private spool, precise events, terminal hints, app-level Jump and Island settings. | Measure NFR-I1/I3; demonstrate install, repeat install and uninstall on disposable configs, preserving unrelated entries and byte-identical restoration without intervening edits. Verify no config writes by the App. |
+| I3 · Respond | Per-agent opt-in permission, and verified question/plan flows for Claude. | EXP-I1/I2 on the exact version and surface, NFR-I2 and all §19.3 failure cases. Observe both the native prompt and absence of tool execution until the user answers. No evidence → no blocking hook. |
+| I4 · Polish | Precise Jump and ambiguity chooser, capture exclusion, local sounds/optional packs, localization and fit. | Demonstrate correct target with 10+ tabs, Ghostty ambiguity and denied-consent fallback. Verify an actual screen recording, native focus and the entire ISL-87 display matrix. Separate manual hardware gaps from passing simulated cases. |
+
+**I0 experiments.** Use invented sessions in an isolated test profile; publish
+only synthetic or sanitized fixtures. A public description, a replay or a process
+exit code alone cannot establish what the real agent did on timeout.
+
+| ID | Question to settle on the tested build |
+|---|---|
+| EXP-I1 | What event, session ID, input and decision actually reach each CLI? Capture permission and Claude question/plan round trips; verify Copilot session-ID mapping and Grok duplicate suppression. |
+| EXP-I2 | For each candidate blocking client/version, test empty output, explicit release and hook timeout with a harmless observable action. Record whether the native prompt appeared **and** whether the action ran before the user answered. Unsafe or unknown → reminders only. |
+| EXP-I3 | Which other agents expose a question or plan event **and** a supported answer path? Without both, show only a reminder within the supported tier. |
+| EXP-I4 | Can a signed sandboxed test build use only the spool grant and the three consented Automation targets? Test rejection as well as success. Use a user-selected spool bookmark or app-level Jump if the respective permission is unavailable. |
+| EXP-I5 | Test personal hooks independently in Codex desktop and Copilot app; CLI success does not cover either. No callbacks → Observe only. |
+| EXP-I6 | Verify Terminal/iTerm2 TTY selection, Ghostty cwd/title ambiguity, chooser and script-disabled fallback. Record other terminals' capabilities without adding a target to D-I4. |
+| EXP-I7 | Is a Claude rate-limit reading already on disk? Record the observed schema or absence without content; never call a usage API. |
+| EXP-I8 (optional) | Can the sandbox detect crowded menu-bar bounds without a screen-recording grant? Otherwise retain manual Standard/Compact ears. |
+
+**Merge gate for every M6 PR.** Hand the base/head SHAs, requirement IDs, scope,
+candidate evidence and remaining gaps to a subagent that made no part of the
+change. It reviews that exact diff read-only. For Respond, the reviewer must
+independently check that no user decision means no tool execution. Record the
+verdict and any blocking findings on the PR. After fixes, re-run the applicable
+checks and obtain an independent verdict on the **new** head. The coordinator
+merges only an accepted, reviewed SHA; if the base changes, verify the combined
+result as required by the general review gate above.
+
 ## Remaining development and acceptance review
 
 Use the exact integrated candidate for release checks. A feature passing on a

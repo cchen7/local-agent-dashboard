@@ -17,18 +17,19 @@ The app is **fully local and never touches the network.**
 
 ## Read before you write code
 
-1. `docs/SPEC.md` is the single source of truth. Always read §0 (how to use the spec) and §2 (hard constraints), then the sections for your task.
+1. `docs/SPEC.md` is the single source of truth. Always read §0 (how to use the spec) and §2 (hard constraints), then the sections for your task. For M6, read §19 and the [Dynamic Island development gates](docs/DEVELOPMENT_PLAN.md#m6-dynamic-island) before changing any hook or permission.
 2. The design is in the project Figma file (request access from the maintainer; frame and node IDs are in SPEC §11). The spec wins when they disagree; SPEC §18 lists the adjustments.
 3. `docs/FORMATS.md` records what agent files really look like on this machine. It overrides SPEC §5 where they differ.
 4. `docs/DECISIONS.md` records decisions made during implementation. Read it so you don't re-decide.
 
 ## Hard rules (never break; details in SPEC §2)
 
-- **No network, ever.** No `network.client` / `network.server` entitlements. No `URLSession`, `Network` framework, sockets, `WKWebView`, update frameworks, analytics or crash reporters. This includes localhost.
-- **Read-only.** Never write, move, delete, lock or touch files under `~/.claude`, `~/.codex`, `~/.copilot`, `~/.grok` or any user-added source — not in the app, not in tests, not in tools. Read other apps' SQLite files only from a snapshot copy.
+- **No network, ever**, including both planned M6 helpers. No `network.client` / `network.server` entitlements. No `URLSession`, `Network` framework, sockets, `WKWebView`, update frameworks, analytics or crash reporters. This includes localhost.
+- **Agent sources stay read-only.** The App, event bridge, tests and ordinary tools never change agent files; read external SQLite only from a snapshot copy. The sole M6 exception is the separate user-run `adb-hooks` installer for its listed personal hook entries and backups (SPEC §19.2). The App never runs it. Use disposable configs for automated tests.
 - **No AI.** No model calls of any kind, including Apple's on-device Foundation Models, NaturalLanguage embeddings, Core ML. Topics, titles and status come from deterministic rules (SPEC §10).
-- **Entitlements are frozen** to the list in SPEC §12.1. **Dependencies are frozen** to GRDB.swift (pinned); zstd only if `.jsonl.zst` files really exist.
-- **No child processes, no Apple Events.**
+- **Entitlements are frozen per shipping artifact** (SPEC §12.1). M6 additions are gated by EXP-I4 and confined to the private spool and opt-in precise Jump. Keep dependency rules unchanged: GRDB.swift (pinned); zstd only if `.jsonl.zst` files really exist.
+- **No child processes** in the product, including island helpers. The only M6 Apple Events exception is opt-in precise Jump from the App to Terminal, iTerm2 or Ghostty after consent; otherwise activate the app only.
+- **No automatic approval.** Do not install a blocking hook unless EXP-I2 proved the exact client/version returns to its own prompt with no tool execution on failure. Grok v1 is reminders only.
 - **Session content stays private:** never put it in logs (`os.Logger` with `privacy: .private`), commits, PR descriptions, issues, fixtures or screenshots shared outside this machine.
 
 Changing any of these needs explicit approval from the product owner. Do not implement it; raise it as a question in the PR.
@@ -132,6 +133,7 @@ the verified test app's windows and avoid tools that can auto-launch it.
 - Performance-sensitive work meets the budgets in SPEC §13.
 - Docs updated (`FORMATS.md`, `DECISIONS.md`, `SPEC.md` when behavior changed).
 - The PR description lists requirement IDs and any decisions taken.
+- For each M6 PR, an independent subagent that did not implement the change reviews the final head SHA before merge. Record its verdict, address blocking findings, and re-review any new head.
 
 ## When unsure
 
