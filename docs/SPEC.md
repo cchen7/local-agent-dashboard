@@ -1059,7 +1059,9 @@ answered at each installation tier, focus behavior, display fit and acceptance.
 - `/.config/agent-dashboard/` is only used to read the price table; the app never writes there.
 - Temporary-exception entitlements need a justification only in App Store review; this app is distributed with Developer ID for personal use and is not reviewed.
 - **Verify in M0** that the signed app can read these directories. If not, fall back to onboarding: let the user pick each directory with `NSOpenPanel` (pre-navigated, hidden files shown) and store bookmarks.
-- Hardened Runtime ON with no exceptions in 0.1.x and M6 Observe.
+- Hardened Runtime ON with no exceptions in 0.1.x and an I1 Observe-only build.
+  A later multi-tier build has one signed entitlement set: selecting Observe at
+  runtime must neither use the spool/Automation grants nor request consent.
 
 M6 adds permissions only when the corresponding feature is implemented and EXP-I4
 has verified the signed sandboxed build. For Connected/Respond, the only new
@@ -1205,7 +1207,9 @@ Check the **exact** expected signed entitlements per artifact; scan both helpers
 as well as the App for networking and child processes. Reject Apple Events outside
 the App's precise Jump adapter and targets. Exercise a failing case for an
 out-of-scope target, permission or API; do not relax the shipped baseline to pass
-a spike. See §19 for protocol and native acceptance.
+a spike. On the actual distribution bundle, verify the signature, Team ID
+(must match the enclosing App) and Hardened Runtime of `Contents/Helpers/adb-hook`;
+an ad-hoc build cannot satisfy BR-1. See §19 for protocol and native acceptance.
 
 ---
 
@@ -1380,6 +1384,11 @@ in [the shipped release scope](RELEASE-SCOPE.md). For other agents' questions
 and plans, use a reminder and Jump unless EXP-I3 proves a supported answer
 path within that tier. No cloud sessions or quota lookups.
 
+When one personal hook file is consumed by multiple clients, do not register
+a blocking entry until all reachable consumers pass EXP-I2, or until a verified
+registration filter confines it to opted-in, tested clients. A bridge check
+after the hook is invoked does not isolate clients at registration time.
+
 **Panel and Monitor (ISL-1–6, ISL-10–15).** Use a borderless, non-activating
 panel on all Spaces, also above full-screen windows. Centre equal ears around
 the screen's measured notch; on a selected display without a notch use a
@@ -1438,9 +1447,16 @@ The App never runs an installer or silently edits any configuration.
 
 ### 19.2 Private hook exchange and failure behavior
 
-The agent invokes the signed, zero-network `adb-hook` via stdin. It writes
-versioned files only to `~/.agent-dashboard/island/`: `events/`, `requests/`,
-`responses/`, `sessions/` and a heartbeat. Use atomic same-directory rename,
+The agent invokes the signed, zero-network `adb-hook` via stdin. Files under
+`~/.agent-dashboard/island/` have explicit producers and consumers:
+
+| Producer | Files | Consumer |
+|---|---|---|
+| `adb-hook` | Versioned `events/`, `requests/` and `sessions/` (terminal hints) | The App reads these and removes events after consumption. |
+| App only | `responses/<request-id>.json` and the heartbeat | The bridge reads the heartbeat, then reads and removes only its matching response. It never refreshes the heartbeat or writes a decision file. |
+| User-run `adb-hooks` only | Installer status record in the spool | Settings reads it; neither the App nor the event bridge runs the installer. |
+
+Use atomic same-directory rename,
 0700 directories and 0600 files. Mask before writing, keep only displayed
 fields, truncate previews and reject files over 256 KB. Discard consumed events
 and responses; expire stale files after 24 h (launch and hourly). Skip unknown
@@ -1449,7 +1465,8 @@ version. Log only counts and error codes, including in both helpers.
 
 Non-blocking hooks emit no stdout, exit 0 and do not wait for the App. Suppress
 duplicate Claude callbacks inherited by Grok. Blocking requires a live heartbeat
-(updated every 2 s, stale after 5 s); match only the outstanding request's
+(App refreshes every 2 s; absent or older than 5 s means unavailable).
+Recheck it while a request is pending; match only the outstanding request's
 random 128-bit ID, owner and 0600 response. On quit release pending requests;
 on crash, expiry, explicit release, unreadable spool or invalid input return
 control to the agent's own native prompt. “No output” is an acceptable release
