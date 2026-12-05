@@ -1354,3 +1354,14 @@ The header and footer stay fixed. Less room folds the waiting rows into
 an ear count before replacing the detail with a summary. Verify ten
 requests in SyntheticQA without registering blocking hooks or sending a
 decision.
+
+## DEV-132 — Keep native question drafts local until the client is qualified (ISL-30)
+
+A normalized question keeps the order of its distinct labeled options.
+Single and multiple answers start empty; going back preserves a
+question's draft. Other replaces a single answer only after valid
+input, and can join a multiple answer. Preparing the final draft in
+SyntheticQA never sends it. The preview captures number and Return keys
+only in its explicit, owned keyboard mode, and the Island can take key
+focus only during an explicit Other edit. The ordinary App has no
+fixture route or new key focus path.
