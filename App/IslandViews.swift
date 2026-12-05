@@ -29,7 +29,12 @@ struct IslandSettingsPane: View {
                     Text("Codex 5h used").tag(IslandReadout.codex)
                     Text("Today's estimated cost").tag(IslandReadout.cost)
                 }
-                Toggle("Allow window sharing", isOn:binding(\.allowCapture))
+                Toggle("Include Island in window sharing", isOn:binding(\.allowCapture))
+                    .accessibilityIdentifier("island.settings.sharing")
+                Text("Full-display sharing may still show the Island. To hide it, turn off Show Dynamic Island before sharing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("island.settings.sharingHelp")
             }
             Section("Island sounds") {
                 Toggle("Play island sounds",isOn:binding(\.sound))
