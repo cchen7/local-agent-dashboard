@@ -1,6 +1,6 @@
 # M6 · Measure packaged Connected event-to-visible latency
 
-Branch: docs/m6-packaged-visible-latency · NFR-I1, SPEC §19.3.
+Branch: chore/m6-packaged-visible-latency · NFR-I1, SPEC §19.3.
 
 Qualify the current signed App's native Connected display against the actual
 packaged lifecycle helpers. Use a disposable no-network home and profiles;
@@ -20,3 +20,11 @@ overriding the prior NFR-I3 outliers.
 The run does not qualify hosted agents, approval delivery, burst timing,
 clean-account launch or the display matrix. Publish sanitized results and
 obtain independent review of the exact change before merge.
+
+The preflight reproduced Foundation returning a /tmp alias for a home under
+/private/tmp. The packaged helper correctly rejects that alias. Add an
+explicit option in SyntheticQA only for a fixed UUID-named private fixture
+under /Users/Shared. Preserve the default fixture location and the ordinary
+Release path. The alternate location still requires the exact spool and a
+native directory grant. Use this canonical location for the unchanged
+Developer ID packaged helpers.

@@ -122,8 +122,13 @@ import Observation
         guard !shuttingDown else { return }
         let host: URL?
         #if AGENTDASH_SYNTHETIC_ONLY
-        host = ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_ID"].flatMap(UUID.init(uuidString:))
-            .map { URL(fileURLWithPath:"/private/tmp/AgentDashboard-IslandQA-" + $0.uuidString + "/home", isDirectory:true) }
+        let environment = ProcessInfo.processInfo.environment
+        // Foundation can shorten /private/tmp to the /tmp symlink for an
+        // external helper's home. Use a fixed canonical root for that QA run.
+        let fixtureRoot = environment["AGENTDASH_SYNTHETIC_ISLAND_SHARED_FIXTURE"] == "1"
+            ? "/Users/Shared" : "/private/tmp"
+        host = environment["AGENTDASH_SYNTHETIC_ISLAND_ID"].flatMap(UUID.init(uuidString:))
+            .map { URL(fileURLWithPath:fixtureRoot + "/AgentDashboard-IslandQA-" + $0.uuidString + "/home", isDirectory:true) }
         #else
         host = hostPath.map { URL(fileURLWithPath:$0,isDirectory:true) }
         #endif
