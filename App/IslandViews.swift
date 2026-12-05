@@ -117,7 +117,19 @@ struct IslandSettingsPane: View {
         }
         LabeledContent("Codex") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.codex")
         LabeledContent("Grok Build") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.grok")
-        Text("Approvals stay in the terminal.").font(.caption).foregroundStyle(.secondary)
+        if bridge.canEnableRespondWrite || bridge.respondWriteEnabled {
+            Toggle("Review Claude Write requests",isOn:.init(get:{ bridge.respondWriteEnabled },
+                                                              set:{ bridge.setRespondWriteEnabled($0) }))
+                .accessibilityIdentifier("island.respond.enabled")
+        }
+        if bridge.respondWriteEnabled {
+            Text("Applies to Claude Code 2.1.337 sessions started with this command. Turns off when you disconnect or quit.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Copy scoped Claude launch command") { bridge.copyRespondLaunchCommand() }
+                .disabled(!bridge.canEnableRespondWrite).accessibilityIdentifier("island.respond.copyLaunch")
+        } else {
+            Text("Approvals stay in the terminal.").font(.caption).foregroundStyle(.secondary)
+        }
         // Settings can stay mounted after closing. Fixed timestamps need no timer.
         let timestamp = Date.FormatStyle(date: .abbreviated, time: .standard).locale(locale)
         if let date = bridge.installerReport {
@@ -284,16 +296,12 @@ struct IslandSurface: View {
                 } else if open, let approvalPreview {
                     let available = geometry.size.height-top
                     let layout = IslandApprovalPreview.Layout(details:approvalPreview,available:available,queue:approvalQueue)
-                    #if AGENTDASH_SYNTHETIC_ONLY
                     let bridge = controller.model.islandIntegration
                     let qualification = qualificationPresentation.map { presented in
                         ApprovalQualification(presentation:presented,total:bridge.qualificationApprovals.count,
                                               waitingForWrite:bridge.qualificationInFlight == presented.request.id,
                                               answer:{ controller.answerQualification(presented,$0) })
                     }
-                    #else
-                    let qualification: ApprovalQualification? = nil
-                    #endif
                     ears(foldedQueue:layout.foldedCount).foregroundStyle(.white).frame(height:top)
                     IslandApprovalPreview(details:approvalPreview,queue:approvalQueue,layout:layout,qualification:qualification,
                                           close:controller.close,openDashboard:{ controller.dashboard() })
@@ -427,6 +435,11 @@ struct IslandSurface: View {
             .accessibilityElement(children:.contain)
             .accessibilityIdentifier(open ? "island.monitor" : banner ? "island.banner" : "island.surface")
         }
+    }
+
+    static func canReviewWrite(height: CGFloat, queue: IslandApprovalQueue) -> Bool {
+        guard case .write(_,_,false) = queue.oldest.details else { return false }
+        return IslandApprovalPreview.Layout(details:queue.oldest.details,available:height,queue:queue).showsBody
     }
 
     private func ears(foldedQueue: Int? = nil) -> some View {
@@ -850,7 +863,7 @@ private struct IslandApprovalPreview: View {
             switch details {
             case .unavailable: minimumDetail = 32
             case .diff: minimumDetail = 4*IslandApprovalPreview.rowHeight
-            case .command,.mcp: minimumDetail = 64
+            case .command,.mcp,.write: minimumDetail = 64
             }
             showsBody = details != .unavailable && bodyHeight >= minimumDetail
             let waitingCount = queue?.waitingCount ?? 0
@@ -861,16 +874,21 @@ private struct IslandApprovalPreview: View {
 
     private var hasMore: Bool {
         switch details {
-        case .diff(_,let more),.mcp(_,_,_,let more): more
+        case .diff(_,let more),.mcp(_,_,_,let more),.write(_,_,let more): more
         default: false
         }
+    }
+
+    private var heading: LocalizedStringKey {
+        if qualification?.request.isRespondWrite == true { return "Claude Write request" }
+        return qualification == nil ? "Approval details preview" : "Fixture permission request"
     }
 
     var body: some View {
         VStack(spacing:0) {
             VStack(alignment:.leading,spacing:4) {
                 HStack {
-                    Text(qualification == nil ? "Approval details preview" : "Fixture permission request").lineLimit(1)
+                    Text(heading).lineLimit(1)
                         .accessibilityIdentifier("island.approval.heading")
                     Spacer(minLength:6)
                     if let queue {
@@ -911,6 +929,7 @@ private struct IslandApprovalPreview: View {
                             Button("Answer in terminal") { qualification.answer(.release) }
                                 .accessibilityIdentifier("island.approval.release")
                             Button("Allow once") { qualification.answer(.allowOnce) }
+                                .disabled(qualification.request.isRespondWrite && (!layout.showsBody || !qualification.request.canAllowOnce))
                                 .accessibilityIdentifier("island.approval.allow")
                         }.disabled(qualification.waitingForWrite || qualification.request.expires <= context.date)
                     }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
@@ -966,6 +985,22 @@ private struct IslandApprovalPreview: View {
                 LabeledContent("MCP server") { Text(verbatim:server) }
                 LabeledContent("Tool") { Text(verbatim:tool) }
                 Text(verbatim:arguments).font(.callout.monospaced()).accessibilityIdentifier("island.approval.arguments")
+            }
+        case .write(let target, let contents, let truncated):
+            VStack(alignment:.leading,spacing:8) {
+                LabeledContent("File to write") { Text(verbatim:target).textSelection(.enabled) }
+                    .accessibilityIdentifier("island.approval.write.target")
+                if contents.isEmpty {
+                    Text("Empty proposed file").font(.caption)
+                } else {
+                    Text("Proposed contents (credentials masked)").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim:contents).font(.caption.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .accessibilityIdentifier("island.approval.write.contents")
+                }
+                if truncated {
+                    Text("Open the terminal to review the complete write.").font(.caption).foregroundStyle(.secondary)
+                }
             }
         case .unavailable: EmptyView()
         }

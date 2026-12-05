@@ -5,6 +5,7 @@ import Foundation
 /// Passive display values from normalized approval details. This layer has
 /// no hook, authorization, filesystem, or response operations.
 public enum IslandApprovalDetails: Equatable, Sendable {
+    case write(target: String, contents: String, truncated: Bool)
     public struct DiffRow: Equatable, Sendable {
         public enum Kind: Equatable, Sendable { case metadata, context, removal, addition }
         public let kind: Kind

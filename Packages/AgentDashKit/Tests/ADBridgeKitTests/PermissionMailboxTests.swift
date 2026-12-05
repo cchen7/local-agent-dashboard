@@ -285,3 +285,61 @@ func permissionMailboxRejectsAPartialHeadInventory() throws {
     #expect(f.box.poll(pending) == .waiting)
     #expect(try f.responseDir().names().isEmpty)
 }
+
+@Test("SEC-9: the Write lane needs an opted-in owner and publishes validated display data only")
+func respondWriteNeedsItsOwnOwnerAndRedactsBeforePublication() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let mailbox = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    do {
+        let fixtureReader = try f.readerSpool.acquirePermissionReader()
+        #expect(try mailbox.currentRespondOwner() == nil)
+        withExtendedLifetime(fixtureReader) {}
+    }
+    let reader = try f.readerSpool.acquireRespondReader()
+    let owner = try #require(try mailbox.currentRespondOwner())
+    let preview = try #require(RespondWritePreview(target:"/example/start.txt",directory:"/example/project",
+                                                contents:"API_TOKEN=synthetic-secret\npublic=kept"))
+    #expect(try mailbox.open(sessionID:"s",islandSeconds:30,hookSeconds:35,kind:.respondWrite,
+                            writePreview:preview,expectedOwner:UUID()) == nil)
+    let pending = try #require(try mailbox.open(sessionID:"s",islandSeconds:30,hookSeconds:35,kind:.respondWrite,
+                                               writePreview:preview,expectedOwner:owner))
+    let request = try #require(try reader.pendingPermissions().first)
+    let bytes = try #require(try BridgeDirectory.anchor(f.root).child("requests").read(request.id.uuidString+".json")).data
+    let disk = String(decoding:bytes,as:UTF8.self)
+    #expect(!disk.contains("synthetic-secret"))
+    #expect(disk.contains("public=kept"))
+    #expect(mailbox.poll(pending) == .waiting)
+    try reader.answerOldestPermission(request,decision:.allowOnce)
+    #expect(mailbox.poll(pending) == .decided(.allowOnce))
+}
+
+@Test("SEC-9: a clipped Write preview cannot be approved from the panel")
+func respondWriteRefusesApprovalForAnIncompletePreview() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquireRespondReader()
+    let mailbox = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    let owner = try #require(try mailbox.currentRespondOwner())
+    let preview = try #require(RespondWritePreview(target:"/example/start.txt",directory:nil,contents:String(repeating:"a",count:2048)))
+    #expect(preview.truncated)
+    let pending = try #require(try mailbox.open(sessionID:"s",islandSeconds:30,hookSeconds:35,kind:.respondWrite,
+                                               writePreview:preview,expectedOwner:owner))
+    let request = try #require(try reader.pendingPermissions().first)
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(request,decision:.allowOnce) }
+    try reader.answerOldestPermission(request,decision:.release)
+    #expect(mailbox.poll(pending) == .released)
+}
+
+@Test("SEC-9: ambiguous Write paths and hidden control bytes must be reviewed in terminal")
+func respondWriteDoesNotApproveAlteredDisplayBytes() throws {
+    let path = try #require(RespondWritePreview(target:"/example/two  spaces.txt",directory:nil,contents:"hello"))
+    let other = try #require(RespondWritePreview(target:"/example/two spaces.txt",directory:nil,contents:"hello"))
+    #expect(path.target == other.target)
+    #expect(path.truncated)
+    #expect(!other.truncated)
+    let hidden = try #require(RespondWritePreview(target:"/example/start.txt",directory:nil,contents:"a\u{0007}bc"))
+    #expect(hidden.contents == "abc")
+    #expect(hidden.truncated)
+    let masked = try #require(RespondWritePreview(target:"/example/start.txt",directory:nil,contents:"API_TOKEN=synthetic-secret"))
+    #expect(masked.contents == "API_TOKEN=••••••")
+    #expect(!masked.truncated)
+}

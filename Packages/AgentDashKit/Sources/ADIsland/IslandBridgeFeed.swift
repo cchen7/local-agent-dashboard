@@ -10,7 +10,7 @@ public struct IslandBridgeUpdate: Sendable {
     public let qualificationApprovals: [IslandPermissionQualification.Request]
 }
 
-/// Narrow API for the separately opted-in SyntheticQA App. No caller
+/// Narrow API for permission presentation and scoped decisions. No caller
 /// receives the Reader or can hold its lease beyond the scoped worker.
 public enum IslandPermissionQualification {
     public struct Request: Equatable, Sendable {
@@ -21,21 +21,28 @@ public enum IslandPermissionQualification {
         public var isQuestionFixture: Bool { source.kind == .questionFixture }
         public var isPlanFixture: Bool { source.kind == .planFixture }
         public var isWriteFixture: Bool { source.kind == .writeFixture }
+        public var isRespondWrite: Bool { source.kind == .respondWrite }
+        public var canAllowOnce: Bool { source.writePreview?.truncated != true }
     }
 
     public static func queue(for requests: [Request]) -> IslandApprovalQueue? {
         let summaries = requests.compactMap { request -> IslandApprovalQueue.Request? in
             let tool: String
             let details: IslandApprovalDetails
+            var project: String? = "Disposable test workspace"
             switch request.source.kind {
             case .writeFixture:
                 tool = "Write"
                 details = .command("Write synthetic-exp-marker.txt",directory:"Disposable test workspace")
             case .questionFixture: tool = "AskUserQuestion"; details = .unavailable
             case .planFixture: tool = "ExitPlanMode"; details = .unavailable
+            case .respondWrite:
+                guard let preview = request.source.writePreview else { return nil }
+                tool = "Write"; project = preview.project
+                details = .write(target:preview.target,contents:preview.contents,truncated:preview.truncated)
             case nil: return nil
             }
-            return .init(id:request.id,agent:.claudeCode,project:"Disposable test workspace",
+            return .init(id:request.id,agent:.claudeCode,project:project,
                          tool:tool,received:request.issued,details:details)
         }
         guard summaries.count == requests.count else { return nil }
@@ -100,10 +107,17 @@ public enum IslandBridgeFeed {
     public static func runPermissionQualification(_ spool: IslandSpool, intents: AsyncStream<IslandPermissionQualification.Intent>,
                                                    completed: @escaping @Sendable (UUID, Bool) async -> Void,
                                                    report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
-        try await run(spool,qualification:.init(intents:intents,completed:completed),report:report)
+        try await run(spool,qualification:.init(respond:false,intents:intents,completed:completed),report:report)
+    }
+
+    public static func runRespond(_ spool: IslandSpool, intents: AsyncStream<IslandPermissionQualification.Intent>,
+                                  completed: @escaping @Sendable (UUID, Bool) async -> Void,
+                                  report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
+        try await run(spool,qualification:.init(respond:true,intents:intents,completed:completed),report:report)
     }
 
     private struct Qualification: Sendable {
+        let respond: Bool
         let intents: AsyncStream<IslandPermissionQualification.Intent>
         let completed: @Sendable (UUID, Bool) async -> Void
     }
@@ -111,7 +125,12 @@ public enum IslandBridgeFeed {
     private static func run(_ spool: IslandSpool, qualification: Qualification?,
                             report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
         try Task.checkCancellation()
-        let reader = try qualification == nil ? spool.acquireReader() : spool.acquirePermissionReader()
+        let reader: IslandSpool.Reader
+        if let qualification {
+            reader = try qualification.respond ? spool.acquireRespondReader() : spool.acquirePermissionReader()
+        } else {
+            reader = try spool.acquireReader()
+        }
         let signals = try spool.changes()
         let refresh = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
         try reader.prune()
@@ -205,8 +224,8 @@ public enum IslandBridgeFeed {
                     }
                 }
                 group.addTask {
-                    // This sampling task is confined to the test lane. A
-                    // request directory is not watched by the ordinary feed.
+                    // Sample only while a permission reader is selected. The
+                    // default Connected feed does not watch request files.
                     var previous: [BridgePermissionRequest]?
                     while !Task.isCancelled {
                         let current = try reader.pendingPermissions()

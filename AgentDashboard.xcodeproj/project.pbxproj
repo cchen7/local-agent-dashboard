@@ -242,23 +242,12 @@
 		};
 		AD7200000000000000000007 = {
 			isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = ();
-			name = "Build signed standalone Island helpers"; shellPath = /bin/sh;
+			name = "Build signed standalone Island helpers"; shellPath = /bin/sh; alwaysOutOfDate = 1;
 			inputPaths = (
 				"$(SRCROOT)/Tools/island/build-helpers.sh",
 				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/BridgeInstaller.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/BridgeProtocol.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/BridgeProcessIdentity.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/HookConfig.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/IslandSpool.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/SafeDirectory.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/SecretMasker.swift",
 				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHookCLI",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHookCLI/Command.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHookCLI/main.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/Command.swift",
-				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/main.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI",
 			);
 			outputPaths = ("$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/adb-hook", "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/adb-hooks");
 			runOnlyForDeploymentPostprocessing = 0; shellScript = "/bin/sh \"$SRCROOT/Tools/island/build-helpers.sh\"";

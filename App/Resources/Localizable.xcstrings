@@ -69,6 +69,142 @@
         }
       }
     },
+    "Review Claude Write requests": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Claude Write requests"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "审核 Claude 写入请求"
+          }
+        }
+      }
+    },
+    "Copy scoped Claude launch command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy scoped Claude launch command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制 Claude 专用启动命令"
+          }
+        }
+      }
+    },
+    "Applies to Claude Code 2.1.337 sessions started with this command. Turns off when you disconnect or quit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to Claude Code 2.1.337 sessions started with this command. Turns off when you disconnect or quit."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅适用于用此命令启动的 Claude Code 2.1.337 会话。断开或退出后关闭。"
+          }
+        }
+      }
+    },
+    "Claude Write request": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Write request"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude 写入请求"
+          }
+        }
+      }
+    },
+    "File to write": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File to write"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待写入文件"
+          }
+        }
+      }
+    },
+    "Proposed contents (credentials masked)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proposed contents (credentials masked)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拟写入内容（已遮盖凭据）"
+          }
+        }
+      }
+    },
+    "Empty proposed file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty proposed file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拟写入空文件"
+          }
+        }
+      }
+    },
+    "Open the terminal to review the complete write.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the terminal to review the complete write."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在终端审核完整的写入内容。"
+          }
+        }
+      }
+    },
     "Approvals stay in the terminal.": {
       "extractionState": "manual",
       "localizations": {

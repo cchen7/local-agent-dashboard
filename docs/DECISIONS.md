@@ -1452,3 +1452,34 @@ binding. The callback checks the original directory, record identity and
 bounded monotonic expiry again after a wait. The signed test witness only
 observes the decision boundary; it never sends a response. Ordinary App and
 installer registration remain unchanged.
+
+## DEV-139 — Put verified Write behind a scoped packaged opt-in (ISL-20–25, SEC-9)
+
+Connected does not start a permission reader by default. A separate volatile
+Claude Write opt-in owns a different reader lease in the selected private
+folder. Disconnecting, turning it off, changing the folder or quitting withdraws
+that reader. An explicit user-run preparation command only makes private
+settings for the pinned CLI and binds the live opted-in reader to the same
+launch permit. The supported launch command is copied for manual execution;
+neither application nor helper starts a terminal or agent, or edits shared
+agent settings on this route.
+
+The packaged callback requires the bound session, signed caller, current
+Respond reader and supported Write input before publishing a request. Only
+masked, bounded display fields cross the spool. The app writes a decision only
+for the presented request and revalidated queue head; hidden or truncated Write
+previews cannot approve. The callback again checks the original permit, live
+owner and deadline before replying. This does not claim atomicity across the
+CLI's later action. Leave questions, plans, unsupported envelopes and other
+clients to the native prompts for ordinary data. A local qualification build
+and fixed provider do not establish production release readiness.
+
+For this preview, a target changed by whitespace/control normalization or
+masking is ambiguous, and omitted content control bytes also make an
+approval unsafe. Both are treated like a clipped preview: the final choice
+stays in Terminal. Credential masking in displayed contents is labeled.
+
+Xcode rebuilds both standalone helpers on every App build. A directory input
+alone did not tell the prior incremental phase when a child Swift source
+changed. The signed bundle must not retain an old permission producer while
+its visible App and reader use the new source.

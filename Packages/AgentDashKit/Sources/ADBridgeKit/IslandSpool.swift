@@ -80,20 +80,29 @@ public struct IslandSpool: Sendable {
     }
 
     public func acquireReader() throws -> Reader {
-        try acquireReader(qualifyingPermissions:false)
+        try acquireReader(lane:nil)
     }
 
     package func acquirePermissionReader() throws -> Reader {
-        try acquireReader(qualifyingPermissions:true)
+        try acquireReader(lane:.fixture)
     }
 
-    private func acquireReader(qualifyingPermissions: Bool) throws -> Reader {
+    package func acquireRespondReader() throws -> Reader {
+        try acquireReader(lane:.respond)
+    }
+
+    private func acquireReader(lane: BridgePermissionLane?) throws -> Reader {
         guard selected != nil else { throw BridgeFailure.unowned }
         let dir = try root()
         let lease = try dir.lock("reader-lock")
         let owner = UUID()
-        let permissionLease = qualifyingPermissions ? try dir.lock(IslandPermissionMailbox.leaseName(owner)) : nil
-        let mailbox = qualifyingPermissions ? try IslandPermissionMailbox(directory:directory,root:dir,scoped:true) : nil
+        if lane == .respond {
+            // Created only after explicit App opt-in in the selected private
+            // spool. The app produces no requests and touches no agent config.
+            for name in ["requests","responses"] { _ = try dir.child(name,create:true,privateMode:true) }
+        }
+        let permissionLease = try lane.map { try dir.lock(IslandPermissionMailbox.leaseName(owner,lane:$0)) }
+        let mailbox = try lane.map { try IslandPermissionMailbox(directory:directory,root:dir,scoped:true,lane:$0) }
         let reader = Reader(spool:self,lease:lease,owner:owner,permissionLease:permissionLease,mailbox:mailbox)
         try reader.pulse()
         return reader
