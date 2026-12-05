@@ -1,0 +1,283 @@
+{
+  "baselineMain": "80ec00a04f4d30ab955a7709a35ae98d3717f5c7",
+  "thresholdMs": 50,
+  "plannedRuns": 6,
+  "includedValidCalls": 3456,
+  "aggregates": {
+    "previous": {
+      "sequential": {
+        "samples": 1152,
+        "medianMs": 8.883,
+        "p95Ms": 11.27,
+        "maxMs": 18.635,
+        "over50": 0
+      },
+      "burst": {
+        "samples": 576,
+        "medianMs": 8.799,
+        "p95Ms": 11.723,
+        "maxMs": 59.626,
+        "over50": 4
+      }
+    },
+    "current": {
+      "sequential": {
+        "samples": 1152,
+        "medianMs": 9.473,
+        "p95Ms": 12.217,
+        "maxMs": 38.895,
+        "over50": 0
+      },
+      "burst": {
+        "samples": 576,
+        "medianMs": 9.224,
+        "p95Ms": 11.249,
+        "maxMs": 19.617,
+        "over50": 0
+      }
+    }
+  },
+  "eventTimestampFollowUp": {
+    "current": {
+      "validEventPhaseBounds": 576,
+      "maxEventPhaseBracketMs": 2.001,
+      "maxMs": {
+        "sequential": 15.657,
+        "burst": 17.595
+      },
+      "p95Ms": {
+        "sequential": 9.298,
+        "burst": 10.78
+      },
+      "overruns": []
+    },
+    "previous": {
+      "validEventPhaseBounds": 576,
+      "maxEventPhaseBracketMs": 2.001,
+      "maxMs": {
+        "sequential": 17.562,
+        "burst": 12.351
+      },
+      "p95Ms": {
+        "sequential": 14.677,
+        "burst": 10.487
+      },
+      "overruns": []
+    }
+  },
+  "runs": [
+    {
+      "artifact": "previous",
+      "round": 1,
+      "order": 1,
+      "sequential": {
+        "samples": 384,
+        "medianMs": 8.268,
+        "p95Ms": 9.341,
+        "maxMs": 15.415,
+        "over50": 0
+      },
+      "burst": {
+        "samples": 192,
+        "medianMs": 8.7175,
+        "p95Ms": 11.563,
+        "maxMs": 13.307,
+        "over50": 0
+      }
+    },
+    {
+      "artifact": "current",
+      "round": 1,
+      "order": 2,
+      "sequential": {
+        "samples": 384,
+        "medianMs": 9.778,
+        "p95Ms": 12.017,
+        "maxMs": 38.895,
+        "over50": 0
+      },
+      "burst": {
+        "samples": 192,
+        "medianMs": 9.2095,
+        "p95Ms": 11.478,
+        "maxMs": 19.617,
+        "over50": 0
+      }
+    },
+    {
+      "artifact": "current",
+      "round": 2,
+      "order": 1,
+      "sequential": {
+        "samples": 384,
+        "medianMs": 9.1545,
+        "p95Ms": 11.706,
+        "maxMs": 15.247,
+        "over50": 0
+      },
+      "burst": {
+        "samples": 192,
+        "medianMs": 9.339,
+        "p95Ms": 11.249,
+        "maxMs": 13.347,
+        "over50": 0
+      }
+    },
+    {
+      "artifact": "previous",
+      "round": 2,
+      "order": 2,
+      "sequential": {
+        "samples": 384,
+        "medianMs": 9.616,
+        "p95Ms": 11.697,
+        "maxMs": 18.635,
+        "over50": 0
+      },
+      "burst": {
+        "samples": 192,
+        "medianMs": 8.8735,
+        "p95Ms": 13.331,
+        "maxMs": 59.626,
+        "over50": 4
+      }
+    },
+    {
+      "artifact": "previous",
+      "round": 3,
+      "order": 1,
+      "sequential": {
+        "samples": 384,
+        "medianMs": 9.25,
+        "p95Ms": 10.926,
+        "maxMs": 16.39,
+        "over50": 0
+      },
+      "burst": {
+        "samples": 192,
+        "medianMs": 8.808,
+        "p95Ms": 10.816,
+        "maxMs": 12.866,
+        "over50": 0
+      }
+    },
+    {
+      "artifact": "current",
+      "round": 3,
+      "order": 2,
+      "sequential": {
+        "samples": 384,
+        "medianMs": 9.4615,
+        "p95Ms": 12.636,
+        "maxMs": 27.048,
+        "over50": 0
+      },
+      "burst": {
+        "samples": 192,
+        "medianMs": 9.0055,
+        "p95Ms": 11.152,
+        "maxMs": 15.273,
+        "over50": 0
+      }
+    }
+  ],
+  "overruns": [
+    {
+      "artifact": "previous",
+      "round": 2,
+      "order": 2,
+      "cohort": "burst",
+      "totalMs": 59.626,
+      "spawnMs": 1.757,
+      "inputMs": 0.009,
+      "waitMs": 57.824,
+      "collectMs": 0.036,
+      "childCpuMs": 10.122,
+      "majorFaults": 1,
+      "voluntarySwitches": 0,
+      "involuntarySwitches": 88,
+      "agent": "claude",
+      "event": "session_start"
+    },
+    {
+      "artifact": "previous",
+      "round": 2,
+      "order": 2,
+      "cohort": "burst",
+      "totalMs": 52.395,
+      "spawnMs": 1.465,
+      "inputMs": 0.012,
+      "waitMs": 50.883,
+      "collectMs": 0.035,
+      "childCpuMs": 10.328,
+      "majorFaults": 1,
+      "voluntarySwitches": 0,
+      "involuntarySwitches": 73,
+      "agent": "copilot",
+      "event": "session_start"
+    },
+    {
+      "artifact": "previous",
+      "round": 2,
+      "order": 2,
+      "cohort": "burst",
+      "totalMs": 52.289,
+      "spawnMs": 2.433,
+      "inputMs": 0.014,
+      "waitMs": 49.743,
+      "collectMs": 0.099,
+      "childCpuMs": 8.898,
+      "majorFaults": 1,
+      "voluntarySwitches": 0,
+      "involuntarySwitches": 83,
+      "agent": "claude",
+      "event": "session_start"
+    },
+    {
+      "artifact": "previous",
+      "round": 2,
+      "order": 2,
+      "cohort": "burst",
+      "totalMs": 50.786,
+      "spawnMs": 2.065,
+      "inputMs": 0.01,
+      "waitMs": 48.629,
+      "collectMs": 0.082,
+      "childCpuMs": 9.887,
+      "majorFaults": 1,
+      "voluntarySwitches": 1,
+      "involuntarySwitches": 59,
+      "agent": "copilot",
+      "event": "session_start"
+    }
+  ],
+  "longestCurrentSample": {
+    "artifact": "current",
+    "round": 1,
+    "order": 2,
+    "cohort": "sequential",
+    "totalMs": 38.895,
+    "spawnMs": 4.783,
+    "inputMs": 0.024,
+    "waitMs": 34.078,
+    "collectMs": 0.01,
+    "childCpuMs": 7.177999999999999,
+    "majorFaults": 2,
+    "voluntarySwitches": 0,
+    "involuntarySwitches": 52,
+    "agent": "claude",
+    "event": "session_start"
+  },
+  "largestNegativeControlMs": {
+    "malformed": 6.048,
+    "unregistered": 6.332,
+    "wrongInstallation": 7.806,
+    "oversized": 5.209,
+    "inheritedGrokSession": 4.661,
+    "validPayloadWithoutEOF": 27.158
+  },
+  "overrunCluster": {
+    "startTimeSpanMs": 2.399,
+    "commonParentWaitMs": 46.683
+  }
+}
