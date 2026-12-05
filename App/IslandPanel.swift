@@ -115,13 +115,15 @@ struct IslandQualificationPresentation: Equatable {
     @ObservationIgnored private var pendingBannerJump: (nonce: UUID, banner: UUID, screen: UInt32)?
     private(set) var jumpChoices: [IslandJumpChoice] = []
     private var jump: IslandJumpService { model.islandJump }
-    private struct JumpIntent: Sendable {
+    private struct JumpIntent: Equatable, Sendable {
         let screen: UInt32
         let scope: IslandConnectionScope
         let terminal: IslandTerminalRecord
         let hint: IslandJumpHint
         let precise: Bool
+        let waiting: IslandPermissionQualification.Request?
     }
+    @ObservationIgnored private var armedWaitingJump: JumpIntent?
     @ObservationIgnored private var jumpIntent: JumpIntent?
     @ObservationIgnored private var jumpID: UUID?
     @ObservationIgnored private var jumpTask: Task<Void,Never>?
@@ -467,6 +469,14 @@ struct IslandQualificationPresentation: Equatable {
         keys.toggle(2,key:UInt32(kVK_Escape),modifiers:0,enable:enabled)
         keys.toggle(3,key:UInt32(kVK_ANSI_D),modifiers:UInt32(cmdKey),enable:enabled)
         keys.toggle(IslandHotKeys.muteID,key:UInt32(kVK_ANSI_M),modifiers:UInt32(shiftKey | cmdKey),enable:enabled)
+        let waiting = enabled && model.islandPreferences.shortcut
+            ? expanded.flatMap { waitingJumpIntent(on:$0) } : nil
+        if armedWaitingJump != waiting {
+            // A release from the old head must not act on a different row.
+            keys.toggle(IslandHotKeys.waitingJumpID,key:UInt32(kVK_ANSI_J),modifiers:UInt32(shiftKey | cmdKey),enable:false)
+            armedWaitingJump = waiting
+        }
+        keys.toggle(IslandHotKeys.waitingJumpID,key:UInt32(kVK_ANSI_J),modifiers:UInt32(shiftKey | cmdKey),enable:waiting != nil)
     }
 
     @discardableResult private func removePanel(_ id: UInt32) -> Bool {
@@ -873,11 +883,37 @@ struct IslandQualificationPresentation: Equatable {
             if current.indexed { dashboard(current.id) } else { jumpUnavailable = true }
             return
         }
-        let hint = IslandJumpHint(session:current.id,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process,
+        performJump(makeJumpIntent(session:current.id,bundle:bundle,process:process,terminal:terminal,
+                                   scope:scope,screen:screen,waiting:nil))
+    }
+
+    private func waitingJumpIntent(on screen: UInt32) -> JumpIntent? {
+        let bridge = model.islandIntegration
+        let now = Date.now
+        guard expanded == screen, let panel = panels[screen], panel.isVisible, panel.isOnActiveSpace,
+              bridge.state == .connected, responseEditor == nil, NSApp.modalWindow == nil,
+              model.islandPreferences.shortcut,
+              let request = bridge.qualificationApprovals.first, liveQualificationQueue != nil,
+              bridge.qualificationInFlight == nil, request.expires > now,
+              bridge.enabledAgents.contains(request.session.agent),
+              let source = request.sourceProcess, IslandJumpService.isSameProcess(source),
+              let terminal = bridge.connections.waitingTerminal(for:request.session,source:source,issued:request.issued,now:now),
+              let bundle = terminal.bundleID, let process = terminal.process,
+              let scope = observedConnections[request.session],
+              monitor.live.contains(where:{ $0.id == request.session && $0.terminal == terminal })
+        else { return nil }
+        return makeJumpIntent(session:request.session,bundle:bundle,process:process,terminal:terminal,
+                              scope:scope,screen:screen,waiting:request)
+    }
+
+    private func makeJumpIntent(session: SessionKey, bundle: String, process: IslandProcessIdentity,
+                                terminal: IslandTerminalRecord, scope: IslandConnectionScope, screen: UInt32,
+                                waiting: IslandPermissionQualification.Request?) -> JumpIntent {
+        let hint = IslandJumpHint(session:session,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process,
                                   iTermSessionGUID:terminal.iTermSessionGUID,ptyGeneration:terminal.ptyGeneration)
         let precise = bundle == IslandJumpTerminal.ghostty.rawValue && jump.offersPreciseGhostty
             && model.islandPreferences.preciseGhosttyJump == true
-        performJump(.init(screen:screen,scope:scope,terminal:terminal,hint:hint,precise:precise))
+        return .init(screen:screen,scope:scope,terminal:terminal,hint:hint,precise:precise,waiting:waiting)
     }
 
     func chooseJump(_ choice: IslandJumpChoice) {
@@ -915,11 +951,12 @@ struct IslandQualificationPresentation: Equatable {
     private func isCurrent(_ intent: JumpIntent) -> Bool {
         let bridge = model.islandIntegration
         let id = intent.hint.session
-        return expanded == intent.screen && model.islandPreferences.enabled && bridge.state == .connected
-            && permitsJumpForeground(NSWorkspace.shared.frontmostApplication)
-            && observedConnections[id] == intent.scope
-            && (!intent.precise || model.islandPreferences.preciseGhosttyJump == true)
-            && bridge.connections.terminal(for:id,now:.now) == intent.terminal
+        guard expanded == intent.screen, model.islandPreferences.enabled, bridge.state == .connected,
+              permitsJumpForeground(NSWorkspace.shared.frontmostApplication),
+              observedConnections[id] == intent.scope,
+              !intent.precise || model.islandPreferences.preciseGhosttyJump == true else { return false }
+        if intent.waiting != nil { return waitingJumpIntent(on:intent.screen) == intent }
+        return bridge.connections.terminal(for:id,now:.now) == intent.terminal
             && monitor.live.contains { $0.id == id && $0.terminal == intent.terminal }
     }
 
@@ -985,14 +1022,17 @@ struct IslandQualificationPresentation: Equatable {
             if expanded != nil { close(); return }
             let screen = screens.first { NSMouseInRect(NSEvent.mouseLocation,$0.frame,false) } ?? screens.first
             if let screen { open(Self.number(screen), keyboard:true) }
-        case 2,3,IslandHotKeys.muteID:
+        case 2,3,IslandHotKeys.muteID,IslandHotKeys.waitingJumpID:
             guard !handingOffKeyboard else { return }
             guard expanded != nil, let owner = keyboardOrigin, !leftKeyboardOrigin,
                   owner == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
                 close(); return
             }
             if id == IslandHotKeys.muteID { toggleSound() }
-            else if id == 2 { close() } else { dashboard() }
+            else if id == IslandHotKeys.waitingJumpID {
+                guard let target = armedWaitingJump, waitingJumpIntent(on:target.screen) == target else { return }
+                performJump(target)
+            } else if id == 2 { close() } else { dashboard() }
         default: break
         }
     }
@@ -1072,16 +1112,17 @@ struct IslandQualificationPresentation: Equatable {
 
 @MainActor private final class IslandHotKeys {
     static let muteID: UInt32 = 4
+    static let waitingJumpID: UInt32 = 5
     var action: ((UInt32)->Void)?
     private var handler: EventHandlerRef?
     private var refs: [UInt32:EventHotKeyRef] = [:]
-    private var mutePressed = false
-    private var muteEventID: UInt32?
-    private var nextMuteEventID = IslandHotKeys.muteID
+    private var releaseIDs: [UInt32:UInt32] = [:]
+    private var pressedReleaseIDs: Set<UInt32> = []
+    private var nextReleaseID: UInt32 = 16
     private static let signature: OSType = 0x4144494c // ADIL
     func toggle(_ id: UInt32, key: UInt32, modifiers: UInt32, enable: Bool) {
         guard enable else {
-            if id == Self.muteID { mutePressed = false; muteEventID = nil }
+            if let generation = releaseIDs.removeValue(forKey:id) { pressedReleaseIDs.remove(generation) }
             if let r = refs.removeValue(forKey:id) { UnregisterEventHotKey(r) }
             return
         }
@@ -1107,25 +1148,27 @@ struct IslandQualificationPresentation: Equatable {
             guard status == noErr else { return }
         }
         var ref: EventHotKeyRef?
-        let eventID = id == Self.muteID ? nextMuteEventID : id
+        let onRelease = id == Self.muteID || id == Self.waitingJumpID
+        let eventID = onRelease ? nextReleaseID : id
         if RegisterEventHotKey(key,modifiers,EventHotKeyID(signature:Self.signature,id:eventID),GetApplicationEventTarget(),0,&ref) == noErr,
            let ref {
             refs[id] = ref
-            if id == Self.muteID {
-                muteEventID = eventID
-                nextMuteEventID = eventID == UInt32.max ? Self.muteID : eventID + 1
+            if onRelease {
+                releaseIDs[id] = eventID
+                repeat {
+                    nextReleaseID = nextReleaseID == UInt32.max ? 16 : nextReleaseID + 1
+                } while releaseIDs.values.contains(nextReleaseID)
             }
         }
     }
 
     private func receive(_ eventID: UInt32, pressed: Bool) {
-        if eventID == muteEventID {
-            // A held chord must not toggle sound repeatedly. Ignore a release
-            // without a press under this registration, including stale events.
-            if pressed { mutePressed = true; return }
-            guard mutePressed else { return }
-            mutePressed = false
-            action?(Self.muteID)
+        if let id = releaseIDs.first(where:{ $0.value == eventID })?.key {
+            // A held chord cannot repeat an action or carry a release over
+            // to a different registration or waiting request.
+            if pressed { pressedReleaseIDs.insert(eventID); return }
+            guard pressedReleaseIDs.remove(eventID) != nil else { return }
+            action?(id)
         } else if eventID < Self.muteID && pressed && refs[eventID] != nil {
             action?(eventID)
         }

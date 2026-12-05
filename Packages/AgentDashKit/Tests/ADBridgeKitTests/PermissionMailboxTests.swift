@@ -412,3 +412,30 @@ func permissionMailboxKeepsOrdinaryPlanManual() throws {
     #expect(box.poll(pending) == .decided(.approvePlan(.manual)))
     #expect(box.poll(pending) == .released)
 }
+
+@Test("ISL-55: only a scoped Respond request can carry CLI identity for waiting Jump")
+func pendingRequestsPreserveSourceIdentityWithoutGrantingAReply() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let source = BridgeProcessIdentity(pid:123,startedAtMicros:1000)
+    do {
+        let reader = try f.readerSpool.acquirePermissionReader()
+        #expect(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:75,sourceProcess:source) == nil)
+        #expect(try reader.pendingPermissions().isEmpty)
+    }
+
+    let reader = try f.readerSpool.acquireRespondReader()
+    let box = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    let owner = try #require(try box.currentRespondOwner())
+    let preview = try #require(RespondWritePreview(target:"/private/tmp/synthetic-waiting.txt",directory:nil,contents:"fixture"))
+    let pending = try #require(try box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:75,kind:.respondWrite,
+        writePreview:preview,expectedOwner:owner,sourceProcess:source))
+    let request = try #require(try reader.pendingPermissions().first)
+    #expect(request.sourceProcess == source)
+    #expect(box.poll(pending) == .waiting)
+    let original = try BridgeJSON.encode(request)
+    var wire = try #require(try JSONSerialization.jsonObject(with:original) as? [String:Any])
+    wire.removeValue(forKey:"sourceProcess")
+    let previous = try BridgeJSON.decode(BridgePermissionRequest.self,JSONSerialization.data(withJSONObject:wire))
+    #expect(previous.sourceProcess == nil && previous.id == request.id)
+    #expect(try f.responseDir().names().isEmpty)
+}

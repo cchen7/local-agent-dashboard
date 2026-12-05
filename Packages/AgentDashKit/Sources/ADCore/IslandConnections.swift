@@ -8,9 +8,11 @@ public struct IslandConnectionEvent: Sendable {
     public let kind: Kind
     public let terminal: IslandTerminalRecord?
     public let recordID: UUID
-    public init(_ session: SessionKey, at: Date, kind: Kind, terminal: IslandTerminalRecord? = nil, recordID: UUID = UUID()) {
+    public let sourceProcess: IslandProcessIdentity?
+    public init(_ session: SessionKey, at: Date, kind: Kind, terminal: IslandTerminalRecord? = nil, recordID: UUID = UUID(),
+                sourceProcess: IslandProcessIdentity? = nil) {
         self.session = session; self.at = at; self.kind = kind; self.terminal = terminal
-        self.recordID = recordID
+        self.recordID = recordID; self.sourceProcess = sourceProcess
     }
 
     fileprivate func follows(_ previous: Self) -> Bool {
@@ -66,6 +68,16 @@ public struct IslandConnections: Sendable {
     public func endedAt(_ id: SessionKey) -> Date? { histories[id].flatMap { $0.latest.kind == .end ? $0.latest.at : nil } }
     public func terminal(for id: SessionKey, now: Date) -> IslandTerminalRecord? {
         histories[id]?.terminal(since:now.addingTimeInterval(-Self.lifetime))
+    }
+
+    /// Resuming the same CLI session ID may create a different process and
+    /// terminal. The currently active start must precede this request and
+    /// name the same CLI generation that actually issued it.
+    public func waitingTerminal(for id: SessionKey, source: IslandProcessIdentity, issued: Date, now: Date) -> IslandTerminalRecord? {
+        guard issued <= now, active[id] != nil,
+              let history = histories[id], let boundary = history.boundary,
+              boundary.sourceProcess == source, boundary.at < issued else { return nil }
+        return history.terminal(since:now.addingTimeInterval(-Self.lifetime))
     }
 
     /// Two independent records stamped in the same millisecond cannot

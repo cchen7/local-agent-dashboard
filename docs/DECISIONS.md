@@ -1536,3 +1536,14 @@ is missing, confused by multiple matches or has changed, use app-level
 activation. This is a staged identity check, not an atomic native handoff or
 a grant of Automation; Apple Terminal still needs an isolated real-tab test
 and product consent before the App can send selection events.
+
+## DEV-144 — Scope the waiting Jump chord to the queue head and its original CLI
+
+A request ID or a session ID alone does not establish a terminal. The
+keyboard-opened panel binds the waiting Jump chord only when the oldest
+request's CLI generation matches a strictly earlier, active SessionStart
+with a visible, trusted terminal. A newer start, different process or
+queue head, loss of focus, or request expiry invalidates the action; legacy
+records still follow their normal approval or app-level navigation paths.
+Pointer-only expansion never captures this chord, and the chord never
+answers a request.

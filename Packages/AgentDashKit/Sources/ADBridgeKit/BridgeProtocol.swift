@@ -111,8 +111,19 @@ public struct BridgeEvent: Identifiable, Codable, Equatable, Sendable {
     public let sessionID: String
     public let timestamp: Date
     public let terminal: BridgeTerminal?
+    public let sourceProcess: BridgeProcessIdentity?
+
+    package init(v: Int, kind: String, id: UUID, agent: BridgeAgent, installationID: UUID,
+                 event: BridgeEventKind, sessionID: String, timestamp: Date, terminal: BridgeTerminal?,
+                 sourceProcess: BridgeProcessIdentity? = nil) {
+        self.v = v; self.kind = kind; self.id = id; self.agent = agent; self.installationID = installationID
+        self.event = event; self.sessionID = sessionID; self.timestamp = timestamp
+        self.terminal = terminal; self.sourceProcess = sourceProcess
+    }
+
     enum CodingKeys: String, CodingKey {
-        case v,kind,id,agent,event,sessionID = "session_id",timestamp = "ts",terminal,installationID = "installation_id"
+        case v,kind,id,agent,event,sessionID = "session_id",timestamp = "ts",terminal,installationID = "installation_id",
+             sourceProcess = "source_process"
     }
     static func validID(_ s: String) -> Bool {
         !s.isEmpty && s.utf8.count <= 128 && s != "." && s != ".." && s.utf8.allSatisfy {
@@ -120,7 +131,10 @@ public struct BridgeEvent: Identifiable, Codable, Equatable, Sendable {
         } && SecretMasker.mask(s) == s
     }
     var valid: Bool { v == 1 && kind == "event" && Self.validID(sessionID) && (terminal?.valid ?? true)
-        && (0..<253_402_300_800).contains(timestamp.timeIntervalSince1970) }
+        && (0..<253_402_300_800).contains(timestamp.timeIntervalSince1970)
+        && (sourceProcess == nil || (event == .sessionStart && sourceProcess?.valid == true
+            && terminal?.insideTmux == false && terminal?.tmuxPane == nil
+            && terminal?.process != nil && terminal?.process != sourceProcess)) }
 }
 public struct BridgeBatch: Sendable {
     public let events: [BridgeEvent]
@@ -181,8 +195,15 @@ public enum BridgeInput {
               let sid = p[agent == .claude ? "session_id" : "sessionId"] as? String, BridgeEvent.validID(sid),
               agent != .claude || (p["hook_event_name"] as? String) == callback else { throw BridgeFailure.badConfiguration }
         let action: BridgeEventKind = [.sessionStart,.promptSubmit,.sessionEnd][index]
+        let terminal = action == .sessionStart
+            ? BridgeTerminal.capture(agent:agent,environment:environment,cwd:p["cwd"] as? String,tty:tty,from:parent)
+            : nil
+        let source: BridgeProcessIdentity?
+        if let parent, parent == getppid(), let target = terminal?.process, terminal?.insideTmux == false,
+           environment["ZELLIJ"] == nil, environment["ZELLIJ_SESSION_NAME"] == nil, let caller = BridgeProcessIdentity.running(parent), caller != target, parent == getppid() {
+            source = caller
+        } else { source = nil }
         return .init(v: 1, kind: "event", id: UUID(), agent: agent, installationID: installationID, event: action, sessionID: sid,
-                     timestamp: now, terminal: action == .sessionStart
-                        ? .capture(agent:agent,environment:environment,cwd:p["cwd"] as? String,tty:tty,from:parent) : nil)
+                     timestamp:now,terminal:terminal,sourceProcess:source)
     }
 }

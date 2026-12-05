@@ -80,3 +80,47 @@ import Testing
     state.apply([.init(id, at: now, kind: .prompt, terminal: old)], now: now)
     #expect(state.active[id]?.at == now && state.active[id]?.terminal == nil)
 }
+
+@Test("ISL-55: the waiting request must match the CLI generation from its own session start")
+func waitingJumpRejectsLegacyMismatchedAndReusedSessionIDs() {
+    let now = Date(timeIntervalSince1970:100_000), issued = now.addingTimeInterval(-1)
+    let id = SessionKey(agent:.claudeCode,nativeID:"reused")
+    let tty = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:"/example/fixture",tty:nil,
+                                   process:.init(pid:76,startedAtMicros:77))
+    let source = IslandProcessIdentity(pid:91,startedAtMicros:101)
+    let replacement = IslandProcessIdentity(pid:91,startedAtMicros:102)
+    let start = issued.addingTimeInterval(-1)
+    var state = IslandConnections()
+    state.apply([.init(id,at:start,kind:.start,terminal:tty)],now:now)
+    #expect(state.waitingTerminal(for:id,source:source,issued:issued,now:now) == nil)
+
+    let anchored = IslandConnectionEvent(id,at:start.addingTimeInterval(0.1),kind:.start,terminal:tty,sourceProcess:source)
+    state.apply([anchored],now:now)
+    #expect(state.waitingTerminal(for:id,source:source,issued:issued,now:now) == tty)
+    #expect(state.waitingTerminal(for:id,source:replacement,issued:issued,now:now) == nil)
+    #expect(state.waitingTerminal(for:id,source:source,issued:anchored.at,now:now) == nil)
+
+    // The old reply is still pending when another copy resumes the ID.
+    state.apply([.init(id,at:now,kind:.start,terminal:tty,sourceProcess:replacement)],now:now)
+    #expect(state.waitingTerminal(for:id,source:source,issued:issued,now:now) == nil)
+    #expect(state.waitingTerminal(for:id,source:replacement,issued:issued,now:now) == nil)
+}
+
+@Test("ISL-55: ambiguous or ended starts cannot authorize a waiting shortcut")
+func waitingJumpRequiresAnUnambiguousActiveStart() {
+    let issued = Date(timeIntervalSince1970:110_000), start = issued.addingTimeInterval(-1)
+    let now = issued.addingTimeInterval(2)
+    let id = SessionKey(agent:.claudeCode,nativeID:"fixture")
+    let tty = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:nil,tty:nil)
+    let source = IslandProcessIdentity(pid:91,startedAtMicros:101)
+    let event = IslandConnectionEvent(id,at:start,kind:.start,terminal:tty,sourceProcess:source)
+    var state = IslandConnections()
+    state.apply([event,.init(id,at:now,kind:.prompt)],now:now)
+    #expect(state.waitingTerminal(for:id,source:source,issued:issued,now:now) == tty)
+    state.apply([.init(id,at:now,kind:.end)],now:now)
+    #expect(state.waitingTerminal(for:id,source:source,issued:issued,now:now) == nil)
+    state = IslandConnections()
+    let duplicate = IslandConnectionEvent(id,at:start,kind:.start,terminal:tty,sourceProcess:source)
+    state.apply([event,duplicate],now:now)
+    #expect(state.waitingTerminal(for:id,source:source,issued:issued,now:now) == nil)
+}
