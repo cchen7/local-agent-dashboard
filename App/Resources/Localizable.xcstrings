@@ -1,6 +1,48 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Deny with reason…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Deny with reason…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "拒绝并说明理由…" } }
+      }
+    },
+    "Reason for denial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Reason for denial" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "拒绝理由" } }
+      }
+    },
+    "Deny and send reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Deny and send reason" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "拒绝并发送理由" } }
+      }
+    },
+    "Enter one line of plain text, up to 1 KB.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Enter one line of plain text, up to 1 KB." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请输入一行纯文本，最多 1 KB。" } }
+      }
+    },
+    "Recognized secrets are masked.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Recognized secrets are masked." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "识别到的密钥会被遮盖。" } }
+      }
+    },
+    "The reason field could not take focus.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The reason field could not take focus." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "理由输入框未能取得焦点。" } }
+      }
+    },
     "%lld seconds": {
       "extractionState": "manual",
       "localizations": {

@@ -105,6 +105,11 @@ struct IslandQualificationPresentation: Equatable {
     let epoch = UUID()
 }
 
+struct IslandWriteDenialEditor: Equatable {
+    let presentation: IslandQualificationPresentation
+    let epoch = UUID()
+}
+
 @MainActor @Observable final class IslandPanelController: NSObject {
     let model: DashboardModel
     private(set) var monitor = IslandMonitor()
@@ -161,14 +166,20 @@ struct IslandQualificationPresentation: Equatable {
     private enum ResponseEditor: Equatable {
         case question(UInt32)
         case planFeedback(IslandQualificationPresentation)
+        case writeDenial(IslandWriteDenialEditor)
 
         var screen: UInt32 {
-            switch self { case .question(let screen): screen; case .planFeedback(let presentation): presentation.screen }
+            switch self {
+            case .question(let screen): screen
+            case .planFeedback(let presentation): presentation.screen
+            case .writeDenial(let editor): editor.presentation.screen
+            }
         }
     }
     private var responseEditor: ResponseEditor?
     private(set) var questionInputUnavailable = false
     private(set) var planInputUnavailable = false
+    private(set) var writeDenialInputUnavailable = false
     private(set) var fullPlanReview: IslandQualificationPresentation?
     @ObservationIgnored private var currentPlan: IslandPlan?
     var questionEditor: UInt32? {
@@ -339,6 +350,7 @@ struct IslandQualificationPresentation: Equatable {
             questionKeyboardWindow = nil
             questionInputUnavailable = false
             planInputUnavailable = false
+            writeDenialInputUnavailable = false
             fullPlanReview = nil
             questionDraft = approval == nil ? Self.qaQuestion : approval?.questionDraft
             currentPlan = approval?.plan
@@ -544,10 +556,13 @@ struct IslandQualificationPresentation: Equatable {
                            height: open ? min(available,openHeight)
                                         : receipt != nil ? top+30 : banner ? top+124 : top)
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
-        if responseEditor?.screen == id {
+        if let responseEditor, responseEditor.screen == id {
             let height = fit.frame.height-top
-            let fits = questionEditor == id ? IslandQuestionPreview.fitsChoices(height:height)
-                : IslandPlanPreview.fitsPlan(height:height,hasActions:true)
+            let fits = switch responseEditor {
+            case .question: IslandQuestionPreview.fitsChoices(height:height)
+            case .planFeedback: IslandPlanPreview.fitsPlan(height:height,hasActions:true)
+            case .writeDenial: IslandSurface.canEditWriteDenial(height:height,hasQueue:approvalQueue != nil)
+            }
             if !fits { finishResponseText(on:id) }
         }
         // AppKit selects the eligible Space independently for each display.
@@ -603,6 +618,7 @@ struct IslandQualificationPresentation: Equatable {
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
         questionInputUnavailable = false
         planInputUnavailable = false
+        writeDenialInputUnavailable = false
         fullPlanReview = nil
         questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.accessibilityIdentifier() == "dashboardWindow"
             ? NSApp.keyWindow : nil
@@ -654,6 +670,8 @@ struct IslandQualificationPresentation: Equatable {
 
     func answerQualification(_ presented: IslandQualificationPresentation, _ choice: IslandPermissionQualification.Choice) {
         guard isCurrentQualification(presented) else { return }
+        if case .denyWithReason = choice { return } // Only the current editor may submit a reason.
+        if presented.request.isRespondWrite, responseEditor != nil { return }
         if presented.request.isRespondWrite, case .allowOnce = choice {
             guard presented.request.canAllowOnce, let queue = liveQualificationQueue,
                   let panel = panels[presented.screen], let screen = panel.screen,
@@ -661,6 +679,39 @@ struct IslandQualificationPresentation: Equatable {
             else { return }
         }
         model.islandIntegration.answerQualification(presented.request,choice)
+    }
+
+    func writeDenialEditor(for presented: IslandQualificationPresentation) -> IslandWriteDenialEditor? {
+        guard case .writeDenial(let editor) = responseEditor, editor.presentation == presented else { return nil }
+        return editor
+    }
+
+    private func canEditWriteDenial(_ presented: IslandQualificationPresentation) -> Bool {
+        guard presented.request.isRespondWrite, isCurrentQualification(presented), liveQualificationQueue != nil,
+              model.islandIntegration.qualificationInFlight == nil, NSApp.modalWindow == nil,
+              let panel = panels[presented.screen], let screen = panel.screen else { return false }
+        return IslandSurface.canEditWriteDenial(height:panel.frame.height-max(24,screen.safeAreaInsets.top),hasQueue:true)
+    }
+
+    func beginWriteDenial(_ presented: IslandQualificationPresentation) {
+        guard canEditWriteDenial(presented) else { return }
+        beginResponseText(.writeDenial(.init(presentation:presented)))
+    }
+
+    func cancelWriteDenial(_ editor: IslandWriteDenialEditor) {
+        guard responseEditor == .writeDenial(editor) else { return }
+        finishResponseText(on:editor.presentation.screen)
+    }
+
+    func sendWriteDenial(_ editor: IslandWriteDenialEditor, text: String) {
+        let presented = editor.presentation
+        guard responseEditor == .writeDenial(editor), canEditWriteDenial(presented),
+              presented.request.acceptsWriteDenialReason(text),
+              let panel = panels[presented.screen], panel.isKeyWindow,
+              (panel.firstResponder as? NSTextView)?.hasMarkedText() != true
+        else { return }
+        model.islandIntegration.answerQualification(presented.request,.denyWithReason(text))
+        finishResponseText(on:presented.screen)
     }
 
     func isCurrentQuestionView(_ presented: IslandQualificationPresentation?) -> Bool {
@@ -753,6 +804,8 @@ struct IslandQualificationPresentation: Equatable {
         case .planFeedback(let request):
             if request.request.isPlanFixture, origin?.accessibilityIdentifier() != "dashboardWindow" { return }
             planInputUnavailable = false
+        case .writeDenial:
+            writeDenialInputUnavailable = false
         }
         hoverTask?.cancel()
         responsePriorWindow = origin
@@ -767,6 +820,7 @@ struct IslandQualificationPresentation: Equatable {
             switch editor {
             case .question: questionInputUnavailable = true
             case .planFeedback: planInputUnavailable = true
+            case .writeDenial: writeDenialInputUnavailable = true
             }
         }
     }

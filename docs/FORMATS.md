@@ -306,6 +306,12 @@ bytes by digest and file identity. The corresponding hook timeout is
 45, 75 or 135 seconds. Older permits (v1–3) use the original callback
 entry and retain their 60-second review and 75-second hook.
 
+The qualified Write hook uses the existing optional `reason` field on a
+private denial response. Nonempty reasons contain one line of plain text,
+at most 1,024 UTF-8 bytes before and after masking. The pinned Claude CLI
+receives the protected reason in the `PermissionRequest` denial's `message`;
+a response with no reason retains the standard denial message.
+
 ### EXP-I5 · Bundled backend discovery
 
 The installed `com.openai.codex` desktop bundle, version 26.1120.50957,

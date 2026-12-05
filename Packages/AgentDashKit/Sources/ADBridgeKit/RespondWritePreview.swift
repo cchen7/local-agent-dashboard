@@ -1,5 +1,22 @@
 import Foundation
 
+/// One line from the review panel, never the proposed file contents.
+package enum RespondWriteDenial {
+    package static let reasonByteLimit = 1024
+
+    package static func protectedReason(_ text: String) -> String? {
+        guard text.utf8.count <= reasonByteLimit, !text.allSatisfy(\.isWhitespace),
+              text.unicodeScalars.allSatisfy({ scalar in
+                  switch scalar.properties.generalCategory {
+                  case .control, .format, .lineSeparator, .paragraphSeparator: false
+                  default: true
+                  }
+              }) else { return nil }
+        let masked = SecretMasker.approvalText(text)
+        return masked.utf8.count <= reasonByteLimit ? masked : nil
+    }
+}
+
 /// Display-only data for a verified Write. Never read or save the old file
 /// or put the original tool arguments in the mailbox.
 package struct RespondWritePreview: Codable, Equatable, Sendable {

@@ -298,7 +298,9 @@ struct IslandSurface: View {
                         .id(planRequest?.epoch)
                 } else if open, let approvalPreview {
                     let available = geometry.size.height-top
-                    let layout = IslandApprovalPreview.Layout(details:approvalPreview,available:available,queue:approvalQueue)
+                    let editor = qualificationPresentation.flatMap { controller.writeDenialEditor(for:$0) }
+                    let layout = IslandApprovalPreview.Layout(details:approvalPreview,available:available,queue:approvalQueue,
+                                                              editingDenial:editor != nil)
                     let bridge = controller.model.islandIntegration
                     let qualification = qualificationPresentation.map { presented in
                         ApprovalQualification(presentation:presented,total:bridge.qualificationApprovals.count,
@@ -307,6 +309,7 @@ struct IslandSurface: View {
                     }
                     ears(foldedQueue:layout.foldedCount).foregroundStyle(.white).frame(height:top)
                     IslandApprovalPreview(details:approvalPreview,queue:approvalQueue,layout:layout,qualification:qualification,
+                                          controller:controller,denialEditor:editor,
                                           close:controller.close,openDashboard:{ controller.dashboard() })
                         .id(qualification?.presentation.epoch)
                 } else if open {
@@ -443,6 +446,10 @@ struct IslandSurface: View {
     static func canReviewWrite(height: CGFloat, queue: IslandApprovalQueue) -> Bool {
         guard case .write(_,_,false) = queue.oldest.details else { return false }
         return IslandApprovalPreview.Layout(details:queue.oldest.details,available:height,queue:queue).showsBody
+    }
+
+    static func canEditWriteDenial(height: CGFloat, hasQueue: Bool) -> Bool {
+        IslandApprovalPreview.Layout.canEditDenial(height:height,hasQueue:hasQueue)
     }
 
     private func ears(foldedQueue: Int? = nil) -> some View {
@@ -870,6 +877,8 @@ private struct IslandApprovalPreview: View {
     let queue: IslandApprovalQueue?
     let layout: Layout
     let qualification: ApprovalQualification?
+    let controller: IslandPanelController
+    let denialEditor: IslandWriteDenialEditor?
     let close, openDashboard: () -> Void
     private static let rowHeight: CGFloat = 20
 
@@ -878,9 +887,18 @@ private struct IslandApprovalPreview: View {
         let showsBody: Bool
         let showsQueue: Bool
         let foldedCount: Int?
+        let canEditDenial: Bool
 
-        init(details: IslandApprovalDetails, available: CGFloat, queue: IslandApprovalQueue?) {
-            headerHeight = IslandMonitorLayout.filters + (queue == nil ? 0 : 20)
+        private static func headerHeight(hasQueue: Bool) -> CGFloat {
+            IslandMonitorLayout.filters + (hasQueue ? 20 : 0)
+        }
+
+        static func canEditDenial(height: CGFloat, hasQueue: Bool) -> Bool {
+            height - headerHeight(hasQueue:hasQueue) - IslandMonitorLayout.footer >= 52
+        }
+
+        init(details: IslandApprovalDetails, available: CGFloat, queue: IslandApprovalQueue?, editingDenial: Bool = false) {
+            headerHeight = Self.headerHeight(hasQueue:queue != nil)
             let bodyHeight = available-headerHeight-IslandMonitorLayout.footer
             let minimumDetail: CGFloat
             switch details {
@@ -890,7 +908,8 @@ private struct IslandApprovalPreview: View {
             }
             showsBody = details != .unavailable && bodyHeight >= minimumDetail
             let waitingCount = queue?.waitingCount ?? 0
-            showsQueue = IslandQueueLayout.fits(count:waitingCount,room:bodyHeight-minimumDetail)
+            canEditDenial = Self.canEditDenial(height:available,hasQueue:queue != nil)
+            showsQueue = !editingDenial && IslandQueueLayout.fits(count:waitingCount,room:bodyHeight-minimumDetail)
             foldedCount = waitingCount > 0 && !showsQueue ? waitingCount : nil
         }
     }
@@ -927,48 +946,74 @@ private struct IslandApprovalPreview: View {
                     }
                 }.font(.caption.weight(.semibold))
                 if let queue {
-                    IslandQueueLabel(summary:queue.oldest.summary)
-                        .accessibilityIdentifier("island.approval.queue.current")
+                    HStack(spacing:8) {
+                        IslandQueueLabel(summary:queue.oldest.summary)
+                            .accessibilityIdentifier("island.approval.queue.current")
+                        if denialEditor == nil, layout.canEditDenial, let qualification, qualification.request.isRespondWrite {
+                            Spacer(minLength:0)
+                            TimelineView(.periodic(from:.now,by:1)) { context in
+                                Button("Deny with reason…") { controller.beginWriteDenial(qualification.presentation) }
+                                    .accessibilityIdentifier("island.approval.reason.open")
+                                    .disabled(qualification.waitingForWrite || qualification.request.expires <= context.date)
+                            }.buttonStyle(.borderless).font(.caption).fixedSize()
+                        }
+                    }
                 }
             }.padding(.horizontal,14).frame(height:layout.headerHeight)
-            if layout.showsBody || layout.showsQueue {
-                ScrollView {
-                    VStack(alignment:.leading,spacing:8) {
-                        if layout.showsBody { detailsView } else { summary.frame(height:24) }
-                        if let queue, layout.showsQueue { IslandQueueWaitingRows(queue:queue) }
-                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
-                }.accessibilityIdentifier("island.approval.body")
+            if let denialEditor, let qualification {
+                IslandWriteDenialView(editor:denialEditor,controller:controller,waiting:qualification.waitingForWrite)
+                    .id(denialEditor.epoch)
             } else {
-                summary.frame(maxHeight:.infinity).padding(.horizontal,14)
-            }
-            if let qualification {
-                TimelineView(.periodic(from:.now,by:1)) { context in
-                    HStack(spacing:8) {
-                        Button("Collapse",action:close).accessibilityIdentifier("island.approval.close")
-                        Spacer(minLength:4)
-                        Group {
-                            Button("Deny") { qualification.answer(.deny) }
-                                .accessibilityIdentifier("island.approval.deny")
-                            Button("Answer in terminal") { qualification.answer(.release) }
-                                .accessibilityIdentifier("island.approval.release")
-                            Button("Allow once") { qualification.answer(.allowOnce) }
-                                .disabled(qualification.request.isRespondWrite && (!layout.showsBody || !qualification.request.canAllowOnce))
-                                .accessibilityIdentifier("island.approval.allow")
-                        }.disabled(qualification.waitingForWrite || qualification.request.expires <= context.date)
-                    }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
-                        .frame(height:IslandMonitorLayout.footer)
-                }
-            } else {
-                HStack {
-                    if hasMore || !layout.showsBody || queue.map({ $0.waitingCount > $0.waiting.count }) == true {
-                        Button("Open Dashboard",action:openDashboard)
-                            .accessibilityIdentifier("island.approval.dashboard")
-                    }
-                    Spacer()
-                    Button("Collapse",action:close).accessibilityIdentifier("island.approval.close")
-                }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
+                reviewBody
+                reviewFooter
             }
         }.accessibilityElement(children:.contain).accessibilityIdentifier("island.approval.preview")
+    }
+
+    @ViewBuilder private var reviewBody: some View {
+        if layout.showsBody || layout.showsQueue || controller.writeDenialInputUnavailable {
+            ScrollView {
+                VStack(alignment:.leading,spacing:8) {
+                    if layout.showsBody { detailsView } else { summary.frame(height:24) }
+                    if controller.writeDenialInputUnavailable {
+                        Text("The reason field could not take focus.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let queue, layout.showsQueue { IslandQueueWaitingRows(queue:queue) }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+            }.accessibilityIdentifier("island.approval.body")
+        } else {
+            summary.frame(maxHeight:.infinity).padding(.horizontal,14)
+        }
+    }
+
+    @ViewBuilder private var reviewFooter: some View {
+        if let qualification {
+            TimelineView(.periodic(from:.now,by:1)) { context in
+                HStack(spacing:8) {
+                    Button("Collapse",action:close).accessibilityIdentifier("island.approval.close")
+                    Spacer(minLength:4)
+                    Group {
+                        Button("Deny") { qualification.answer(.deny) }
+                            .accessibilityIdentifier("island.approval.deny")
+                        Button("Answer in terminal") { qualification.answer(.release) }
+                            .accessibilityIdentifier("island.approval.release")
+                        Button("Allow once") { qualification.answer(.allowOnce) }
+                            .disabled(qualification.request.isRespondWrite && (!layout.showsBody || !qualification.request.canAllowOnce))
+                            .accessibilityIdentifier("island.approval.allow")
+                    }.disabled(qualification.waitingForWrite || qualification.request.expires <= context.date)
+                }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
+                    .frame(height:IslandMonitorLayout.footer)
+            }
+        } else {
+            HStack {
+                if hasMore || !layout.showsBody || queue.map({ $0.waitingCount > $0.waiting.count }) == true {
+                    Button("Open Dashboard",action:openDashboard)
+                        .accessibilityIdentifier("island.approval.dashboard")
+                }
+                Spacer()
+                Button("Collapse",action:close).accessibilityIdentifier("island.approval.close")
+            }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
+        }
     }
 
     private var summary: some View {
@@ -1032,6 +1077,38 @@ private struct IslandApprovalPreview: View {
     private func number(_ number: Int?) -> some View {
         Text(verbatim:number.map(String.init) ?? "")
             .foregroundStyle(.secondary).frame(width:64,alignment:.trailing)
+    }
+}
+
+private struct IslandWriteDenialView: View {
+    let editor: IslandWriteDenialEditor
+    let controller: IslandPanelController
+    let waiting: Bool
+    @State private var reason = ""
+    private var valid: Bool { editor.presentation.request.acceptsWriteDenialReason(reason) }
+
+    var body: some View {
+        VStack(spacing:0) {
+            VStack(alignment:.leading,spacing:4) {
+                IslandResponseTextField(text:$reason,submit:nil,label:String(localized:"Reason for denial"),
+                                        identifier:"island.approval.reason.field").frame(height:24)
+                Text(!reason.isEmpty && !valid
+                     ? LocalizedStringKey("Enter one line of plain text, up to 1 KB.")
+                     : "Recognized secrets are masked.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            TimelineView(.periodic(from:.now,by:1)) { context in
+                HStack {
+                    Button("Cancel") { controller.cancelWriteDenial(editor) }
+                        .accessibilityIdentifier("island.approval.reason.cancel")
+                    Spacer()
+                    Button("Deny and send reason") { controller.sendWriteDenial(editor,text:reason) }
+                        .disabled(!valid || waiting || editor.presentation.request.expires <= context.date)
+                        .accessibilityIdentifier("island.approval.reason.send")
+                }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
+                    .frame(height:IslandMonitorLayout.footer)
+            }
+        }
     }
 }
 
