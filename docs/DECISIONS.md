@@ -1473,3 +1473,8 @@ owner and deadline before replying. This does not claim atomicity across the
 CLI's later action. Leave questions, plans, unsupported envelopes and other
 clients to the native prompts for ordinary data. A local qualification build
 and fixed provider do not establish production release readiness.
+
+For this preview, a target changed by whitespace/control normalization or
+masking is ambiguous, and omitted content control bytes also make an
+approval unsafe. Both are treated like a clipped preview: the final choice
+stays in Terminal. Credential masking in displayed contents is labeled.

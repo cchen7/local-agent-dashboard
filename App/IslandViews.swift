@@ -993,6 +993,7 @@ private struct IslandApprovalPreview: View {
                 if contents.isEmpty {
                     Text("Empty proposed file").font(.caption)
                 } else {
+                    Text("Proposed contents (credentials masked)").font(.caption).foregroundStyle(.secondary)
                     Text(verbatim:contents).font(.caption.monospaced()).textSelection(.enabled)
                         .frame(maxWidth:.infinity,alignment:.leading)
                         .accessibilityIdentifier("island.approval.write.contents")

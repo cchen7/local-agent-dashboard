@@ -328,3 +328,18 @@ func respondWriteRefusesApprovalForAnIncompletePreview() throws {
     try reader.answerOldestPermission(request,decision:.release)
     #expect(mailbox.poll(pending) == .released)
 }
+
+@Test("SEC-9: ambiguous Write paths and hidden control bytes must be reviewed in terminal")
+func respondWriteDoesNotApproveAlteredDisplayBytes() throws {
+    let path = try #require(RespondWritePreview(target:"/example/two  spaces.txt",directory:nil,contents:"hello"))
+    let other = try #require(RespondWritePreview(target:"/example/two spaces.txt",directory:nil,contents:"hello"))
+    #expect(path.target == other.target)
+    #expect(path.truncated)
+    #expect(!other.truncated)
+    let hidden = try #require(RespondWritePreview(target:"/example/start.txt",directory:nil,contents:"a\u{0007}bc"))
+    #expect(hidden.contents == "abc")
+    #expect(hidden.truncated)
+    let masked = try #require(RespondWritePreview(target:"/example/start.txt",directory:nil,contents:"API_TOKEN=synthetic-secret"))
+    #expect(masked.contents == "API_TOKEN=••••••")
+    #expect(!masked.truncated)
+}

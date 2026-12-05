@@ -19,8 +19,10 @@ package struct RespondWritePreview: Codable, Equatable, Sendable {
     package init?(target: String, directory: String?, contents: String) {
         guard target.hasPrefix("/"), !target.utf8.contains(0), target.utf8.count <= 4096,
               contents.utf8.count <= 256 * 1024 else { return nil }
-        let path = Self.bound(Self.cleaned(target,multiline:false), bytes:512)
-        let text = Self.bound(Self.cleaned(contents,multiline:true), bytes:1400)
+        let displayedPath = Self.cleaned(target,multiline:false)
+        let displayedSource = Self.stripControls(contents)
+        let path = Self.bound(displayedPath, bytes:512)
+        let text = Self.bound(SecretMasker.mask(displayedSource), bytes:1400)
         self.target = path.text
         self.project = directory.flatMap { directory in
             guard directory.hasPrefix("/"), directory.utf8.count <= 4096,
@@ -29,13 +31,19 @@ package struct RespondWritePreview: Codable, Equatable, Sendable {
             return name.isEmpty ? nil : name
         }
         self.contents = text.text
+        // A path changed by masking or whitespace normalization can name a
+        // different file. Likewise do not approve content whose control bytes
+        // had to be removed. Masking known credentials in visible content is
+        // deliberate and independent of these structural losses.
         truncated = path.truncated || text.truncated
+            || !target.utf8.elementsEqual(displayedPath.utf8)
+            || !contents.utf8.elementsEqual(displayedSource.utf8)
         guard valid else { return nil }
     }
 
-    private static func cleaned(_ raw: String, multiline: Bool) -> String {
+    private static func stripControls(_ raw: String) -> String {
         let lines = raw.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
-        let plain = String(String.UnicodeScalarView(lines.unicodeScalars.map { scalar in
+        return String(String.UnicodeScalarView(lines.unicodeScalars.map { scalar in
             switch scalar.value {
             case 0x85, 0x2028, 0x2029: return Unicode.Scalar(10) ?? scalar
             default: return scalar
@@ -47,7 +55,10 @@ package struct RespondWritePreview: Codable, Equatable, Sendable {
             default: return true
             }
         }))
-        let masked = SecretMasker.mask(plain)
+    }
+
+    private static func cleaned(_ raw: String, multiline: Bool) -> String {
+        let masked = SecretMasker.mask(stripControls(raw))
         return multiline ? masked : masked.split(whereSeparator:\.isWhitespace).joined(separator:" ")
     }
 

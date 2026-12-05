@@ -154,6 +154,23 @@
         }
       }
     },
+    "Proposed contents (credentials masked)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proposed contents (credentials masked)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拟写入内容（已遮盖凭据）"
+          }
+        }
+      }
+    },
     "Empty proposed file": {
       "extractionState": "manual",
       "localizations": {
