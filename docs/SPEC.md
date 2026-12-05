@@ -1518,6 +1518,11 @@ config must be restored byte for byte. The installer reports required agent trus
 The collapsed Working indicator uses the system animation schedule to fade
 between its marks. Reduce Motion keeps the indicator static.
 
+The opt-in full-screen setting leaves collapsed activity and result banners out
+of native full-screen Spaces, using AppKit's window collection behavior on
+each display. It preserves the explicitly opened Monitor and activity on
+displays showing ordinary Spaces. Existing preferences default to off.
+
 The [M6 development gates](DEVELOPMENT_PLAN.md#m6-dynamic-island) define the
 I0 experiments and required evidence before implementing the matching feature.
 Use unit tests for state priority, queue/timers, masking, layout, Markdown and

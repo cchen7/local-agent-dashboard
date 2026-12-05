@@ -1262,3 +1262,17 @@ and recheck the expected host path and saved directory identity.
 If the directory is no longer valid, drop the published connection and
 leave the selection available for reauthorization. This does not open a
 replacement or invent a pending-request count for the non-blocking tier.
+
+## DEV-125 — Use native Space eligibility for passive full-screen activity (ISL-86)
+
+The optional setting uses AppKit's full-screen collection behavior on each
+selected display. Collapsed activity and result banners use
+`fullScreenPrimary` to stay out of other apps' full-screen Spaces; an
+explicitly opened Monitor uses `fullScreenAuxiliary`. The Island panels
+remain borderless and non-activating. In the native regular-app control,
+`fullScreenNone` did not keep a window out of other apps' full-screen Spaces.
+Build a new panel when the required behavior changes: modifying the flags
+of an existing window did not move it out of an already joined native
+full-screen Space in the signed probe. Neither the global foreground
+presentation flags nor another app's window bounds establish per-display
+full screen. No new permission or observation of other apps is needed.
