@@ -19,3 +19,15 @@ against the native CLI transcript and verify the unanswered controls with the
 same signed App. Keep ordinary App, shared settings, real providers, plan
 approval and production Respond out of this slice. Independent exact-head
 review and full project guards before merge.
+
+## Checkpoint: real combined CLI answers
+
+An attached native PTY presented three questions. The fixture chose Detailed
+format, both section options, then typed a fixed Other answer. The final
+review page stayed unanswered for 2.073 s with no tool result. After explicit
+Submit, the CLI produced the same local `tool_result` and provider receipt as
+an explicit invocation-scoped hook answer. The tested multi-select string was
+`Local checks, Review notes`; the single/Other fields preserved exact answers.
+A separate empty hook stayed at the native questionnaire with no result for
+2.023 s. This fixes the expected fixture mapping; it does not qualify sending
+from the signed App yet.
