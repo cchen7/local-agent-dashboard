@@ -603,20 +603,24 @@ struct IslandPreferences: Codable, Equatable {
 
     private func handleQuestionKey(_ event: NSEvent) -> Bool {
         guard let id = expanded, let panel = panels[id], questionEditor == nil,
-              questionDraft?.ready == false, let origin = questionKeyboardWindow,
-              event.window === origin, NSApp.isActive, panel.isOnActiveSpace, !event.isARepeat,
+              questionDraft != nil, let origin = questionKeyboardWindow,
+              event.window === origin, NSApp.keyWindow === origin, NSApp.modalWindow == nil,
+              NSApp.isActive, panel.isVisible, panel.isOnActiveSpace,
               event.modifierFlags.intersection([.command,.control,.option,.shift,.function]).isEmpty,
               let screen = panel.screen,
               IslandQuestionPreview.fitsChoices(height:panel.frame.height-max(24,screen.safeAreaInsets.top))
         else { return false }
         let codes = [kVK_ANSI_1,kVK_ANSI_2,kVK_ANSI_3,kVK_ANSI_4,kVK_ANSI_5,
                      kVK_ANSI_6,kVK_ANSI_7,kVK_ANSI_8,kVK_ANSI_9]
-        if let index = codes.firstIndex(of:Int(event.keyCode)), questionDraft?.question.options.indices.contains(index) == true {
-            chooseQuestionOption(index)
+        // The keyboard preview owns these keys even when there is no
+        // matching choice or action. Repeat cannot modify the draft or
+        // leak into the Dashboard field that still has key focus.
+        if let index = codes.firstIndex(of:Int(event.keyCode)) {
+            if !event.isARepeat { chooseQuestionOption(index) }
             return true
         }
-        if event.keyCode == UInt16(kVK_Return), questionDraft?.canAdvance == true {
-            advanceQuestion()
+        if event.keyCode == UInt16(kVK_Return) {
+            if !event.isARepeat { advanceQuestion() }
             return true
         }
         return false
