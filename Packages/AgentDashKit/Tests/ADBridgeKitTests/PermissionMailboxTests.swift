@@ -1,4 +1,4 @@
-import ADBridgeKit
+@testable import ADBridgeKit
 import Darwin
 import Foundation
 import Testing
@@ -237,4 +237,51 @@ func permissionMailboxRejectsUnsupportedPlanMode(_ mode: String?) throws {
     if let mode { reply["mode"] = mode }
     try f.responseDir().put(JSONSerialization.data(withJSONObject:reply),name:request.id.uuidString + ".json")
     #expect(f.box.poll(pending) == .released)
+}
+
+@Test("BR-3: delayed publication of an earlier request invalidates the displayed head")
+func permissionMailboxRechecksTheOldestBeforeSending() async throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let earlier = Date()
+    try await Task.sleep(for:.milliseconds(10))
+    let write = try #require(try f.box.open(sessionID:"displayed",islandSeconds:30,hookSeconds:35))
+    let displayed = try #require(try reader.pendingPermissions().first)
+    let plan = try #require(try f.box.open(sessionID:"earlier",islandSeconds:30,hookSeconds:35,kind:.planFixture,now:earlier))
+    #expect(try reader.pendingPermissions().count == 2)
+    #expect(throws: BridgeFailure.changed) { try reader.answerOldestPermission(displayed,decision:.allowOnce) }
+    #expect(f.box.poll(write) == .waiting)
+    #expect(f.box.poll(plan) == .waiting)
+    #expect(try f.responseDir().names().isEmpty)
+    try f.box.discard(plan)
+    try reader.answerOldestPermission(displayed,decision:.allowOnce)
+    #expect(f.box.poll(write) == .decided(.allowOnce))
+}
+
+@Test("BR-3: a held publication lock cannot admit another publisher or a head decision")
+func permissionMailboxFailsClosedWhenQueueIsBusy() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let pending = try #require(try f.box.open(sessionID:"head",islandSeconds:30,hookSeconds:35))
+    let head = try #require(try reader.pendingPermissions().first)
+    let root = try BridgeDirectory.anchor(f.root,privateMode:true)
+    let lock = try root.lock(IslandPermissionMailbox.queueLockName)
+    defer { withExtendedLifetime(lock) {} }
+    #expect(throws: BridgeFailure.changed) { try f.box.open(sessionID:"next",islandSeconds:30,hookSeconds:35) }
+    #expect(throws: BridgeFailure.changed) { try reader.answerOldestPermission(head,decision:.allowOnce) }
+    #expect(f.box.poll(pending) == .waiting)
+    #expect(try f.responseDir().names().isEmpty)
+}
+
+@Test("BR-3: an over-limit mailbox cannot prove a displayed request is first")
+func permissionMailboxRejectsAPartialHeadInventory() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let pending = try #require(try f.box.open(sessionID:"displayed",islandSeconds:30,hookSeconds:35))
+    let displayed = try #require(try reader.pendingPermissions().first)
+    let requests = try BridgeDirectory.anchor(f.root).child("requests",privateMode:true)
+    for index in 0..<128 { try requests.put(Data([0]),name:"extra-\(index)") }
+    #expect(throws: BridgeFailure.tooLarge) { try reader.answerOldestPermission(displayed,decision:.allowOnce) }
+    #expect(f.box.poll(pending) == .waiting)
+    #expect(try f.responseDir().names().isEmpty)
 }

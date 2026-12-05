@@ -23,6 +23,25 @@ public enum IslandPermissionQualification {
         public var isWriteFixture: Bool { source.kind == .writeFixture }
     }
 
+    public static func queue(for requests: [Request]) -> IslandApprovalQueue? {
+        let summaries = requests.compactMap { request -> IslandApprovalQueue.Request? in
+            let tool: String
+            let details: IslandApprovalDetails
+            switch request.source.kind {
+            case .writeFixture:
+                tool = "Write"
+                details = .command("Write synthetic-exp-marker.txt",directory:"Disposable test workspace")
+            case .questionFixture: tool = "AskUserQuestion"; details = .unavailable
+            case .planFixture: tool = "ExitPlanMode"; details = .unavailable
+            case nil: return nil
+            }
+            return .init(id:request.id,agent:.claudeCode,project:"Disposable test workspace",
+                         tool:tool,received:request.issued,details:details)
+        }
+        guard summaries.count == requests.count else { return nil }
+        return IslandApprovalQueue(summaries)
+    }
+
     public static let plan = IslandPlan(IslandPlanFixture.markdown)
     public static func acceptsPlanFeedback(_ text: String) -> Bool { IslandPlanFixture.acceptsFeedback(text) }
     public enum PlanApprovalMode: Sendable { case auto, manual }
@@ -178,7 +197,7 @@ public enum IslandBridgeFeed {
                         let written: Bool
                         do {
                             guard let decision = intent.choice.decision else { throw BridgeFailure.badConfiguration }
-                            try reader.answerPermission(intent.request.source,decision:decision)
+                            try reader.answerOldestPermission(intent.request.source,decision:decision)
                             written = true
                         } catch { written = false }
                         await qualification.completed(intent.request.id,written)

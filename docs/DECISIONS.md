@@ -1421,3 +1421,24 @@ plan input and exact owner-only plan file within the disposable workspace.
 It holds that directory and rejects a replaced file before replying, even if
 its contents match. Only the two qualified session modes and fixed feedback
 can cross this fixture. The ordinary App and installer do not enroll it.
+
+## DEV-137 — Render the live qualification queue rather than mock waiting rows (NFR-I6)
+
+The separately opted-in SyntheticQA App projects the current mailbox snapshot
+into the existing ordered and bounded queue. Tool names come from the three
+verified request kinds; no arbitrary hook payload enters the waiting list.
+Only the oldest presented request retains decision controls, still tied to its
+request ID, scope and presentation epoch. The Write, Question and Plan views
+show the live position and fit only read-only waiting summaries in the body.
+Space reserved for details and actions takes precedence over waiting rows.
+
+The collapsed qualification count takes priority over Monitor readouts and
+keeps the owned panel discoverable when the Monitor is idle. Clearing or
+releasing the queue drops that signal. This uses the existing signed test
+mailbox and does not add a production request source, hook or permission.
+
+Before the App publishes a decision, the mailbox checks the actual oldest
+request under the same queue lock used for qualification publication. A
+stale presentation cannot answer a later request when an older one enters
+before that write. A contended lock or incomplete inventory fails closed;
+cooperating helper and reader binaries must use the same test protocol.
