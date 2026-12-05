@@ -1,5 +1,6 @@
 #!/bin/sh
-# Xcode build-time only. Compile the Foundation-only tools as self-contained
+# Xcode runs this phase on every build so a changed Swift file cannot leave
+# a stale approval helper in a newly signed App. Compile the tools as self-contained
 # Mach-O executables: package-product embedding can introduce a private @rpath
 # that is not resolvable when agents use the external stable symlinks.
 set -eu

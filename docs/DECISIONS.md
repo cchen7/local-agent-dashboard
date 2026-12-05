@@ -1478,3 +1478,8 @@ For this preview, a target changed by whitespace/control normalization or
 masking is ambiguous, and omitted content control bytes also make an
 approval unsafe. Both are treated like a clipped preview: the final choice
 stays in Terminal. Credential masking in displayed contents is labeled.
+
+Xcode rebuilds both standalone helpers on every App build. A directory input
+alone did not tell the prior incremental phase when a child Swift source
+changed. The signed bundle must not retain an old permission producer while
+its visible App and reader use the new source.
