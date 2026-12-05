@@ -23,7 +23,7 @@ package final class BridgeDirectory: @unchecked Sendable {
         try selected.checkPath(expectedPath)
         return selected
     }
-    package func checkPath(_ expected: String) throws {
+    package func checkPath(_ expected: String, privateMode: Bool = true) throws {
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         var held = stat(), current = stat()
         guard fcntl(fd, F_GETPATH, &path) == 0,
@@ -32,7 +32,7 @@ package final class BridgeDirectory: @unchecked Sendable {
               fstat(fd,&held) == 0, lstat(expected,&current) == 0,
               held.st_dev == current.st_dev, held.st_ino == current.st_ino,
               current.st_mode & S_IFMT == S_IFDIR else { throw BridgeFailure.changed }
-        try validate(owner:true,privateMode:true)
+        try validate(owner:true,privateMode:privateMode)
     }
     package func identity() throws -> BridgeSpoolIdentity { try Self.identity(of:fd) }
 

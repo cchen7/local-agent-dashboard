@@ -179,7 +179,11 @@ public struct BridgeInstaller: Sendable {
         let mailbox = try IslandPermissionMailbox(directory:spool,lane:.respond)
         guard let owner = try mailbox.currentRespondOwner() else { throw BridgeFailure.unowned }
         let store = try RespondInvocationStore(root:spool,preparing:true)
-        let permit = try store.prepare(executable:executable,session:session,lifetimeSeconds:600,readerOwner:owner,tool:tool)
+        let directory = tool == .plan
+            ? try RespondPlanDirectory.bind(home:home,environment:ProcessInfo.processInfo.environment)
+            : nil
+        let permit = try store.prepare(executable:executable,session:session,lifetimeSeconds:600,readerOwner:owner,
+                                       tool:tool,planDirectory:directory)
         guard try mailbox.currentRespondOwner() == owner else { throw BridgeFailure.changed }
         try store.writeSettings(for:permit,using:helpersDirectory.appendingPathComponent("adb-hook"))
     }

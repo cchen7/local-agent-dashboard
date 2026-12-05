@@ -1508,3 +1508,19 @@ and is not permitted. Preserve the option selection order; as in the pinned
 CLI, append any Other text after the option labels. The panel only takes key focus when the user explicitly
 edits an answer. Preview-based questions, annotations, ambiguous labels and
 unrepresentable responses stay in the native questionnaire.
+
+## DEV-142 — Bind ordinary plan review to one file and preserve native mode policy
+
+A plan launch binds the conventional plans source under the same-user CLI
+configuration root and its original directory identity. The helper holds the
+raw file details in memory and publishes only a complete protected display
+copy. It verifies the path, file identity, revision and original bytes again
+before sending the decision. A custom plans path, alias, unsupported display
+or altered file keeps review in the terminal. The approval is not an atomic
+lock on subsequent CLI access to the plan file.
+
+The pinned CLI can present different approval menus for the same ExitPlanMode
+callback; its callback carries no authoritative Auto capability. The signed
+ordinary helper sends only the manual session mode or explicit feedback.
+Other approval modes remain in the terminal, where the CLI applies its own
+settings and policies. Existing Write and question launches are separate.

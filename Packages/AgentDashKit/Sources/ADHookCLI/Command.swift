@@ -34,29 +34,35 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
     guard let owner = try mailbox.currentRespondOwner(), let bytes = readInput(),
           let input = try JSONSerialization.jsonObject(with:bytes) as? [String:Any],
           input["hook_event_name"] as? String == "PermissionRequest",
-          input["tool_name"] as? String == tool.rawValue, input["permission_mode"] as? String == "default",
+          input["tool_name"] as? String == tool.rawValue,
+          input["permission_mode"] as? String == (tool == .plan ? "plan" : "default"),
           let session = input["session_id"] as? String, let arguments = input["tool_input"] as? [String:Any]
     else { return }
     let store = try RespondInvocationStore(root:spool)
     guard let grant = try store.authorize(id:permit,sessionID:session,tool:tool),
           grant.permit.readerOwner == owner else { return }
 
-    let question: RespondQuestion?, write: RespondWritePreview?
+    var question: RespondQuestion?, write: RespondWritePreview?, plan: RespondPlan?
+    let kind: BridgePermissionKind
     switch tool {
     case .write:
         guard Set(arguments.keys) == ["file_path","content"], let target = arguments["file_path"] as? String,
               let contents = arguments["content"] as? String,
               let preview = RespondWritePreview(target:target,directory:input["cwd"] as? String,contents:contents)
         else { return }
-        question = nil; write = preview
+        write = preview; kind = .respondWrite
     case .question:
         guard let decoded = RespondQuestion(arguments) else { return }
-        question = decoded; write = nil
+        question = decoded; kind = .respondQuestion
+    case .plan:
+        guard let directory = grant.permit.planDirectory, let pinned = try RespondPlan(binding:directory,arguments:arguments)
+        else { return }
+        plan = pinned; kind = .respondPlan
     }
     guard let pending = try mailbox.open(sessionID:session,islandSeconds:RespondWriteLaunch.reviewSeconds,
                                          hookSeconds:RespondWriteLaunch.hookSeconds,
-                                         kind:tool == .write ? .respondWrite : .respondQuestion,
-                                         writePreview:write,questionPreview:question?.preview,expectedOwner:owner)
+                                         kind:kind,writePreview:write,questionPreview:question?.preview,
+                                         planPreview:plan?.preview,expectedOwner:owner)
     else { return }
     defer { try? mailbox.discard(pending) }
     while clock_gettime_nsec_np(CLOCK_MONOTONIC) < grant.permit.expires {
@@ -71,12 +77,19 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
             case (.question,.answerQuestion(let selections)):
                 guard let updated = question?.updatedInput(selections) else { return }
                 answer = ["behavior":"allow","updatedInput":updated]
+            case (.plan,.approvePlan(.manual)):
+                answer = ["behavior":"allow","updatedInput":arguments,
+                          "updatedPermissions":[["type":"setMode","mode":"default","destination":"session"]]]
+            case (.plan,.planFeedback(let text)):
+                guard RespondPlanPreview.acceptsFeedback(text) else { return }
+                answer = ["behavior":"deny","message":text]
             default: return
             }
             let output = ["hookSpecificOutput":["hookEventName":"PermissionRequest","decision":answer]] as [String:Any]
             let data = try JSONSerialization.data(withJSONObject:output,options:.sortedKeys)
-            guard try store.stillAuthorized(grant,sessionID:session), try mailbox.currentRespondOwner() == owner,
-                  ContinuousClock.now < pending.deadline else { return }
+            guard try store.stillAuthorized(grant,sessionID:session), try mailbox.isCurrent(pending) else { return }
+            if let plan, try !plan.stillMatches() { return }
+            guard ContinuousClock.now < pending.deadline else { return }
             FileHandle.standardOutput.write(data)
             return
         }

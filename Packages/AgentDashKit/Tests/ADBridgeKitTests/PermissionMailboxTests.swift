@@ -389,3 +389,26 @@ func permissionMailboxKeepsQuestionAndWriteDecisionsSeparate() throws {
     #expect(box.poll(pending) == .decided(explicit))
     #expect(box.poll(pending) == .released)
 }
+
+@Test("SEC-9: ordinary plan responses cannot send Auto or authorize Write")
+func permissionMailboxKeepsOrdinaryPlanManual() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquireRespondReader()
+    let box = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    let owner = try #require(try box.currentRespondOwner())
+    let preview = try #require(RespondPlanPreview(protecting:"# Review\n\nRead the current plan.\n"))
+    let pending = try #require(try box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:75,kind:.respondPlan,
+                                          planPreview:preview,expectedOwner:owner))
+    let request = try #require(try reader.pendingPermissions().first)
+    #expect(request.kind == .respondPlan && request.planPreview == preview)
+    #expect(box.poll(pending) == .waiting)
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(request,decision:.allowOnce) }
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(request,decision:.approvePlan(.auto)) }
+    #expect(throws: BridgeFailure.badConfiguration) {
+        try reader.answerOldestPermission(request,decision:.planFeedback("Authorization: Bearer synthetic-only"))
+    }
+    #expect(box.poll(pending) == .waiting)
+    try reader.answerOldestPermission(request,decision:.approvePlan(.manual))
+    #expect(box.poll(pending) == .decided(.approvePlan(.manual)))
+    #expect(box.poll(pending) == .released)
+}

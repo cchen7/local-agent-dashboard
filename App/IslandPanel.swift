@@ -166,6 +166,8 @@ struct IslandQualificationPresentation: Equatable {
     }
     private var responseEditor: ResponseEditor?
     private(set) var questionInputUnavailable = false
+    private(set) var planInputUnavailable = false
+    @ObservationIgnored private var currentPlan: IslandPlan?
     var questionEditor: UInt32? {
         if case .question(let screen) = responseEditor { return screen }
         return nil
@@ -333,12 +335,14 @@ struct IslandQualificationPresentation: Equatable {
             if let responseEditor { finishResponseText(on:responseEditor.screen) }
             questionKeyboardWindow = nil
             questionInputUnavailable = false
+            planInputUnavailable = false
             questionDraft = approval == nil ? Self.qaQuestion : approval?.questionDraft
+            currentPlan = approval?.plan
         }
         let arrival = approval?.id != lastPresentedQualification
         lastPresentedQualification = approval?.id
         if arrival, let approval, let screen = screens.first {
-            let tone: IslandSoundEvent = approval.isQuestion ? .question : .approval
+            let tone: IslandSoundEvent = approval.isQuestion ? .question : approval.isPlan ? .planReady : .approval
             if p.sound, p.volume > 0 { tones.play(tone,prefs:p,imported:model.islandSounds.pack?.audio(for:tone)) }
             open(Self.number(screen))
             return
@@ -497,7 +501,7 @@ struct IslandQualificationPresentation: Equatable {
         let approval = model.islandIntegration.qualificationApprovals.first
         showsQuestion = open && questionDraft != nil
         if open && !showsQuestion {
-            planPreview = approval == nil ? Self.qaPlan : approval?.isPlanFixture == true ? IslandPermissionQualification.plan : nil
+            planPreview = approval == nil ? Self.qaPlan : currentPlan
         } else {
             planPreview = nil
         }
@@ -510,10 +514,10 @@ struct IslandQualificationPresentation: Equatable {
         }
         #else
         qaLimit = nil
-        planPreview = nil
+        planPreview = open ? currentPlan : nil
         approvalQueue = open ? liveQueue : nil
         showsQuestion = open && questionDraft != nil
-        approvalPreview = showsQuestion ? nil : approvalQueue?.oldest.details
+        approvalPreview = showsQuestion || planPreview != nil ? nil : approvalQueue?.oldest.details
         #endif
         let available = min(IslandFit.heightLimit(display:screen.frame,visible:screen.visibleFrame),qaLimit?.height ?? .infinity)
         let monitorWidth = min(planPreview == nil ? 660 : 700,qaLimit?.width ?? .infinity)
@@ -583,6 +587,7 @@ struct IslandQualificationPresentation: Equatable {
     func open(_ id: UInt32, keyboard: Bool = false) {
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
         questionInputUnavailable = false
+        planInputUnavailable = false
         questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.accessibilityIdentifier() == "dashboardWindow"
             ? NSApp.keyWindow : nil
         pendingBannerJump = nil
@@ -665,16 +670,17 @@ struct IslandQualificationPresentation: Equatable {
     }
 
     private func isCurrentPlanView(_ presented: IslandQualificationPresentation) -> Bool {
-        presented.request.isPlanFixture && isCurrentQualification(presented)
+        presented.request.isPlan && isCurrentQualification(presented)
     }
 
     private func canReadPlan(_ presented: IslandQualificationPresentation) -> Bool {
-        guard isCurrentPlanView(presented), let panel = panels[presented.screen], let screen = panel.screen else { return false }
+        guard isCurrentPlanView(presented), currentPlan?.blocks.isEmpty == false,
+              let panel = panels[presented.screen], let screen = panel.screen else { return false }
         return IslandPlanPreview.fitsPlan(height:panel.frame.height-max(24,screen.safeAreaInsets.top),hasActions:true)
     }
 
     func approvePlan(_ presented: IslandQualificationPresentation, mode: IslandPermissionQualification.PlanApprovalMode) {
-        guard canReadPlan(presented), responseEditor == nil else { return }
+        guard canReadPlan(presented), responseEditor == nil, mode == .manual || presented.request.isPlanFixture else { return }
         answerQualification(presented,.approvePlan(mode))
     }
 
@@ -696,7 +702,7 @@ struct IslandQualificationPresentation: Equatable {
 
     func sendPlanFeedback(_ presented: IslandQualificationPresentation, text: String) {
         guard canReadPlan(presented), isEditingPlanFeedback(presented),
-              IslandPermissionQualification.acceptsPlanFeedback(text),
+              presented.request.acceptsFeedback(text),
               let panel = panels[presented.screen], panel.isKeyWindow,
               (panel.firstResponder as? NSTextView)?.hasMarkedText() != true
         else { return }
@@ -717,8 +723,9 @@ struct IslandQualificationPresentation: Equatable {
         switch editor {
         case .question:
             questionInputUnavailable = false
-        case .planFeedback:
-            guard origin?.accessibilityIdentifier() == "dashboardWindow" else { return }
+        case .planFeedback(let request):
+            if request.request.isPlanFixture, origin?.accessibilityIdentifier() != "dashboardWindow" { return }
+            planInputUnavailable = false
         }
         hoverTask?.cancel()
         responsePriorWindow = origin
@@ -730,7 +737,10 @@ struct IslandQualificationPresentation: Equatable {
         panel.makeKey()
         if !panel.isKeyWindow {
             finishResponseText(on:id)
-            if case .question = editor { questionInputUnavailable = true }
+            switch editor {
+            case .question: questionInputUnavailable = true
+            case .planFeedback: planInputUnavailable = true
+            }
         }
     }
 

@@ -1488,14 +1488,25 @@ and responses; expire stale files after 24 h (launch and hourly). Skip unknown
 schema versions and count them in health; ignore unknown fields of a known
 version. Log only counts and error codes, including in both helpers.
 
-The explicit Claude launch commands bind one verified tool (Write or
-AskUserQuestion) to one CLI launch; the unselected tools stay in the CLI.
+The explicit Claude launch commands bind one verified tool (Write,
+AskUserQuestion, or ExitPlanMode) to one CLI launch; the unselected tools
+stay in the CLI.
 For a supported questionnaire, the helper keeps the original questions in
 memory and publishes the masked display copy. The App sends only the
 explicitly reviewed positions and eligible Other text. The helper maps those
 positions back to the original input in option selection order, with
 Other text last as in the CLI. An
 unrepresentable or ambiguous questionnaire stays in the CLI.
+
+For ExitPlanMode, the helper binds the CLI configuration root at preparation
+and reads only the named plan file in its conventional plans directory.
+It publishes a complete masked preview of up to 300 lines, without the
+original filename or path. It rechecks the original file and directory
+identity and contents immediately before delivering a decision. A manual
+approval keeps review of subsequent edits; explicit feedback keeps Plan mode.
+The pinned client's callback does not report whether it offered Auto, so
+other approval modes remain in the native terminal. No action selects a
+default or changes personal configuration.
 
 Each explicit path keeps its generated settings and bound launch permit
 in `respond-invocations/` inside the same private spool. When the connected App
