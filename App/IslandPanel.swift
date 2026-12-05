@@ -33,8 +33,17 @@ struct IslandPreferences: Codable, Equatable {
 
 @MainActor private final class OverlayPanel: NSPanel {
     var editingResponseText = false
+    /// Uptimes of the latest primary-button press and release delivered to
+    /// this panel. A click acts on release, so decisions date it from its press.
+    private(set) var lastPrimaryPress: TimeInterval?
+    private(set) var lastPrimaryRelease: TimeInterval?
     override var canBecomeKey: Bool { editingResponseText }
     override var canBecomeMain: Bool { false }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { lastPrimaryPress = event.timestamp }
+        if event.type == .leftMouseUp { lastPrimaryRelease = event.timestamp }
+        super.sendEvent(event)
+    }
 
     /// AppKit ordinarily constrains the top of an NSPanel to the visible frame,
     /// below the menu bar. Only this panel's validated IslandFit may occupy that strip.
@@ -160,6 +169,10 @@ struct IslandWriteDenialEditor: Equatable {
     @ObservationIgnored private var approvalSounds = IslandApprovalSoundHistory()
     @ObservationIgnored private var codexNoticeOpenedPanel = false
     @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
+    @ObservationIgnored private var decisionGate = IslandDecisionGate()
+    @ObservationIgnored private var decisionArmingTask: Task<Void,Never>?
+    /// Set while the visible decision controls wait out their arming delay.
+    private(set) var armingDecision: IslandDecisionGate.Surface?
     @ObservationIgnored private var approvalSource: IslandPermissionQualification.Request?
     #if AGENTDASH_SYNTHETIC_ONLY
     @ObservationIgnored private var reportedInitialSnapshot = false
@@ -492,6 +505,7 @@ struct IslandWriteDenialEditor: Equatable {
         outsideClicks.observe(expanded.flatMap { panels[$0] }) { [weak self] in self?.close() }
         refreshPanelKeyboard()
         syncUsage()
+        syncDecisionArming()
     }
 
     private func refreshPanelKeyboard() {
@@ -701,9 +715,73 @@ struct IslandWriteDenialEditor: Equatable {
         return true
     }
 
+    /// What the visible decision controls belong to. A control that replaces
+    /// another in the same place is a separate surface.
+    private func decisionSurface() -> IslandDecisionGate.Surface? {
+        guard let presented = qualificationPresentation else { return nil }
+        let stage: IslandDecisionGate.Surface.Stage =
+            presented.request.isPlan && fullPlanReview == presented ? .fullPlan
+            : presented.request.isQuestion && questionDraft?.ready == true ? .preparedAnswers
+            : .request
+        return .init(presentation:presented.epoch,stage:stage)
+    }
+
+    private func syncDecisionArming() {
+        let surface = decisionSurface()
+        let delay = IslandDecisionGate.delay(doubleClickInterval:NSEvent.doubleClickInterval)
+        guard decisionGate.present(surface,at:ProcessInfo.processInfo.systemUptime,delay:delay) else { return }
+        decisionArmingTask?.cancel()
+        armingDecision = surface
+        guard let surface else { return }
+        decisionArmingTask = Task { [weak self] in
+            try? await Task.sleep(for:.seconds(delay))
+            guard let self, !Task.isCancelled, self.armingDecision == surface else { return }
+            self.armingDecision = nil
+        }
+    }
+
+    func isArmingDecision(_ presented: IslandQualificationPresentation) -> Bool {
+        armingDecision?.presentation == presented.epoch
+    }
+
+    /// When the input that triggered the current action began: the press for a
+    /// click in this panel, the event itself for a key or a menu item, and now
+    /// for an action without a recent event (for example an accessibility press).
+    private func decisionInputBegan(on screen: UInt32) -> TimeInterval {
+        let now = ProcessInfo.processInfo.systemUptime
+        let panel = panels[screen]
+        if let event = NSApp.currentEvent, now - event.timestamp < 2 {
+            switch event.type {
+            case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
+                if let panel, event.window === panel { return panel.lastPrimaryPress ?? event.timestamp }
+                return event.timestamp
+            case .keyDown, .keyUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+                return event.timestamp
+            default: break
+            }
+        }
+        // A control may run its action after the event has been handled:
+        // a release in this panel just now still dates the input from its press.
+        if let panel, let release = panel.lastPrimaryRelease, let press = panel.lastPrimaryPress,
+           press <= release, now - release < 0.5 {
+            return press
+        }
+        return now
+    }
+
+    /// Only input that began after the presented controls finished arming may
+    /// decide. A surface that changed without being recorded re-arms instead.
+    private func acceptsDecisionInput(for presented: IslandQualificationPresentation) -> Bool {
+        guard let surface = decisionSurface(), surface.presentation == presented.epoch else { return false }
+        if decisionGate.surface != surface { syncDecisionArming(); return false }
+        return decisionGate.accepts(surface,inputBegan:decisionInputBegan(on:presented.screen))
+    }
+
     func answerQualification(_ presented: IslandQualificationPresentation, _ choice: IslandPermissionQualification.Choice) {
         guard isCurrentQualification(presented) else { return }
         if case .denyWithReason = choice { return } // Only the current editor may submit a reason.
+        // Returning a request to the terminal is never delayed; every answer is.
+        if case .release = choice {} else if !acceptsDecisionInput(for:presented) { return }
         if presented.request.isRespondWrite, responseEditor != nil { return }
         if presented.request.isRespondWrite, case .allowOnce = choice {
             guard presented.request.canAllowOnce, let queue = liveQualificationQueue,
@@ -741,7 +819,8 @@ struct IslandWriteDenialEditor: Equatable {
         guard responseEditor == .writeDenial(editor), canEditWriteDenial(presented),
               presented.request.acceptsWriteDenialReason(text),
               let panel = panels[presented.screen], panel.isKeyWindow,
-              (panel.firstResponder as? NSTextView)?.hasMarkedText() != true
+              (panel.firstResponder as? NSTextView)?.hasMarkedText() != true,
+              acceptsDecisionInput(for:presented)
         else { return }
         model.islandIntegration.answerQualification(presented.request,.denyWithReason(text))
         finishResponseText(on:presented.screen)
@@ -783,10 +862,12 @@ struct IslandWriteDenialEditor: Equatable {
     func showFullPlanReview(_ presented: IslandQualificationPresentation) {
         guard presented.request.protectedPlanSource != nil, canReadPlan(presented), responseEditor == nil else { return }
         fullPlanReview = presented
+        syncDecisionArming()
     }
 
     func showFormattedPlanReview(_ presented: IslandQualificationPresentation) {
         if fullPlanReview == presented { fullPlanReview = nil }
+        syncDecisionArming()
     }
 
     func approvePlan(_ presented: IslandQualificationPresentation, mode: IslandPermissionQualification.PlanApprovalMode) {
@@ -908,8 +989,8 @@ struct IslandWriteDenialEditor: Equatable {
 
     func chooseQuestionOption(_ index: Int) { if responseEditor == nil { questionDraft?.choose(index) } }
     func removeQuestionOther() { if responseEditor == nil { questionDraft?.removeOther() } }
-    func advanceQuestion() { if responseEditor == nil { questionDraft?.advance() } }
-    func previousQuestion() { if responseEditor == nil { questionDraft?.previous() } }
+    func advanceQuestion() { if responseEditor == nil { questionDraft?.advance(); syncDecisionArming() } }
+    func previousQuestion() { if responseEditor == nil { questionDraft?.previous(); syncDecisionArming() } }
 
     private func handleQuestionKey(_ event: NSEvent) -> Bool {
         guard let id = expanded, let panel = panels[id], responseEditor == nil,

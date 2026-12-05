@@ -807,7 +807,7 @@ struct IslandPlanPreview: View {
                         Button("Cancel") { controller.cancelPlanFeedback(presented) }
                             .accessibilityIdentifier("island.plan.feedback.cancel")
                         Button("Send feedback") { controller.sendPlanFeedback(presented,text:feedback) }
-                            .disabled(!presented.request.acceptsFeedback(feedback))
+                            .disabled(!presented.request.acceptsFeedback(feedback) || controller.isArmingDecision(presented))
                             .accessibilityIdentifier("island.plan.feedback.send")
                     }.frame(height:IslandMonitorLayout.footer)
                 } else {
@@ -838,6 +838,7 @@ struct IslandPlanPreview: View {
     @ViewBuilder private func planChoices(_ presented: IslandQualificationPresentation) -> some View {
         if presented.request.isPlanFixture {
             Button("Approve and use Auto mode") { controller.approvePlan(presented,mode:.auto) }
+                .disabled(controller.isArmingDecision(presented))
                 .accessibilityIdentifier("island.plan.approve.auto")
         }
         if presented.request.isRespondPlan && fullText == nil {
@@ -845,6 +846,7 @@ struct IslandPlanPreview: View {
                 .accessibilityIdentifier("island.plan.source")
         } else {
             Button("Approve and review edits") { controller.approvePlan(presented,mode:.manual) }
+                .disabled(controller.isArmingDecision(presented))
                 .accessibilityIdentifier("island.plan.approve.manual")
         }
         Button("Tell Claude what to change") {
@@ -1021,6 +1023,7 @@ private struct IslandApprovalPreview: View {
                     Spacer(minLength:4)
                     Group {
                         Button("Deny") { qualification.answer(.deny) }
+                            .disabled(controller.isArmingDecision(qualification.presentation))
                             .accessibilityIdentifier("island.approval.deny")
                         Button("Answer in terminal") { qualification.answer(.release) }
                             .accessibilityIdentifier("island.approval.release")
@@ -1029,7 +1032,8 @@ private struct IslandApprovalPreview: View {
                                 .accessibilityIdentifier("island.approval.dashboard")
                         } else {
                             Button("Allow once") { qualification.answer(.allowOnce) }
-                                .disabled(qualification.request.isRespondWrite && !qualification.request.canAllowOnce)
+                                .disabled(qualification.request.isRespondWrite && !qualification.request.canAllowOnce
+                                          || controller.isArmingDecision(qualification.presentation))
                                 .accessibilityIdentifier("island.approval.allow")
                         }
                     }.disabled(qualification.waitingForWrite || qualification.request.expires <= context.date)
@@ -1135,7 +1139,8 @@ private struct IslandWriteDenialView: View {
                         .accessibilityIdentifier("island.approval.reason.cancel")
                     Spacer()
                     Button("Deny and send reason") { controller.sendWriteDenial(editor,text:reason) }
-                        .disabled(!valid || waiting || editor.presentation.request.expires <= context.date)
+                        .disabled(!valid || waiting || editor.presentation.request.expires <= context.date
+                                  || controller.isArmingDecision(editor.presentation))
                         .accessibilityIdentifier("island.approval.reason.send")
                 }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
                     .frame(height:IslandMonitorLayout.footer)
@@ -1262,7 +1267,8 @@ struct IslandQuestionPreview: View {
                         .disabled(waitingForWrite).accessibilityIdentifier("island.question.previous")
                     if let presentation {
                         Button("Send answers") { controller.sendQuestion(presentation,draft:draft) }
-                            .disabled(!canSend).accessibilityIdentifier("island.question.send")
+                            .disabled(!canSend || controller.isArmingDecision(presentation))
+                            .accessibilityIdentifier("island.question.send")
                     }
                 } else if editing {
                     Button("Cancel") { edit { controller.finishQuestionText(on:screen) } }
