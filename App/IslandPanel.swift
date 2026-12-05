@@ -592,7 +592,9 @@ struct IslandPreferences: Codable, Equatable {
     }
 
     func saveQuestionOther(_ text: String, on id: UInt32) {
-        guard questionEditor == id, questionDraft?.saveOther(text) == true else { return }
+        guard questionEditor == id,
+              (panels[id]?.firstResponder as? NSTextView)?.hasMarkedText() != true,
+              questionDraft?.saveOther(text) == true else { return }
         finishQuestionText(on:id)
     }
 

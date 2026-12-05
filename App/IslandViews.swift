@@ -794,7 +794,6 @@ struct IslandQuestionPreview: View {
     let draft: IslandQuestionDraft
     let available: CGFloat
     @State private var other = ""
-    @FocusState private var editingField: Bool
     private static let header: CGFloat = 56
     private static let row: CGFloat = 44
 
@@ -828,12 +827,9 @@ struct IslandQuestionPreview: View {
                     .accessibilityIdentifier("island.question.summary")
             } else if editing {
                 VStack(alignment:.leading,spacing:8) {
-                    TextField("Other answer",text:$other)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($editingField)
-                        .onAppear { editingField = true }
-                        .onSubmit(save)
-                        .accessibilityIdentifier("island.question.other.field")
+                    IslandOtherAnswerField(text:$other) { text in
+                        controller.saveQuestionOther(text,on:screen)
+                    }.frame(height:24)
                     if !other.isEmpty && !IslandQuestionDraft.acceptsOther(other) {
                         Text("Enter a nonempty answer under 4 KB.").font(.caption).foregroundStyle(.secondary)
                     }
@@ -919,6 +915,67 @@ struct IslandQuestionPreview: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityValue(selected ? Text("Selected") : Text("Not selected"))
             .accessibilityIdentifier("island.question.option.\(index+1)")
+    }
+}
+
+/// The panel is already key when this field is inserted. Request its native
+/// field editor after attachment, and keep marked IME text in that editor.
+private struct IslandOtherAnswerField: NSViewRepresentable {
+    @Binding var text: String
+    let submit: (String) -> Void
+
+    final class Field: NSTextField {
+        override var needsPanelToBecomeKey: Bool { true }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window, window.isKeyWindow else { return }
+                window.makeFirstResponder(self)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var view: IslandOtherAnswerField
+        init(_ view: IslandOtherAnswerField) { self.view = view }
+
+        func controlTextDidChange(_ message: Notification) {
+            guard let field = message.object as? NSTextField else { return }
+            if let editor = field.currentEditor() as? NSTextView {
+                guard !editor.hasMarkedText() else { return }
+                view.text = editor.string
+            } else {
+                view.text = field.stringValue
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)), !textView.hasMarkedText() else { return false }
+            view.text = textView.string
+            view.submit(textView.string)
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field(string:text)
+        field.isEditable = true
+        field.isSelectable = true
+        field.placeholderString = String(localized:"Other answer")
+        field.setAccessibilityLabel(String(localized:"Other answer"))
+        field.setAccessibilityIdentifier("island.question.other.field")
+        field.usesSingleLineMode = true
+        field.bezelStyle = .roundedBezel
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: Field, context: Context) {
+        context.coordinator.view = self
+        if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
     }
 }
 #endif
