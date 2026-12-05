@@ -263,8 +263,8 @@ Automation from the ordinary App. See the [M6 gates](DEVELOPMENT_PLAN.md#m6-dyna
 | EXP-I2 · Safe release back to the client | Unqualified for every blocking client. A native prompt must appear and the tool must stay stopped until the user answers, including empty output, explicit release and timeout. Silent completion of the non-blocking helper does not establish that behavior. Respond stays off. |
 | EXP-I3 · Other agents' questions or plans | No supported answer round trip has been verified. Keep such decisions in the native client; the Island cannot grant or answer them. |
 | EXP-I4 · Signed sandbox and consent | PR #52 verified explicit folder selection, bookmark restore, and rejection of a replaced directory in the signed SyntheticQA App. The distribution helper signature check was a separate run. This qualifies the selected-spool path; the ordinary App has no Apple Events grant or precise Jump qualification. |
-| EXP-I5 · Desktop callback consumers | Unqualified. Codex and Copilot desktop hook delivery was not established by the CLI/helper checks. Where desktop logs are supported they can feed Observe; do not install a blocking registration on the assumption that only the CLI consumes it. |
-| EXP-I6 · Terminal selection | PR #52 verified app-level activation of the originally recorded Ghostty process and refusal of a later process of the same bundle. The code tests TTY matching and Ghostty ambiguity synthetically. [Draft #54](https://github.com/cchen7/local-agent-dashboard/pull/54) qualifies chooser behavior only in SyntheticQA. The ordinary App has not qualified precise selection or denied-consent fallback for Ghostty, Terminal or iTerm2. |
+| EXP-I5 · Desktop callback consumers | Desktop hook delivery remains unqualified. The Codex desktop-bundled backend discovered personal hooks in the isolated check below. GitHub Copilot's bundled SDK declarations do not establish personal file consumption. Desktop logs can feed Observe where supported. |
+| EXP-I6 · Terminal selection | PR #52 verified app-level activation of the originally recorded Ghostty process and refusal of a later process of the same bundle. [PR #54](https://github.com/cchen7/local-agent-dashboard/pull/54) exercised application-level handoff and rejection of a mismatched process timestamp with an isolated native Terminal, and qualified chooser behavior only in SyntheticQA. The ordinary App has not qualified precise selection or denied-consent fallback for Ghostty, Terminal or iTerm2. |
 | EXP-I7 · Local Claude limit sample | The bounded on-disk check below found no matching record. Claude rate limits remain unqualified for display. The separate Codex `token_count.payload.rate_limits` decoder does not establish a Claude counterpart. No usage API is called. |
 | EXP-I8 · Automatic crowded-menu detection (optional) | Unqualified. Standard and Compact ears remain manual choices; do not request Screen Recording access to infer menu crowding. |
 
@@ -282,6 +282,23 @@ the applicable [SPEC §19](SPEC.md#19-dynamic-island-fr-001-v03-m6) gate.
 The [capture comparison](reports/M6-CAPTURE.md) qualifies only its scoped
 app-filtered recording and controlled display-source stream, not every
 recorder or the entire display matrix.
+
+### EXP-I5 · Bundled backend discovery
+
+The installed `com.openai.codex` desktop bundle, version 26.1120.50957,
+contained backend 0.171.0-alpha.13.2. In an isolated offline stdio test,
+that backend listed `SessionStart` and `UserPromptSubmit` from a
+disposable personal `hooks.json` as untrusted. Neither an absent file
+nor the same file with the profile's hooks feature off returned entries.
+No fixture receipt was observed after empty-thread creation, including
+the bounded trial that trusted only the inert SessionStart fixture.
+No desktop UI or model turn was started.
+
+The GitHub Copilot desktop 1.6.2 package declares SDK extension callbacks
+such as `onSessionStart`; it was not run to test personal CLI hook files.
+Do not treat a disposable profile's feature switch as a verified
+per-client filter for a shared registration. Connected or Respond on
+the desktop still requires actual delivery evidence for that surface.
 
 ### EXP-I7 · Bounded on-disk sample
 
