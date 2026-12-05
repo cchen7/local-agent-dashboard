@@ -31,7 +31,7 @@ struct IslandSettingsPane: View {
                 }
                 Toggle("Include Island in window sharing", isOn:binding(\.allowCapture))
                     .accessibilityIdentifier("island.settings.sharing")
-                Text("Full-display sharing may still show the Island. To hide it, turn off Show Dynamic Island before sharing.")
+                Text("Turning this off may not hide the Island in some recordings or screen shares. To hide it, turn off Show Dynamic Island.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("island.settings.sharingHelp")

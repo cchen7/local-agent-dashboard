@@ -698,19 +698,19 @@
         }
       }
     },
-    "Full-display sharing may still show the Island. To hide it, turn off Show Dynamic Island before sharing.": {
+    "Turning this off may not hide the Island in some recordings or screen shares. To hide it, turn off Show Dynamic Island.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Full-display sharing may still show the Island. To hide it, turn off Show Dynamic Island before sharing."
+            "value": "Turning this off may not hide the Island in some recordings or screen shares. To hide it, turn off Show Dynamic Island."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "共享整个显示器时，仍可能显示灵动岛。如需隐藏，请在共享前关闭「显示灵动岛」。"
+            "value": "关闭此项后，某些录屏或屏幕共享仍可能显示灵动岛。如需隐藏，请关闭「显示灵动岛」。"
           }
         }
       }
