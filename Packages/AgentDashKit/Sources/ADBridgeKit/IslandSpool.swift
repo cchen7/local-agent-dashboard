@@ -58,6 +58,15 @@ public struct IslandSpool: Sendable {
             try spool.sessionSnapshot(now:now,installations:installations,lease:lease)
         }
         public func prune() throws { _ = try spool.prune(lease:lease) }
+        package func pendingPermissions() throws -> [BridgePermissionRequest] {
+            try permissionMailbox().list(owner:owner,lease:lease)
+        }
+        package func answerPermission(_ request: BridgePermissionRequest, decision: BridgePermissionDecision) throws {
+            try permissionMailbox().answer(request,decision:decision,owner:owner,lease:lease)
+        }
+        private func permissionMailbox() throws -> IslandPermissionMailbox {
+            try IslandPermissionMailbox(directory:spool.directory,root:spool.checkReader(lease))
+        }
     }
 
     public func acquireReader() throws -> Reader {

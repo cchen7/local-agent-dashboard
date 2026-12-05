@@ -1365,3 +1365,13 @@ SyntheticQA never sends it. The preview captures number and Return keys
 only in its explicit, owned keyboard mode, and the Island can take key
 focus only during an explicit Other edit. The ordinary App has no
 fixture route or new key focus path.
+
+## DEV-133 — Bind permission replies to a pending request and live reader (BR-3)
+
+The qualification mailbox publishes a random request ID, the matching
+session and the current reader's heartbeat owner, without tool arguments.
+The wait uses a monotonic deadline. It only accepts a matching 0600 reply
+while the original spool and reader are still current, removes that reply,
+and does not deliver it twice. Release or failure yields no decision.
+The developer-only fixture uses the same mailbox and existing reader lease.
+The packaged bridge and installer still expose only lifecycle callbacks.
