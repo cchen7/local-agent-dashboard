@@ -1255,11 +1255,13 @@ desktop QA. Debug and Release builds contain no preview fixtures and reject
 
 Unattended search and navigation smoke tests use the actual search field and
 index with prefilled synthetic text and UI controls. Also type and commit a
-Chinese query in the Dashboard and menu bar search fields with the already
-selected Apple Pinyin – Simplified, then verify the indexed result. Run ASCII
-entry and shortcut acceptance separately with ABC already selected. The same
-built-in source stays fixed throughout each run; tests never enumerate or change
-sources or request input permissions. See the [input QA matrix](reports/FIXED-INPUT-QA.md).
+Chinese query in the Dashboard and menu bar search fields with Apple Pinyin –
+Simplified, then verify the indexed result. Use ABC for separate ASCII and
+shortcut runs. A dedicated desktop QA runner may select the required enabled
+Apple source before a run and restore the original afterward under the
+[repository input rules](../AGENTS.md#hard-rules-for-input-development-and-qa).
+Keep the source fixed during each run. The App and Xcode test targets cannot
+select input sources. See the [input QA matrix](reports/FIXED-INPUT-QA.md).
 
 ### 15.5 Release checklist
 
