@@ -212,10 +212,15 @@ public enum IslandJumpOutcome: Equatable, Sendable {
               let app = workspace.runningApp(bundleID:bundleID,matching:process), app.bundleID == bundleID,
               app.pid == process.pid, app.process == process else { return .unavailable }
         func willAct(validating targetIsCurrent: () -> Bool = { true }) -> Bool {
-            guard stillCurrent(), workspace.runningApp(bundleID:bundleID,matching:process) == app,
-                  targetIsCurrent() else { return false }
+            func actionIsCurrent() -> Bool {
+                stillCurrent() && workspace.runningApp(bundleID:bundleID,matching:process) == app
+                    && targetIsCurrent()
+            }
+            guard actionIsCurrent() else { return false }
             willChangeForeground(app)
-            return true
+            // Even a synchronous notification may close the intent or
+            // allow an independently changing target to go stale.
+            return actionIsCurrent()
         }
         func activate() async -> IslandJumpOutcome {
             guard willAct(), await workspace.activate(app), stillCurrent() else { return .unavailable }

@@ -312,3 +312,28 @@ func iTermRequiresBothTheExactTTYAndStableGUID() throws {
     #expect(await router.jump(query,preciseOptIn:true) == .activated)
     #expect(driver.focused == ["tab-now-using-this-name"])
 }
+
+@Test("ISL-52: dispatch revalidates after a synchronous foreground notice")
+@MainActor func terminalJumpRevalidatesAfterForegroundNotice() async {
+    let tty = "/dev/ttys009"
+    let prior = IslandPTYGeneration(fileSystemDevice:27,terminalDevice:9,inode:100)
+    let reused = IslandPTYGeneration(fileSystemDevice:27,terminalDevice:9,inode:101)
+    let terminal = IslandJumpTerminal.terminal
+    let query = IslandJumpHint(session:a,bundleID:terminal.rawValue,tty:tty,process:original,ptyGeneration:prior)
+    let space = FakeWorkspace(), driver = FakeDriver()
+    space.current = app(terminal.rawValue)
+    space.liveTTY[tty] = prior
+    driver.rows = [candidate("target",tty)]
+    let router = IslandJumpRouter(workspace:space,precise:driver)
+
+    #expect(await router.jump(query,preciseOptIn:true,willChangeForeground:{ _ in
+        space.liveTTY[tty] = reused
+    }) == .activated)
+    #expect(driver.focused.isEmpty && space.activated == 1)
+
+    space.liveTTY[tty] = prior
+    var current = true
+    #expect(await router.jump(query,preciseOptIn:true,willChangeForeground:{ _ in current = false },
+                              isCurrent:{ current }) == .unavailable)
+    #expect(driver.focused.isEmpty && space.activated == 1)
+}
