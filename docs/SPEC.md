@@ -1423,7 +1423,9 @@ tables; no web view). Show the agent's actual plan choices: explicitly approve
 and accept edits in its supported mode, approve and review each edit, or keep
 planning with feedback. No default choice is submitted for the user.
 
-**Jump (ISL-50–56).** Record terminal hints at session start. Level 0 activates
+**Jump (ISL-50–56).** Record terminal hints at session start. A newer start
+without a hint, an end, or a start older than 24 h clears the hint and its
+directory. A prompt alone does not establish a terminal or directory. Level 0 activates
 the recorded app, or opens the local project folder in the VS Code family.
 Level 1 is limited to D-I4: select the matching TTY in Terminal or iTerm2;
 in Ghostty 1.3+ probe its scripting interface for each jump and match cwd then

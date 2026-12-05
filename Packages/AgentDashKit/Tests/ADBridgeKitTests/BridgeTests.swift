@@ -1,0 +1,289 @@
+import Foundation
+import Darwin
+import Testing
+@testable import ADBridgeKit
+@testable import ADHooksCLI
+
+private let fixtureInstallation = UUID()
+
+private func temp() throws -> URL {
+    let u = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: u, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    return u
+}
+@Test func patchOnlyOwnedEntriesAndRestoreExactBytes() throws {
+    let home = try temp(); defer { try? FileManager.default.removeItem(at: home) }
+    let helper = home.appendingPathComponent("test.app/Contents/Helpers")
+    try FileManager.default.createDirectory(at: helper, withIntermediateDirectories: true)
+    for n in ["adb-hook","adb-hooks"] { try Data().write(to: helper.appendingPathComponent(n)); chmod(helper.appendingPathComponent(n).path,0o700) }
+    let claude = home.appendingPathComponent(".claude")
+    try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: false)
+    let file = claude.appendingPathComponent("settings.json")
+    let original = Data("{\n  \"model\" : \"private-choice\",\n  \"hooks\": {\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"a user owned command\"}]}]}\n}\n".utf8)
+    try original.write(to: file)
+    let installer = BridgeInstaller(home: home, helpersDirectory: helper)
+    let install = try installer.plan(.install, agent: .claude)
+    #expect(!install.summary.contains("private-choice"))
+    #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(".agent-dashboard").path))
+    try installer.apply(install)
+    let installed = try Data(contentsOf: file)
+    #expect(String(decoding: installed,as: UTF8.self).contains("\"model\" : \"private-choice\""))
+    #expect(try installer.plan(.install, agent: .claude).changed == false)
+    try installer.apply(try installer.plan(.uninstall, agent: .claude))
+    #expect(try Data(contentsOf: file) == original)
+    try installer.apply(try installer.plan(.install, agent: .claude))
+    let revised = String(decoding: try Data(contentsOf: file), as: UTF8.self).replacingOccurrences(of: "private-choice",with:"later-user-choice")
+    try Data(revised.utf8).write(to: file)
+    try installer.apply(try installer.plan(.uninstall, agent: .claude))
+    let final = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+    #expect(final.contains("later-user-choice")); #expect(final.contains("a user owned command"))
+    #expect(!final.contains("adb-hook"))
+}
+@Test func invalidInputNeverProducesAnEventOrDecision() throws {
+    let p = Data(#"{"session_id":"../escape","hook_event_name":"SessionStart"}"#.utf8)
+    #expect(throws: BridgeFailure.self) { try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart", input:p,environment:[:]) }
+    #expect(throws: BridgeFailure.self) { try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"PermissionRequest",input:p,environment:[:]) }
+    #expect(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart",input:p,environment:["GROK_SESSION_ID":"synthetic"]) == nil)
+}
+
+private func spoolFixture(_ root: URL) throws -> IslandSpool {
+    for n in ["events","sessions"] {
+        try FileManager.default.createDirectory(at:root.appendingPathComponent(n),withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    }
+    return IslandSpool(directory:root)
+}
+private func event(_ native: String, at time: Date, cwd: String = "/demo") throws -> BridgeEvent {
+    let object = ["session_id":"session-A","hook_event_name":native,"cwd":cwd,"prompt":"fictional secret free text"]
+    return try #require(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:native,input:JSONSerialization.data(withJSONObject:object),
+                                               environment:["TERM_PROGRAM":"iTerm.app"],tty:"/dev/ttys016",now:time))
+}
+@Test func ownerOnlyEventQueueAndSessionIdentitySurviveDrainAndRestart() throws {
+    let root = try temp(); defer {try? FileManager.default.removeItem(at:root)}
+    let spool = try spoolFixture(root), now=Date.now
+    for (i,n) in ["SessionStart","UserPromptSubmit","SessionEnd"].enumerated() {
+        try spool.record(event(n,at:now.addingTimeInterval(Double(i)/100)))
+    }
+    let events=root.appendingPathComponent("events")
+    let firstFile=try #require(FileManager.default.contentsOfDirectory(at:events,includingPropertiesForKeys:nil).first)
+    let bytes=try Data(contentsOf:firstFile)
+    #expect(!String(decoding:bytes,as:UTF8.self).contains("fictional secret free text"))
+    #expect((try FileManager.default.attributesOfItem(atPath:firstFile.path)[.posixPermissions] as? NSNumber)?.intValue==0o600)
+    let first=try spool.consumeEvents(limit:1); #expect(first.events.map(\.event)==[.sessionStart]); #expect(first.hasMore)
+    let rest=try spool.consumeEvents(); #expect(rest.events.map(\.event)==[.promptSubmit,.sessionEnd])
+    #expect(first.events.first?.terminal?.tty=="/dev/ttys016")
+    #expect(rest.events.allSatisfy { $0.terminal == nil }); #expect(!rest.hasMore)
+    let restarted=try IslandSpool(directory:root).sessionSnapshot()
+    #expect(restarted.map(\.event)==[.sessionEnd]); #expect(restarted.first?.terminal == nil)
+    #expect(try spool.consumeEvents().events.isEmpty)
+}
+@Test func rejectUnknownSchemaOversizeWrongModeAndSymlinkWithoutTouchingReferent() throws {
+    let root=try temp(); defer {try? FileManager.default.removeItem(at:root)}
+    let spool=try spoolFixture(root), events=root.appendingPathComponent("events")
+    func location() -> URL {events.appendingPathComponent("0000000000000123-"+UUID().uuidString+".json")}
+    let future=location(), bad=location(), oversized=location(), symbolic=location(), sentinel=root.appendingPathComponent("sentinel")
+    try Data(#"{"v":47}"#.utf8).write(to:future);chmod(future.path,0o600)
+    try Data(#"{"v":1}"#.utf8).write(to:bad);chmod(bad.path,0o644)
+    try Data(repeating:0,count:256*1024+1).write(to:oversized);chmod(oversized.path,0o600)
+    try Data("do-not-change".utf8).write(to:sentinel)
+    try FileManager.default.createSymbolicLink(at:symbolic,withDestinationURL:sentinel)
+    let batch=try spool.consumeEvents()
+    #expect(batch.events.isEmpty && batch.unknownVersion==1 && batch.rejected==3)
+    #expect(try Data(contentsOf:sentinel)==Data("do-not-change".utf8))
+    let stale=try event("SessionStart",at:.now.addingTimeInterval(-90000))
+    try spool.record(stale); #expect(try spool.consumeEvents().events.isEmpty)
+    #expect(try spool.sessionSnapshot().isEmpty)
+    let privatePath="/example/"+"ghp_"+String(repeating:"X",count:30)
+    #expect(try event("SessionStart",at:.now,cwd:privatePath).terminal?.cwd==nil)
+}
+@Test func installerRejectsReplacedConfigAndAmbiguousOwnership() throws {
+    let root=try temp(); defer {try? FileManager.default.removeItem(at:root)}
+    let profile=root.appendingPathComponent(".claude");try FileManager.default.createDirectory(at:profile,withIntermediateDirectories:false)
+    let file=profile.appendingPathComponent("settings.json"), sentinel=root.appendingPathComponent("sentinel")
+    let original=Data("{}".utf8); try original.write(to:sentinel)
+    let installer=try installerFixture(root)
+    try FileManager.default.createSymbolicLink(at:file,withDestinationURL:sentinel)
+    #expect(throws:BridgeFailure.self){try installer.plan(.install,agent:.claude)}
+    #expect(try Data(contentsOf:sentinel)==original)
+    try FileManager.default.removeItem(at:file)
+    try Data(#"{"hooks":{},"hooks":{}}"#.utf8).write(to:file)
+    #expect(throws:BridgeFailure.self){try installer.plan(.install,agent:.claude)}
+    try original.write(to:file);let preview=try installer.plan(.install,agent:.claude)
+    let later=Data(#"{"setting":"later"}"#.utf8);try later.write(to:file)
+    #expect(throws:BridgeFailure.changed){try installer.apply(preview)}
+    #expect(try Data(contentsOf:file)==later)
+}
+@Test func watcherObservesFileWriteAndFinishesAfterDirectoryRemoval() async throws {
+    let root=try temp();defer {try? FileManager.default.removeItem(at:root)}
+    let spool=try spoolFixture(root), changes=try spool.changes()
+    var it=changes.makeAsyncIterator()
+    #expect(await it.next() != nil)
+    try spool.record(event("SessionStart",at:.now))
+    #expect(await it.next() != nil)
+    let dir=root.appendingPathComponent("events")
+    try FileManager.default.moveItem(at:dir,to:root.appendingPathComponent("events.old"))
+    // Coalesced writes may precede the final rename notification.
+    while await it.next() != nil {}
+    #expect(throws:BridgeFailure.absent){try spool.changes()}
+}
+
+private func installerFixture(_ root: URL) throws -> BridgeInstaller {
+    let helpers = root.appendingPathComponent("Test.app/Contents/Helpers")
+    try FileManager.default.createDirectory(at:helpers,withIntermediateDirectories:true)
+    for name in ["adb-hook","adb-hooks"] {
+        let url=helpers.appendingPathComponent(name);try Data("fixture".utf8).write(to:url); chmod(url.path,0o700)
+    }
+    return BridgeInstaller(home:root,helpersDirectory:helpers)
+}
+
+@Test func concurrentCallbacksConvergeAndEndedOrExpiredSessionsNeverLendHints() async throws {
+    let root=try temp();defer {try? FileManager.default.removeItem(at:root)}
+    let spool=try spoolFixture(root), now=Date.now.addingTimeInterval(-2)
+    try spool.record(event("SessionStart",at:now))
+    try await withThrowingTaskGroup(of:Void.self) { group in
+        for n in (1...32).reversed() {
+            group.addTask {
+                try spool.record(event(n==32 ? "SessionEnd" : "UserPromptSubmit", at:now.addingTimeInterval(Double(n)/100)))
+            }
+        }
+        try await group.waitForAll()
+    }
+    let snapshot=try #require(spool.sessionSnapshot().first)
+    #expect(snapshot.event == .sessionEnd && snapshot.terminal == nil)
+    #expect(try spool.consumeEvents().events.count == 33)
+    try spool.record(event("UserPromptSubmit",at:now.addingTimeInterval(1)))
+    #expect(try spool.consumeEvents().events.first?.terminal == nil)
+    let afterEnd = try spool.sessionSnapshot()
+    #expect(afterEnd.map(\.event) == [.sessionEnd,.promptSubmit])
+    #expect(afterEnd.allSatisfy { $0.terminal == nil })
+
+    let other=try temp();defer {try? FileManager.default.removeItem(at:other)}
+    let expired=try spoolFixture(other)
+    try expired.record(event("SessionStart",at:now.addingTimeInterval(-86401)))
+    try expired.record(event("UserPromptSubmit",at:now))
+    #expect(try expired.consumeEvents().events.first?.terminal == nil)
+    let afterExpiry = try expired.sessionSnapshot()
+    #expect(afterExpiry.map(\.event) == [.promptSubmit])
+    #expect(afterExpiry.first?.terminal == nil)
+}
+
+@Test func undeletableDirectoryDoesNotStarveQueueOrLoop() throws {
+    let root=try temp();defer {try? FileManager.default.removeItem(at:root)}
+    let spool=try spoolFixture(root), events=root.appendingPathComponent("events")
+    let prefix=events.appendingPathComponent("0000000000000001-"+UUID().uuidString+".json")
+    try FileManager.default.createDirectory(at:prefix,withIntermediateDirectories:false)
+    try spool.record(event("SessionStart",at:.now))
+    let first=try spool.consumeEvents(limit:1)
+    #expect(first.rejected==1 && first.hasMore)
+    let next=try spool.consumeEvents(limit:1)
+    #expect(next.events.count==1 && !next.hasMore)
+    let idle=try spool.consumeEvents(limit:1);#expect(idle.rejected==0 && !idle.hasMore)
+    try FileManager.default.removeItem(at:prefix)
+    try Data(#"{"v":90}"#.utf8).write(to:prefix);chmod(prefix.path,0o600)
+    #expect(try spool.consumeEvents(limit:1).unknownVersion==1)
+}
+
+@Test func linkHealthRepairIsExplicitAndHelperMustExist() throws {
+    let root=try temp();defer {try? FileManager.default.removeItem(at:root)}
+    let installer=try installerFixture(root), fm=FileManager.default
+    try fm.createDirectory(at:root.appendingPathComponent(".claude"),withIntermediateDirectories:false)
+    try installer.apply(try installer.plan(.install,agent:.claude))
+    func state() -> BridgeInstallState? {installer.status().agents.first(where:{$0.agent == .claude})?.state}
+    #expect(state() == .installed)
+    let link=root.appendingPathComponent(".agent-dashboard/bin/adb-hook")
+    try fm.removeItem(at:link);#expect(state() == .error)
+    let repair=try installer.plan(.install,agent:.claude);#expect(repair.changed)
+    try installer.apply(repair);#expect(state() == .installed)
+    try fm.removeItem(at:link)
+    try fm.createSymbolicLink(at:link,withDestinationURL:root.appendingPathComponent("someone-elses-tool"))
+    #expect(state() == .error)
+    try installer.apply(try installer.plan(.install,agent:.claude));#expect(state() == .installed)
+    #expect(try fm.contentsOfDirectory(atPath:link.deletingLastPathComponent().path).contains(where:{$0.hasPrefix("adb-hook.adb-backup-")}))
+    let binary=root.appendingPathComponent("Test.app/Contents/Helpers/adb-hook")
+    try fm.removeItem(at:binary);#expect(state() == .error)
+    #expect(throws:BridgeFailure.notBundled){try installer.plan(.install,agent:.claude)}
+}
+
+@Test func uninstallKeepsUserAuthoredActionOnSameObjectAndDetectsModeDrift() throws {
+    let root=try temp();defer {try? FileManager.default.removeItem(at:root)}
+    let installer=try installerFixture(root), fm=FileManager.default
+    for dir in [".copilot",".claude"] {try fm.createDirectory(at:root.appendingPathComponent(dir),withIntermediateDirectories:false)}
+    try installer.apply(try installer.plan(.install,agent:.copilot))
+    let cop=root.appendingPathComponent(".copilot/hooks/agent-dashboard.json")
+    var document=try #require(try JSONSerialization.jsonObject(with:Data(contentsOf:cop)) as? [String:Any])
+    var hooks=try #require(document["hooks"] as? [String:[[String:Any]]])
+    var items=try #require(hooks["sessionStart"]);items[0]["powershell"]="user supplied";hooks["sessionStart"]=items
+    document["hooks"]=hooks;try JSONSerialization.data(withJSONObject:document).write(to:cop)
+    try installer.apply(try installer.plan(.uninstall,agent:.copilot))
+    let remaining=String(decoding:try Data(contentsOf:cop),as:UTF8.self)
+    #expect(remaining.contains("user supplied") && !remaining.contains("adb-hook"))
+    let claude=root.appendingPathComponent(".claude/settings.json")
+    try Data("{}".utf8).write(to:claude); chmod(claude.path,0o600)
+    let pending=try installer.plan(.install,agent:.claude); chmod(claude.path,0o640)
+    #expect(throws:BridgeFailure.changed){try installer.apply(pending)}
+    try installer.apply(try installer.plan(.install,agent:.claude))
+    let userModified=String(decoding:try Data(contentsOf:claude),as:UTF8.self)
+        .replacingOccurrences(of:"\"type\":\"command\"",with:"\"type\":\"command\",\"userOwned\":true")
+    try Data(userModified.utf8).write(to:claude)
+    #expect(throws:BridgeFailure.unowned){try installer.plan(.uninstall,agent:.claude)}
+    #expect(try Data(contentsOf:claude)==Data(userModified.utf8))
+}
+
+@Test func caseDistinctNativeIDsAreDifferentOnCaseInsensitiveVolumes() throws {
+    let root=try temp();defer {try? FileManager.default.removeItem(at:root)}
+    let spool=try spoolFixture(root), now=Date.now
+    for session in ["Example-A","example-a"] {
+        let bytes=try JSONSerialization.data(withJSONObject:["session_id":session,"hook_event_name":"SessionStart"])
+        let e=try #require(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart",input:bytes,environment:[:],now:now))
+        try spool.record(e)
+    }
+    #expect(Set(try spool.sessionSnapshot().map(\.sessionID)) == ["Example-A","example-a"])
+}
+
+@Test func movingBundleStillAllowsCleanUninstallAndFreshRegistration() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let app = root.appendingPathComponent("Test.app"), moved = root.appendingPathComponent("Moved.app")
+    let installer = try installerFixture(root), fm = FileManager.default
+    try fm.createDirectory(at:root.appendingPathComponent(".claude"),withIntermediateDirectories:false)
+    let cfg = root.appendingPathComponent(".claude/settings.json"), original = Data("{\"user\":true}\n".utf8)
+    try original.write(to:cfg)
+    try installer.apply(installer.plan(.install,agent:.claude))
+    let first = try #require(installer.status().installations[.claude])
+    #expect(try installer.plan(.install,agent:.claude).changed == false)
+    #expect(installer.status().installations[.claude] == first)
+
+    try fm.moveItem(at:app,to:moved)
+    let movedInstaller = BridgeInstaller(home:root,helpersDirectory:moved.appendingPathComponent("Contents/Helpers"))
+    try movedInstaller.apply(movedInstaller.plan(.uninstall,agent:.claude))
+    #expect(try Data(contentsOf:cfg) == original)
+    let bin = try BridgeDirectory.anchor(root.appendingPathComponent(".agent-dashboard/bin"))
+    #expect(try bin.linkTarget("adb-hook") == nil) // fileExists would miss a dangling link.
+    #expect(try bin.linkTarget("adb-hooks") == nil)
+    try movedInstaller.apply(movedInstaller.plan(.install,agent:.claude))
+    let second = try #require(movedInstaller.status().installations[.claude])
+    #expect(second != first)
+    #expect(String(decoding: try Data(contentsOf:cfg),as:UTF8.self).contains(second.uuidString))
+}
+
+@Test func failedUninstallRemainsRevokedAfterStatusRefresh() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let profile = root.appendingPathComponent(".claude"), fm = FileManager.default
+    try fm.createDirectory(at:profile,withIntermediateDirectories:false)
+    let cfg = profile.appendingPathComponent("settings.json"), original = Data("{}\n".utf8)
+    try original.write(to:cfg)
+    let installer = try installerFixture(root)
+    try installer.apply(installer.plan(.install,agent:.claude))
+    let first = try #require(installer.status().installations[.claude])
+    let uninstall = try installer.plan(.uninstall,agent:.claude)
+    try fm.setAttributes([.posixPermissions:0o500],ofItemAtPath:profile.path)
+    do {
+        defer { try? fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:profile.path) }
+        #expect(throws:BridgeFailure.io) { try installer.apply(uninstall) }
+        #expect(try installer.refreshStatus().installations[.claude] == nil)
+        #expect(throws:BridgeFailure.changed) { try installer.plan(.install,agent:.claude) }
+    }
+    try installer.apply(installer.plan(.uninstall,agent:.claude))
+    #expect(try Data(contentsOf:cfg) == original)
+    try installer.apply(installer.plan(.install,agent:.claude))
+    let next = try #require(installer.status().installations[.claude])
+    #expect(next != first)
+}

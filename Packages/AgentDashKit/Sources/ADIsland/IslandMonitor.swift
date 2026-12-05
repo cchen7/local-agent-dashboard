@@ -11,14 +11,18 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
     public let title, project, prompt, tool, reply: String?
     public let started, activity, promptTime: Int64?
     public let promptReference: IslandPromptReference?
+    public let indexed: Bool
+    public let terminal: IslandTerminalRecord?
 
-    public init(_ row: IndexedIslandSession) {
+    public init(_ row: IndexedIslandSession, connected: ConnectedIslandSession? = nil, indexed: Bool = true) {
         func preview(_ text: String?, limit: Int) -> String? {
             guard let text, !text.isEmpty else { return nil }
             // Mask the complete value before clipping or splitting at a newline.
             return String(SecretMasker.mask(text).split(whereSeparator: \.isNewline).first?.prefix(limit) ?? "")
         }
-        id = row.id; status = row.status
+        id = row.id; terminal = connected?.terminal; self.indexed = indexed
+        let eventAt = connected.map { Int64($0.at.timeIntervalSince1970 * 1000) }
+        status = connected?.prompted == true && (eventAt ?? 0) > (row.activity ?? 0) ? .running : row.status
         title = preview(row.title, limit: 120); project = preview(row.project, limit: 160)
         prompt = preview(row.prompt, limit: 220)
         // Shell assignments can be recognized at the beginning of the target.
@@ -29,7 +33,8 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
             tool = nil
         }
         reply = preview(row.lastReply, limit: 300)
-        started = row.started; activity = row.activity; promptTime = row.promptTime; promptReference = row.promptReference
+        started = row.started; activity = eventAt.map { max($0,row.activity ?? $0) } ?? row.activity
+        promptTime = row.promptTime; promptReference = row.promptReference
     }
 }
 
@@ -44,6 +49,13 @@ public struct IslandMonitor: Sendable {
         var wasLive: Bool { status == .running || status == .waiting }
     }
     private var previous: [SessionKey: Seen] = [:]
+    private var rows: [IndexedIslandSession] = []
+    private var connections = IslandConnections()
+    private var enabledAgents: Set<AgentKind> = []
+    private var eligible: Set<SessionKey> = []
+    private var scopes: [SessionKey:IslandConnectionScope] = [:]
+    private var excluded: [String] = []
+    private var home: String?
     public private(set) var seeded = false
 
     public init() {}
@@ -52,9 +64,15 @@ public struct IslandMonitor: Sendable {
         return live.isEmpty ? .idle : .working
     }
     /// An initial snapshot and repeated updates never replay a sound or banner.
-    @discardableResult public mutating func ingest(_ rows: [IndexedIslandSession]) -> Bool {
-        let visible = rows.filter { $0.status == .running || $0.status == .waiting }
-        live = visible.map(IslandCard.init)
+    @discardableResult public mutating func ingest(_ snapshot: IslandIndexSnapshot) -> Bool {
+        let withheld = snapshot.withheldConnections
+        eligible = snapshot.eligibleConnections.intersection(scopes.keys).subtracting(withheld)
+        return ingest(snapshot.rows.filter { !withheld.contains($0.id) })
+    }
+
+    @discardableResult package mutating func ingest(_ rows: [IndexedIslandSession]) -> Bool {
+        self.rows = rows
+        project()
         defer {
             var next: [SessionKey:Seen] = [:]
             for row in rows {
@@ -72,9 +90,11 @@ public struct IslandMonitor: Sendable {
         guard seeded else { return false }
         if let banner, !rows.contains(where: {
             $0.id == banner.id && $0.status != .running && $0.promptReference?.key == banner.promptReference?.key
+                && !connectedPromptFollows(banner.id,activity:banner.activity)
         }) { self.banner = nil }
         let finished = rows.filter { row in
-            guard row.statusConfirmed, Self.finished(row), let prior = previous[row.id] else { return false }
+            guard row.statusConfirmed, Self.finished(row), let prior = previous[row.id],
+                  !connectedPromptFollows(row.id, activity:row.activity) else { return false }
             if row.promptReference?.key == prior.prompt?.key {
                 // A fresh subscription can see a historical row while its
                 // status is being recomputed. Reconfirmation is only a baseline.
@@ -86,6 +106,8 @@ public struct IslandMonitor: Sendable {
         }
         guard let chosen = (finished.first { $0.status == .failed } ?? finished.first) else { return false }
         if banner?.status == .failed, chosen.status != .failed { return false }
+        // A completion is about the confirmed indexed turn. A newer hook
+        // prompt can update the live card, but it must not change this readout.
         banner = IslandCard(chosen)
         return true
     }
@@ -93,6 +115,54 @@ public struct IslandMonitor: Sendable {
         row.status == .failed || row.status == .completed || row.turnEnded
     }
     public mutating func dismissBanner() { banner = nil }
+
+    public mutating func useConnections(_ state: IslandConnections, registrations: [AgentKind:UUID],
+                                        exclusions: [String], home: String?) {
+        let next = state.scopes(registrations:registrations)
+        // A privacy decision belongs to an observed connection. Losing it or
+        // changing its start/installation requires a fresh index snapshot.
+        eligible = eligible.filter { next[$0] != nil && next[$0] == scopes[$0] }
+        scopes = next
+        connections = state; enabledAgents = Set(registrations.keys); excluded = exclusions; self.home = home
+        project()
+        if let banner, (scopes[banner.id] != nil && !eligible.contains(banner.id))
+            || connectedPromptFollows(banner.id,activity:banner.activity) { self.banner = nil }
+    }
+    private func permitted(_ item: ConnectedIslandSession, rule: PathExclusions?) -> Bool {
+        guard enabledAgents.contains(item.id.agent), eligible.contains(item.id) else { return false }
+        if excluded.isEmpty { return true }
+        guard let path = item.terminal?.directory, let rule else { return false }
+        return rule.decision(for:path) == .notExcluded
+    }
+    private func connectedPromptFollows(_ id: SessionKey, activity: Int64?) -> Bool {
+        guard let item = connections.active[id], item.prompted,
+              permitted(item,rule:excluded.isEmpty ? nil : try? PathExclusions(excluded, hostHome:home)) else { return false }
+        return Int64(item.at.timeIntervalSince1970 * 1000) > (activity ?? 0)
+    }
+    private mutating func project() {
+        let indexed = Set(rows.map(\.id))
+        let rule = try? PathExclusions(excluded, hostHome: home)
+        var result: [IslandCard] = []
+        for row in rows {
+            if scopes[row.id] != nil && !eligible.contains(row.id) { continue }
+            let link = connections.active[row.id].flatMap { permitted($0,rule:rule) ? $0 : nil }
+            if let end = connections.endedAt(row.id), enabledAgents.contains(row.id.agent),
+               Int64(end.timeIntervalSince1970 * 1000) >= (row.activity ?? 0) { continue }
+            if row.status == .running || row.status == .waiting || link != nil {
+                result.append(.init(row,connected:link))
+            }
+        }
+        for item in connections.active.values where !indexed.contains(item.id) && permitted(item,rule:rule) {
+            let row = IndexedIslandSession(id:item.id,status:.unknown,title:nil,project:item.terminal?.directory,
+                                           prompt:nil,tool:nil,lastReply:nil,started:nil,activity:nil)
+            result.append(.init(row,connected:item,indexed:false))
+        }
+        live = result.sorted { a,b in
+            if (a.status == .running) != (b.status == .running) { return a.status == .running }
+            if a.activity != b.activity { return (a.activity ?? 0) > (b.activity ?? 0) }
+            return (a.id.agent.rawValue,a.id.nativeID) < (b.id.agent.rawValue,b.id.nativeID)
+        }
+    }
 }
 
 public struct IslandFit: Equatable, Sendable {

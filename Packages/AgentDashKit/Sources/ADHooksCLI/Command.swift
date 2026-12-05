@@ -1,0 +1,49 @@
+#if !ADBRIDGE_EMBEDDED
+import ADBridgeKit
+#endif
+import Darwin
+import Foundation
+
+let usage = "adb-hooks status [--json] | install|uninstall (--agent claude|copilot | --all) [--dry-run] [--yes]"
+func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 {
+    var args = arguments
+    guard let command = args.first else { print(usage); return 64 }
+    args.removeFirst()
+    if ["--help","-h","help"].contains(command) { print(usage); return 0 }
+    let installer = BridgeInstaller(home: home, helpersDirectory: helpersDirectory)
+    if command == "status" {
+        guard args.isEmpty || args == ["--json"] else { print(usage); return 64 }
+        let state = try installer.refreshStatus()
+        if args == ["--json"] {
+            let encoder=JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; encoder.outputFormatting = [.sortedKeys]
+            print(String(decoding:try encoder.encode(state),as:UTF8.self))
+        } else { for row in state.agents { print("\(row.agent.rawValue): \(row.state.rawValue) (\(row.configPath))") } }
+        return 0
+    }
+    guard let action = BridgeInstaller.Action(rawValue:command) else { print(usage); return 64 }
+    var agents:[BridgeAgent]=[], dry=false, yes=false
+    while !args.isEmpty {
+        switch args.removeFirst() {
+        case "--all" where agents.isEmpty: agents=BridgeAgent.allCases
+        case "--agent" where agents.isEmpty && !args.isEmpty:
+            guard let a = BridgeAgent(rawValue:args.removeFirst()) else { print("No verified lifecycle hooks for this agent."); return 64 }; agents=[a]
+        case "--dry-run" where !dry: dry=true
+        case "--yes" where !yes: yes=true
+        default: print(usage); return 64
+        }
+    }
+    guard !agents.isEmpty else { print(usage); return 64 }
+    if action == .install && agents.count > 1 {
+        agents = try agents.filter { agent in
+            if try installer.profileExists(agent) { return true }
+            print("Skipping \(agent.rawValue): no personal profile at the supported location.")
+            return false
+        }
+    }
+    let plans = try agents.map { try installer.plan(action,agent:$0) }
+    for p in plans { print(p.summary) }
+    if dry || !plans.contains(where:\.changed) { return 0 }
+    if !yes { print("Apply the changes shown above? Type yes to continue:"); guard readLine()=="yes" else { print("No changes applied."); return 0 } }
+    for p in plans { try installer.apply(p) }
+    return 0
+}

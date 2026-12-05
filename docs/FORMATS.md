@@ -238,3 +238,13 @@ Claude parser 10, Codex 6 and Copilot 4 add bounded action fields without changi
 the original transcript keys or token arithmetic. The next authorized replay
 fills these summaries for old live sources. Matching Claude resume copies and
 immutable Copilot records can fill missing evidence without replacing the text.
+
+## Island lifecycle spool (local protocol v1)
+
+Terminal and directory evidence originates in a validated `session_start`
+record. The snapshot replays the latest start/end and the latest prompt when
+it follows that boundary. Each keeps its own timestamp. The App ignores copied
+terminal fields in prompt records from older helpers; those fields did not
+establish a new lifecycle or extend the start's 24-hour validity. If distinct
+starts share the latest boundary's millisecond, retain two of them in the
+snapshot; the App treats their order as unknown.

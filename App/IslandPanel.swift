@@ -18,6 +18,7 @@ struct IslandPreferences: Codable, Equatable {
     var readout = IslandReadout.count
     var hover = true, shortcut = true, compactEars = false, allowCapture = false
     var sound = true, doneSound = true, failedSound = true, startSound = false
+    var suppressFrontmostSound: Bool?
     var volume = 0.45
 }
 
@@ -93,6 +94,9 @@ struct IslandPreferences: Codable, Equatable {
     private(set) var monitor = IslandMonitor()
     private(set) var usage: MenuUsageSnapshot?
     private(set) var expanded: UInt32?
+    private(set) var jumpUnavailable = false
+    private let jump = IslandJumpService()
+    @ObservationIgnored private var observedConnections: [SessionKey:IslandConnectionScope] = [:]
     private(set) var keyboardOrigin: pid_t?
     @ObservationIgnored private var panels: [UInt32: OverlayPanel] = [:]
     @ObservationIgnored private var observing: Task<Void, Never>?
@@ -112,6 +116,7 @@ struct IslandPreferences: Codable, Equatable {
 
     func start() {
         model.islandPreferencesChanged = { [weak self] in self?.configure() }
+        model.islandIntegration.changed = { [weak self] in self?.configure() }
         keys.action = { [weak self] id in self?.key(id) }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged),
@@ -122,18 +127,26 @@ struct IslandPreferences: Codable, Equatable {
     private func configure() {
         let p = model.islandPreferences
         let next = p.enabled && !model.changingPrivacy && !model.clearingIndex ? model.store : nil
-        if next !== store {
-            observing?.cancel(); usageTask?.cancel(); usageTask = nil; usage = nil
-            expiry?.cancel(); hoverTask?.cancel(); hoverID = nil; expanded = nil
-            monitor = IslandMonitor(); store = next
+        let integration = model.islandIntegration
+        integration.configure(hostPath:model.projectPathHome,active:next != nil)
+        let scopes = integration.connections.scopes(registrations:integration.registrations)
+        if next !== store || observedConnections != scopes {
+            observing?.cancel()
+            if next !== store {
+                usageTask?.cancel(); usageTask = nil; usage = nil
+                expiry?.cancel(); hoverTask?.cancel(); hoverID = nil; expanded = nil
+                monitor = IslandMonitor(); store = next; jump.forgetAll()
+            }
+            for (key,scope) in observedConnections where scopes[key] != scope { jump.forget(key) }
+            observedConnections = scopes
             if let next {
                 observing = Task { [weak self] in
                     do {
-                        for try await rows in next.islandUpdates() {
-                            guard let self, !Task.isCancelled else { return }
+                        for try await snapshot in next.islandUpdates(including:Set(scopes.keys)) {
+                            guard let self, !Task.isCancelled, self.store === next, self.observedConnections == scopes else { return }
                             let hadSnapshot = self.monitor.seeded
                             let prior = Set(self.monitor.live.map(\.id))
-                            let isEvent = self.monitor.ingest(rows)
+                            let isEvent = self.monitor.ingest(snapshot)
                             #if AGENTDASH_SYNTHETIC_ONLY
                             if !self.reportedInitialSnapshot, ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
                                 self.reportedInitialSnapshot = true
@@ -141,10 +154,10 @@ struct IslandPreferences: Codable, Equatable {
                             }
                             #endif
                             if isEvent, let event = self.monitor.banner {
-                                self.tones.play(event.status == .failed ? .failed : .done, prefs: self.model.islandPreferences)
+                                self.play(event.status == .failed ? .failed : .done, for:event.id)
                                 self.remaining = .seconds(6); self.scheduleExpiry()
-                            } else if hadSnapshot, self.monitor.live.contains(where: { !prior.contains($0.id) }) {
-                                self.tones.play(.started, prefs: self.model.islandPreferences)
+                            } else if hadSnapshot, let started = self.monitor.live.first(where: { !prior.contains($0.id) }) {
+                                self.play(.started, for:started.id)
                             }
                             self.render()
                         }
@@ -155,6 +168,8 @@ struct IslandPreferences: Codable, Equatable {
                 }
             }
         }
+        monitor.useConnections(integration.connections, registrations:integration.registrations,
+                               exclusions:model.sessionExclusions,home:model.projectPathHome)
         if !p.enabled { expanded = nil; keyboardOrigin = nil; hoverTask?.cancel(); expiry?.cancel() }
         keys.toggle(1, key: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), enable: p.enabled && p.shortcut)
         render()
@@ -179,6 +194,13 @@ struct IslandPreferences: Codable, Equatable {
                 return result?.nextChangeAt
             }, unavailable: { [weak self] in self?.usage = nil })
         }
+    }
+    private func play(_ event: IslandTones.Event, for id: SessionKey) {
+        let bridge = model.islandIntegration
+        if model.islandPreferences.suppressFrontmostSound != false, bridge.enabledAgents.contains(id.agent),
+           let terminal = bridge.connections.terminal(for:id,now:.now),
+           IslandJumpService.isFrontmost(terminal) { return }
+        tones.play(event,prefs:model.islandPreferences)
     }
 
     @objc private func screensChanged() { render() }
@@ -265,6 +287,31 @@ struct IslandPreferences: Codable, Equatable {
         close(); model.openIslandDashboard?()
     }
     func settings() { close(); model.openIslandSettings?() }
+    func openCard(_ card: IslandCard, dashboardOnly: Bool) {
+        guard let current = monitor.live.first(where:{ $0.id == card.id }) ?? (monitor.banner?.id == card.id ? monitor.banner : nil) else { return }
+        jumpUnavailable = false
+        let bridge = model.islandIntegration
+        let terminal = bridge.state == .connected && bridge.enabledAgents.contains(current.id.agent)
+            ? bridge.connections.terminal(for:current.id,now:.now) : nil
+        guard !dashboardOnly, let terminal, let bundle = terminal.bundleID,
+              let process = terminal.process, current.terminal == terminal else {
+            IslandJumpService.trace("no current jump target")
+            if current.indexed { dashboard(current.id) } else { jumpUnavailable = true }
+            return
+        }
+        let hint = IslandJumpHint(session:current.id,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process)
+        Task { [weak self] in
+            guard let self, self.monitor.live.contains(where: { $0.id == current.id && $0.terminal == terminal }),
+                  bridge.connections.terminal(for:current.id,now:.now) == terminal else {
+                IslandJumpService.trace("connection no longer current")
+                return
+            }
+            switch await self.jump.jump(hint) {
+            case .activated, .focused: self.close()
+            case .unavailable, .choose: self.jumpUnavailable = true
+            }
+        }
+    }
     private func key(_ id: UInt32) {
         switch id {
         case 1:

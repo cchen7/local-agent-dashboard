@@ -1,4 +1,5 @@
 import ADCore
+import ADBridgeKit
 import ADIsland
 import ADIngest
 import ADStore
@@ -35,13 +36,61 @@ struct IslandSettingsPane: View {
                 Toggle("Session started",isOn:binding(\.startSound))
                 Toggle("Turn complete",isOn:binding(\.doneSound))
                 Toggle("Turn failed",isOn:binding(\.failedSound))
+                Toggle("Mute while the session’s terminal is frontmost",isOn:.init(
+                    get:{model.islandPreferences.suppressFrontmostSound != false},
+                    set:{flag in model.updateIsland { $0.suppressFrontmostSound = flag }}))
                 Slider(value:binding(\.volume),in:0...1) { Text("Volume") }
             }
             Section("Agent integration") {
-                Text("Observe uses your local index. Terminal identity and permission requests require verified hooks.")
-                    .foregroundStyle(.secondary)
+                integration
             }
         }.formStyle(.grouped)
+    }
+    @ViewBuilder private var integration: some View {
+        let bridge = model.islandIntegration
+        switch bridge.state {
+        case .connected: Text("Connected to the private hook folder").accessibilityIdentifier("island.bridge.state")
+        case .connecting: Text("Connecting to the hook folder…").accessibilityIdentifier("island.bridge.state")
+        case .observe: Text("Observe: using the local index").accessibilityIdentifier("island.bridge.state")
+        case .unavailable: Text("Hook folder unavailable. Using Observe.").accessibilityIdentifier("island.bridge.state")
+        }
+        HStack {
+            Button("Choose hook folder…") { bridge.choose() }.accessibilityIdentifier("island.bridge.choose")
+            if bridge.hasSelection {
+                Button("Disconnect folder") { bridge.disconnect() }.accessibilityIdentifier("island.bridge.disconnect")
+            }
+            if let url = bridge.directory { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+        }
+        if bridge.selectionFailed { Text("Choose the private island folder created by the installer.").foregroundStyle(.secondary) }
+        ForEach(BridgeAgent.allCases, id:\.self) { agent in
+            let status = bridge.statuses[agent]
+            HStack {
+                VStack(alignment:.leading) {
+                    Text(verbatim:agent == .claude ? "Claude Code" : "GitHub Copilot CLI")
+                    Text(verbatim:agent.configPath).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Group {
+                    switch status {
+                    case .installed: Text("Installed")
+                    case .notInstalled: Text("Not installed")
+                    case .error: Text("Installation error")
+                    case nil: Text("Not checked")
+                    }
+                }.accessibilityIdentifier("island.bridge.row."+agent.rawValue)
+                Button(status == .installed ? "Copy uninstall command" : "Copy install command") {
+                    bridge.copyCommand(agent)
+                }.accessibilityIdentifier("island.bridge.copy."+agent.rawValue)
+            }
+        }
+        LabeledContent("Codex") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.codex")
+        LabeledContent("Grok Build") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.grok")
+        Text("Approvals stay in the terminal.").font(.caption).foregroundStyle(.secondary)
+        if let date = bridge.installerReport { LabeledContent("Installer report") { Text(date,style:.relative) } }
+        if let date = bridge.lastEvent { LabeledContent("Last hook event") { Text(date, style:.relative) } }
+        if bridge.rejected + bridge.unknownVersion > 0 {
+            LabeledContent("Skipped hook records") { Text(verbatim:(bridge.rejected + bridge.unknownVersion).formatted()) }
+        }
     }
 }
 
@@ -163,7 +212,7 @@ struct IslandSurface: View {
             Group {
                 if open {
                     if let v = fiveHours { Text(verbatim:"Codex 5h " + (v.usedPercent/100).formatted(.percent.precision(.fractionLength(0)))) }
-                    else { Text("Observe").foregroundStyle(.secondary) }
+                    else { Text(controller.model.islandIntegration.state == .connected ? "Connected" : "Observe").foregroundStyle(.secondary) }
                 } else {
                     switch controller.model.islandPreferences.readout {
                     case .count: Text(verbatim:monitor.live.count.formatted())
@@ -194,18 +243,21 @@ struct IslandSurface: View {
         }
     }
     private func cardRow(_ card: IslandCard, narrow: Bool) -> some View {
-        Button { controller.dashboard(card.id) } label: {
+        Button { controller.openCard(card,dashboardOnly:NSApp.currentEvent?.modifierFlags.contains(.command) == true) } label: {
             VStack(alignment:.leading,spacing:3) {
                 HStack(spacing:7) {
                     Text(verbatim:card.id.agent.sessionInitials)
                         .font(.caption2.weight(.bold)).foregroundStyle(card.id.agent.sessionColor)
                         .frame(width:26,height:24).background(card.id.agent.sessionColor.opacity(0.18),in:RoundedRectangle(cornerRadius:7))
                     VStack(alignment:.leading,spacing:1) {
-                        Text(verbatim:card.title ?? card.id.agent.sessionName).font(.callout.weight(.semibold)).lineLimit(1)
+                        Text(verbatim:card.title ?? (card.indexed ? card.id.agent.sessionName : String(localized:"Live, not indexed yet"))).font(.callout.weight(.semibold)).lineLimit(1)
                         if !compact {
                             HStack(spacing:5) {
                                 if let path = card.project { Text(verbatim:path).truncationMode(.middle) }
                                 Text(verbatim:card.id.agent.sessionName)
+                                if let name = card.terminal?.bundleID {
+                                    Text(verbatim:IslandIntegration.terminalName(name))
+                                }
                                 if let start = card.started, start <= UsageRefresh.now {
                                     Text(Date(timeIntervalSince1970:Double(start)/1000),style:.relative)
                                 }
@@ -227,6 +279,7 @@ struct IslandSurface: View {
     private var footer: some View {
         HStack(spacing:10) {
             Button("Open Dashboard") { controller.dashboard() }.accessibilityIdentifier("island.openDashboard")
+            if controller.jumpUnavailable { Text("Terminal unavailable").foregroundStyle(.secondary) }
             Spacer(minLength:2)
             if let reading = controller.usage {
                 Text(verbatim:reading.today.counts.total.formatted(.number.notation(.compactName)) + " tok" + (todayCost.map { " · " + $0 } ?? ""))
