@@ -88,3 +88,62 @@ func soundPackCannotReadOutsideItsSelectedFolder() throws {
     try fixture.manifest(["done":"done.wav"],version:2)
     #expect(throws:IslandSoundPackError.manifest) { try IslandSoundPack.importFolder(fixture.source) }
 }
+
+@Test("ISL-64: JSON duplicate keys are rejected even when the first value would work")
+func soundPackRejectsAmbiguousManifest() throws {
+    let fixture = try SoundPackFixture()
+    defer { try? FileManager.default.removeItem(at:fixture.root) }
+    try pcm(frames:40).write(to:fixture.source.appendingPathComponent("done.wav"))
+    let manifest = fixture.source.appendingPathComponent("manifest.json")
+    for contents in [
+        #"{"version":1,"version":9,"name":"Fixture","sounds":{"done":"done.wav"}}"#,
+        #"{"version":1,"name":"Fixture","sounds":{"done":"done.wav","\u0064one":"../outside.wav"}}"#
+    ] {
+        try Data(contents.utf8).write(to:manifest)
+        #expect(throws:IslandSoundPackError.manifest) { try IslandSoundPack.importFolder(fixture.source) }
+    }
+}
+
+@Test("ISL-64: mismatched audio frames are rejected even if the player reports a valid duration")
+func soundPackRejectsBadFrameMetadata() throws {
+    let fixture = try SoundPackFixture()
+    defer { try? FileManager.default.removeItem(at:fixture.root) }
+    func little32(_ value: UInt32) -> Data { withUnsafeBytes(of:value.littleEndian) { Data($0) } }
+    var stereo = pcm(frames:800)
+    stereo[22] = 2 // Two 16-bit channels are four bytes per frame.
+    stereo.replaceSubrange(28..<32,with:little32(32_000))
+    stereo[32] = 4
+    // Keep both RIFF sizes valid while adding only half a stereo frame.
+    stereo.replaceSubrange(4..<8,with:little32(UInt32(stereo.count - 6)))
+    stereo.replaceSubrange(40..<44,with:little32(1602))
+    stereo.append(contentsOf:[0,0])
+    var badAlignment = pcm(frames:800)
+    badAlignment[32] = 3
+    try fixture.manifest(["done":"done.wav"])
+    for data in [stereo,badAlignment] {
+        try data.write(to:fixture.source.appendingPathComponent("done.wav"))
+        #expect(throws:IslandSoundPackError.invalidFile) { try IslandSoundPack.importFolder(fixture.source) }
+    }
+    var aiff = pcm(frames:800,aiff:true)
+    aiff.replaceSubrange(22..<26,with:Data([0,0,2,88])) // COMM claims 600 frames, SSND contains 800.
+    try aiff.write(to:fixture.source.appendingPathComponent("done.aiff"))
+    try fixture.manifest(["done":"done.aiff"])
+    #expect(throws:IslandSoundPackError.invalidFile) { try IslandSoundPack.importFolder(fixture.source) }
+}
+
+@Test("ISL-64: a symlinked storage folder cannot replace or unlink another directory's file")
+func soundPackStorageDoesNotFollowReplacedDirectory() throws {
+    let fixture = try SoundPackFixture()
+    defer { try? FileManager.default.removeItem(at:fixture.root) }
+    try pcm(frames:40).write(to:fixture.source.appendingPathComponent("done.wav"))
+    try fixture.manifest(["done":"done.wav"])
+    let pack = try IslandSoundPack.importFolder(fixture.source)
+    let other = fixture.root.appendingPathComponent("other")
+    try FileManager.default.createDirectory(at:other,withIntermediateDirectories:false)
+    let file = other.appendingPathComponent("active.plist"), marker = Data("must remain".utf8)
+    try marker.write(to:file)
+    try FileManager.default.createSymbolicLink(at:fixture.root.appendingPathComponent("installed"),withDestinationURL:other)
+    #expect(throws:IslandSoundPackError.storage) { try fixture.storage.install(pack) }
+    #expect(throws:IslandSoundPackError.storage) { try fixture.storage.restoreBuiltIn() }
+    #expect(try Data(contentsOf:file) == marker)
+}
