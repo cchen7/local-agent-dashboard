@@ -35,7 +35,7 @@ before sending Return to that PTY. No global keyboard input was sent.
 | Case | What the real CLI did |
 |---|---|
 | Native with no hook | After 2.018 s unanswered, one explicit Return accepted “Blue square” and produced one matching result. |
-| Explicit answer via `PermissionRequest` | The native questionnaire was observed before the answer. Only after the explicit fixture answer, the CLI sent one matching result with the same question and answer as the native case. |
+| Explicit answer via `PermissionRequest` | The native questionnaire was observed. No result was received until the fixture supplied an explicit answer; the CLI then sent one result with the same question and answer as the native case. |
 | Empty hook output | The CLI reported that the matching hook exited zero. The native questionnaire remained available for 2.019 s after the observed hook completion and prompt, with no tool result. |
 | Hook timeout | The CLI reported that the matching hook exceeded its 2 s limit. The native questionnaire remained available for 2.114 s after the observed timeout and prompt, with no tool result. |
 | Explicit answer with `permissions.ask` for the question tool | The CLI parsed the hook answer but reported that the ask rule overrode it. The native questionnaire remained available for 2.077 s after the observed hook completion and prompt, with no tool result. |
