@@ -19,8 +19,30 @@ synthetic Dashboard. The Dashboard remained visible in all three trials:
 | Manually enabled (positive control) | Visible |
 | Switched off again | Absent |
 
-This qualifies that app-filtered recording mode on the tested host. It does
-not qualify whole-display sharing, every recorder, or every macOS version.
+This video qualifies the app-filtered recording mode on the tested host.
+
+## Whole-display source comparison
+
+On macOS 27.2.1, the signed SyntheticQA artifact from `6db3016` (the same
+source tree as merged `7488914`) was also sampled with a ScreenCaptureKit
+display filter with no excluded windows and no application filter. The
+stream was cropped to a 220×128 pt area below the menu bar on a 1920×1080 pt
+external display. The area contained only the test Island and a known
+opaque fullscreen test background. The background remained visible beside
+the Island in every accepted frame.
+
+| Island sharing state | Complete frames | Frames showing the Island |
+|---|---:|---:|
+| Off by default | 17 | 0 |
+| Manually enabled (positive control) | 17 | 17 |
+| Switched off again | 17 | 0 |
+
+This was a live, whole-display-source stream with a safety crop. Only
+aggregate counts were retained; no frames or audio were saved. The test
+used existing capture access and did not request permissions. It verifies
+that configuration on the tested host and says nothing about other
+recorders, meeting apps or macOS versions. The guidance to turn off
+**Show Dynamic Island** for sensitive whole-display shares still applies.
 
 ## Reproduce the comparison
 
@@ -34,3 +56,12 @@ not qualify whole-display sharing, every recorder, or every macOS version.
 3. Keep the same crop for off by default, on, then off again. Require the
    Dashboard in all three recordings and require the Island in the on trial.
    Keep recordings and local evidence receipts out of the public repository.
+
+For the whole-display-source comparison, first cover a dedicated test
+display with an opaque synthetic fullscreen window. Use a display filter
+with no window exclusions and limit its source rectangle below the menu
+bar to the verified Island and test background. Before starting and before
+processing a frame, verify the test foreground, display, window identities
+and that no unrelated surface can intersect the crop above its background.
+Count only complete frames with a positive background control. Require
+visible Island samples in the on trial and retain only aggregate results.
