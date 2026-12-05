@@ -376,7 +376,8 @@ func permissionMailboxKeepsQuestionAndWriteDecisionsSeparate() throws {
     let pending = try #require(try box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:75,kind:.respondQuestion,
                                           questionPreview:preview,expectedOwner:owner))
     let request = try #require(try reader.pendingPermissions().first)
-    #expect(request == pending.request && request.questionPreview == preview)
+    #expect(request.id == pending.request.id && request.heartbeatOwner == owner)
+    #expect(request.kind == .respondQuestion && request.sessionID == "fixture" && request.questionPreview == preview)
     #expect(box.poll(pending) == .waiting)
     #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(request,decision:.allowOnce) }
     #expect(throws: BridgeFailure.badConfiguration) {
