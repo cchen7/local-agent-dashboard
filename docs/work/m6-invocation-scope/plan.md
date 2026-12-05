@@ -21,3 +21,10 @@ Only the disposable fixed-response fixture may register the hook. Do not write
 personal settings, enable Respond or claim evidence for other versions, tools,
 providers or clients. Keep raw transcripts and private artifacts local. Run SDM
 and get an independent verdict on the exact candidate before integration.
+
+## Evidence
+
+[Five attached CLI runs and their signed App control](../../reports/M6-CLAUDE-INVOCATION-SCOPE.md)
+record the overlap, second non-opted launch during the pending request, restart
+and sensitivity control. The cold onboarding theme write is separated from the
+scope comparison. This is a documentation-only qualification slice.
