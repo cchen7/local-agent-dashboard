@@ -391,6 +391,12 @@ func codexNoticesStayOutOfClaudeInventory() throws {
         #expect(try slot.names() == ["notice.json"])
         #expect(try root.child("requests").names().isEmpty)
         let owned = try #require(try slot.read("notice.json"))
+        let slotPath = f.root.appendingPathComponent("codex-notices/notice.json").path
+        #expect(removexattr(slotPath,RespondRetention.attribute,0) == 0)
+        #expect(try codex.open(sessionID:"fixture",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,
+                               expectedOwner:owner,sourceProcess:process) == nil)
+        #expect(try slot.read("notice.json")?.identity == owned.identity)
+        #expect(try slot.read("notice.json")?.data == owned.data)
         let unowned = Data("a user file the bridge must not replace".utf8)
         try slot.put(unowned,name:"notice.json",existing:owned)
         #expect(try codex.open(sessionID:"fixture",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,

@@ -285,8 +285,17 @@ package struct IslandPermissionMailbox: Sendable {
             if let prior {
                 guard RespondRetention.owns(prior,name:name,area:.codexNotices,parent:try requests.identity())
                 else { return nil }
+                let held = ".adb-retiring-" + UUID().uuidString + "-" + name
+                try requests.retire(name,as:held,previous:prior) {
+                    try checkNames()
+                    try queueLock.check(in:root)
+                }
             }
-            try requests.put(data,name:name,existing:prior,retention:.init(.codexNotices))
+            // Neither the ownership check nor an earlier successful move
+            // authorizes overwriting a file newly placed at the public name.
+            try checkNames()
+            try queueLock.check(in:root)
+            try requests.put(data,name:name,retention:.init(.codexNotices))
         } else {
             try requests.put(data,name:request.name,retention:kind.isRespond ? .init(.requests) : nil)
         }
@@ -354,7 +363,7 @@ package struct IslandPermissionMailbox: Sendable {
         guard try liveOwner(at:now) == owner else { return [] }
         if lane == .codexShell {
             let name = Self.codexNoticeName
-            guard let file = try requests.read(name,limit:BridgePermissionKind.codexShellNotice.recordLimit,readRetention:true),
+            guard let file = try? requests.read(name,limit:BridgePermissionKind.codexShellNotice.recordLimit,readRetention:true),
                   RespondRetention.owns(file,name:name,area:.codexNotices,parent:try requests.identity()),
                   let notice = try? BridgeJSON.decode(BridgePermissionRequest.self,file.data),
                   notice.heartbeatOwner == owner, notice.isCurrent(at:now) else { return [] }
