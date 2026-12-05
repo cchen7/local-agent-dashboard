@@ -55,7 +55,9 @@ public enum IndexSecretMasker {
         if let object = value as? [String: Any] {
             var result: [String: Any] = [:]
             var changed = false
-            let credentialRecord = scope == .approval && (object["name"] as? String).map(approvalCredentialName) == true
+            let credentialRecord = scope == .approval && object.contains { key, field in
+                key.lowercased() == "name" && (field as? String).map(approvalCredentialName) == true
+            }
             for (key, field) in object {
                 if SecretMasker.mask(key) != key {
                     // Dropping a credential-shaped key avoids collisions with
@@ -70,7 +72,7 @@ public enum IndexSecretMasker {
                     changed = true
                 } else if !(field is NSNull),
                           (scope == .approval
-                            ? approvalCredentialName(key) || (credentialRecord && key == "value")
+                            ? approvalCredentialName(key) || (credentialRecord && key.lowercased() == "value")
                             : sensitiveName(key) && !decoderIdentity(key, field: field, scope: scope)) {
                     result[key] = SecretMasker.placeholder
                     changed = changed || (field as? String) != SecretMasker.placeholder

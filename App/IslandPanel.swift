@@ -181,7 +181,7 @@ struct IslandPreferences: Codable, Equatable {
             var fields: [String:Any] = [
                 "authorization":"qa-mcp-secret",
                 "encoded":#"{"authorization":"Bearer qa-mcp-encoded"}"#,
-                "headers":[["name":"Authorization","value":"Bearer qa-mcp-record"]]
+                "headers":[["Name":"Authorization","Value":"Bearer qa-mcp-record"]]
             ]
             for i in 0..<45 { fields[String(format:"row%02d",i)] = "qa-value-\(i)" }
             guard let data=try? JSONSerialization.data(withJSONObject:fields) else { return nil }

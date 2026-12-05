@@ -131,6 +131,7 @@ func islandApprovalMCPEncodedHeaders() throws {
             "encoded": "{\"Authorization\":\"Bearer qa-encoded-token\",\"keep\":\"encoded ordinary text\"}",
             "headers": [
                 {"name":"proxy-authorization","value":"Basic qa-record-token"},
+                {"name":"Accept","Name":"Authorization","value":"qa-duplicate-lower","Value":"qa-duplicate-upper"},
                 {"name":"Accept","value":"application/json"}
             ],
             "nestedEncoded": "[{\"name\":\"Set-Cookie\",\"value\":\"qa-encoded-cookie\"}]"
