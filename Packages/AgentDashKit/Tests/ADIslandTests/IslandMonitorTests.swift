@@ -33,6 +33,31 @@ func maskToolTargetBeforeJoiningTheToolName() {
     #expect(monitor.mode == .idle)
 }
 
+@Test("ISL-4: only a turn in progress keeps the collapsed Island working")
+func waitingAndIdleConnectedSessionsDoNotKeepTheIslandWorking() {
+    func row(_ id: String, _ status: SessionStatus) -> IndexedIslandSession {
+        .init(id: .init(agent: .claudeCode, nativeID: id), status: status, title: id, project: nil,
+              prompt: nil, tool: nil, lastReply: nil, started: 10, activity: 30)
+    }
+    var monitor = IslandMonitor()
+    monitor.ingest([row("reply", .waiting), row("other", .waiting)])
+    #expect(monitor.live.count == 2)          // still listed in the Monitor
+    #expect(monitor.running.isEmpty)
+    #expect(monitor.mode == .idle)
+    monitor.ingest([row("reply", .waiting), row("other", .running)])
+    #expect(monitor.mode == .working)
+    #expect(monitor.running.map(\.id.nativeID) == ["other"])
+    // A started Connected session with no prompt after the index is not working.
+    let now = Date(), id = SessionKey(agent:.claudeCode,nativeID:"connected")
+    var state = IslandConnections()
+    state.apply([.init(id,at:now,kind:.start,terminal:nil)],now:now)
+    var connected = IslandMonitor()
+    connected.useConnections(state,registrations:[.claudeCode:UUID()],exclusions:[],home:nil)
+    connected.ingest(IslandIndexSnapshot(rows:[],eligibleConnections:[id]))
+    #expect(connected.live.map(\.id) == [id])
+    #expect(connected.mode == .idle)
+}
+
 private struct BannerTurnFixture {
     let session = SessionKey(agent:.claudeCode,nativeID:"synthetic-failure-jump")
     let now = Date(timeIntervalSince1970:100)

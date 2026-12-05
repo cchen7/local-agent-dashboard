@@ -1400,7 +1400,10 @@ after the hook is invoked does not isolate clients at registration time.
 panel on all Spaces, also above full-screen windows. Centre equal ears around
 the screen's measured notch; on a selected display without a notch use a
 floating pill. Only explicit editing of a request text field may take key focus.
-Priority: Needs you > Failed > Done (6 s) > Working > Idle (hidden). The right
+Priority: Needs you > Failed > Done (6 s) > Working > Idle (hidden). Working
+means a turn in progress; sessions waiting for a reply or idle Connected
+sessions stay in the Monitor but leave the collapsed Island idle, and its
+count and agent dots cover running sessions. The right
 ear defaults to count; alternatives are the indexed Codex 5 h used % and today's
 estimated cost, matching the menu readouts. Expand on 0.3 s hover, click or
 ⌃⌥Space without Accessibility; collapse on Esc or 0.4 s after pointer exit.

@@ -510,6 +510,12 @@ struct IslandWriteDenialEditor: Equatable {
         refreshPanelKeyboard()
         syncUsage()
         syncDecisionArming()
+        // A panel that shrinks or moves away from a still pointer receives no
+        // exit event. Treat the pointer as gone so a result banner can expire.
+        if let id = hoverID, !(panels[id].map { $0.frame.contains(NSEvent.mouseLocation) } ?? false) {
+            hoverID = nil; hoverTask?.cancel(); hoverTask = nil
+            if monitor.banner != nil && expiryAt == nil { scheduleExpiry() }
+        }
     }
 
     private func refreshPanelKeyboard() {

@@ -489,7 +489,7 @@ struct IslandSurface: View {
                 }
                 if open { Text("\(monitor.live.filter { $0.status == .running }.count) running").lineLimit(1) }
                 else if !compactEars {
-                    ForEach(AgentKind.allCases.filter { kind in monitor.live.contains { $0.id.agent == kind } }.prefix(4),id:\.self) { kind in
+                    ForEach(AgentKind.allCases.filter { kind in monitor.running.contains { $0.id.agent == kind } }.prefix(4),id:\.self) { kind in
                         Circle().fill(kind.sessionColor).frame(width:5,height:5)
                     }
                 }
@@ -507,7 +507,7 @@ struct IslandSurface: View {
                         .accessibilityHidden(true)
                 } else {
                     switch compactEars ? .count : preferences.readout {
-                    case .count: Text(verbatim:monitor.live.count.formatted()).lineLimit(1).minimumScaleFactor(0.65)
+                    case .count: Text(verbatim:monitor.running.count.formatted()).lineLimit(1).minimumScaleFactor(0.65)
                     case .codex: Text(verbatim:fiveHours.map { ($0.usedPercent/100).formatted(.percent.precision(.fractionLength(0))) } ?? "—")
                     case .cost: Text(verbatim:todayCost ?? "—")
                     }
@@ -909,7 +909,7 @@ private struct IslandApprovalPreview: View {
     let controller: IslandPanelController
     let denialEditor: IslandWriteDenialEditor?
     let close, openDashboard: () -> Void
-    private static let rowHeight: CGFloat = 20
+    nonisolated private static let rowHeight: CGFloat = 20
 
     struct Layout {
         let headerHeight: CGFloat

@@ -1618,10 +1618,24 @@ or a press that started before the new controls appeared, could therefore
 decide a request the user never saw; the same applied when Review full plan
 became Approve and review edits, or Prepare answers became Send answers, in
 place. Each visible decision surface (presentation, stage and whether its
-deciding controls fit the panel) now arms for
-the user's double-click interval, bounded to 0.5–1.5 s. Allow, Deny, plan
+deciding controls fit the panel) now arms for the user's double-click
+interval, bounded to 0.5–1.5 s. Allow, Deny, plan
 approval or feedback and sending answers or a denial reason are disabled
 until then, and the controller accepts them only when the triggering press
 or key began after arming. A rapid click series is dated from its first
-press. An accessibility action without a recent event uses the current time. Answer in terminal and Collapse stay immediate,
-because returning a request to the native prompt is always safe.
+press. An accessibility action without a recent event uses the current
+time. Answer in terminal and Collapse stay immediate, because returning a
+request to the native prompt is always safe.
+
+## DEV-153 — Working means a turn in progress; reconcile hover after layout (ISL-4, ISL-60)
+
+The collapsed Island treated every Monitor card as work, including sessions
+waiting for a reply (up to 30 minutes) and Connected sessions that had only
+started. The spinner and both ears therefore stayed on long after work
+stopped. Only cards whose status is running now make the Island Working, and
+the collapsed count and agent dots cover those sessions; the expanded Monitor
+still lists every live card. Separately, a panel that shrank away from a
+still pointer (collapse, Jump) received no mouse-exit event, so its hover
+pause kept the next Done/Failed banner on screen indefinitely. After each
+layout the controller now drops a hover whose panel no longer contains the
+pointer and resumes a paused banner timer.

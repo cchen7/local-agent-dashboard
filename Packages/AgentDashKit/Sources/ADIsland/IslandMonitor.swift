@@ -71,9 +71,13 @@ public struct IslandMonitor: Sendable {
     public private(set) var seeded = false
 
     public init() {}
+    /// Sessions with a turn in progress. Sessions waiting for a reply and
+    /// idle Connected sessions stay in the Monitor list but do not keep the
+    /// collapsed Island working (ISL-4: Idle is hidden).
+    public var running: [IslandCard] { live.filter { $0.status == .running } }
     public var mode: IslandMode {
         if let banner { return banner.status == .failed ? .failed : .done }
-        return live.isEmpty ? .idle : .working
+        return live.contains { $0.status == .running } ? .working : .idle
     }
     /// An initial snapshot and repeated updates never replay a sound or banner.
     @discardableResult public mutating func ingest(_ snapshot: IslandIndexSnapshot) -> Bool {
