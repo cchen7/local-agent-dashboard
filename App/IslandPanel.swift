@@ -105,7 +105,7 @@ struct IslandPreferences: Codable, Equatable {
     private(set) var expanded: UInt32?
     private(set) var jumpUnavailable = false
     private(set) var unavailableBannerJump: UUID?
-    @ObservationIgnored private var pendingBannerJump: UUID?
+    @ObservationIgnored private var pendingBannerJump: (nonce: UUID, banner: UUID, screen: UInt32)?
     private(set) var jumpChoices: [IslandJumpChoice] = []
     private var jump: IslandJumpService { model.islandJump }
     private struct JumpIntent: Sendable {
@@ -173,6 +173,7 @@ struct IslandPreferences: Codable, Equatable {
         integration.configure(hostPath:model.projectPathHome,active:next != nil)
         let scopes = integration.connections.scopes(registrations:integration.registrations)
         if next !== store || observedConnections != scopes {
+            pendingBannerJump = nil
             observing?.cancel()
             if next !== store {
                 usageTask?.cancel(); usageTask = nil; usage = nil
@@ -198,6 +199,7 @@ struct IslandPreferences: Codable, Equatable {
                             }
                             #endif
                             if isEvent, let event = self.monitor.banner {
+                                self.pendingBannerJump = nil
                                 self.clearJumpConfirmation()
                                 self.play(event.status == .failed ? .failed : .done, for:event.id)
                                 self.remaining = .seconds(6); self.scheduleExpiry()
@@ -295,6 +297,7 @@ struct IslandPreferences: Codable, Equatable {
     private func render() {
         let active = model.islandPreferences.enabled ? screens : []
         let ids = Set(active.map(Self.number))
+        if let pending = pendingBannerJump, !ids.contains(pending.screen) { pendingBannerJump = nil }
         if let receipt = jumpConfirmation, !ids.contains(receipt.screen) { clearJumpConfirmation() }
         let receiptScreen = jumpConfirmation?.screen
         if let expanded, !ids.contains(expanded) { self.expanded = nil; keyboardOrigin = nil }
@@ -401,6 +404,7 @@ struct IslandPreferences: Codable, Equatable {
         }
     }
     func open(_ id: UInt32, keyboard: Bool = false) {
+        pendingBannerJump = nil
         clearJumpConfirmation()
         hoverTask?.cancel()
         if expanded != id { cancelJump() }
@@ -408,7 +412,10 @@ struct IslandPreferences: Codable, Equatable {
         keyboardOrigin = keyboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         expanded = id; render()
     }
-    func close() { hoverTask?.cancel(); cancelJump(); expanded = nil; keyboardOrigin = nil; render() }
+    func close() {
+        pendingBannerJump = nil
+        hoverTask?.cancel(); cancelJump(); expanded = nil; keyboardOrigin = nil; render()
+    }
     func dashboard(_ id: SessionKey? = nil) {
         if let id { model.openProjectSession(id) }
         close(); model.openIslandDashboard?()
@@ -418,7 +425,8 @@ struct IslandPreferences: Codable, Equatable {
 
     func bannerJump(on screen: UInt32) -> IslandBannerJump? {
         let bridge = model.islandIntegration
-        guard let target = monitor.bannerJump, expanded == nil, model.islandPreferences.enabled,
+        guard let target = monitor.bannerJump, expanded == nil, jumpConfirmation?.screen != screen,
+              model.islandPreferences.enabled,
               screens.contains(where:{ Self.number($0) == screen }), !model.changingPrivacy, !model.clearingIndex,
               bridge.state == .connected, bridge.enabledAgents.contains(target.session.agent),
               observedConnections[target.session] == target.scope,
@@ -427,13 +435,14 @@ struct IslandPreferences: Codable, Equatable {
     }
 
     func jumpFromBanner(_ target: IslandBannerJump, on screen: UInt32) {
-        guard bannerJump(on:screen) == target, pendingBannerJump != target.id else { return }
-        pendingBannerJump = target.id; unavailableBannerJump = nil
+        guard bannerJump(on:screen) == target, pendingBannerJump?.banner != target.id else { return }
+        let nonce = UUID()
+        pendingBannerJump = (nonce,target.id,screen); unavailableBannerJump = nil
         Task { [weak self] in
             guard let self else { return }
-            defer { if self.pendingBannerJump == target.id { self.pendingBannerJump = nil } }
+            defer { if self.pendingBannerJump?.nonce == nonce { self.pendingBannerJump = nil } }
             let current: @MainActor () -> Bool = {
-                self.pendingBannerJump == target.id && self.panels[screen]?.isVisible == true
+                self.pendingBannerJump?.nonce == nonce && self.panels[screen]?.isVisible == true
                     && self.bannerJump(on:screen) == target
             }
             guard current() else { return }
@@ -549,6 +558,7 @@ struct IslandPreferences: Codable, Equatable {
 
     private func finishJump(to bundle: String?, on screen: UInt32, selected: IslandJumpCandidate? = nil) {
         guard let bundle else { close(); return }
+        pendingBannerJump = nil
         hoverTask?.cancel(); cancelJump()
         expanded = nil; keyboardOrigin = nil
         // The confirmation is click-through, so a pointer over it must not
