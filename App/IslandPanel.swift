@@ -330,15 +330,15 @@ struct IslandPreferences: Codable, Equatable {
         let ear: CGFloat = model.islandPreferences.compactEars ? 36 : 112
         let top = max(24,screen.safeAreaInsets.top)
         let banner = monitor.banner != nil && !open
-        var available = min(screen.frame.height * 0.8, screen.frame.maxY-screen.visibleFrame.minY-12)
-        var monitorWidth: CGFloat = 660
+        let qaLimit: CGSize?
         #if AGENTDASH_SYNTHETIC_ONLY
-        if open, let limit = Self.qaMonitorLimit {
-            available = min(available, limit.height)
-            monitorWidth = min(monitorWidth, limit.width)
-        }
+        qaLimit = open ? Self.qaMonitorLimit : nil
+        #else
+        qaLimit = nil
         #endif
-        let compact = screen.frame.height < 760 || available < 330
+        let available = min(IslandFit.heightLimit(display:screen.frame,visible:screen.visibleFrame),qaLimit?.height ?? .infinity)
+        let monitorWidth = min(660,qaLimit?.width ?? .infinity)
+        let compact = IslandMonitorLayout.prefersCompact(displayHeight:screen.frame.height,heightBelowEars:available-top)
         let ideal = CGSize(width: open ? monitorWidth : banner ? 600 : 2*ear+gap,
                            height: open ? min(available,top+IslandMonitorLayout.height(cardCount:max(monitor.live.count,jumpChoices.count),compact:compact))
                                         : banner ? top+124 : top)

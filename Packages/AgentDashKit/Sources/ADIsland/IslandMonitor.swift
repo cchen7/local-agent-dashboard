@@ -208,15 +208,17 @@ public struct IslandMonitor: Sendable {
 
 public struct IslandFit: Equatable, Sendable {
     public let frame: CGRect
-    public let compact: Bool
+
+    public static func heightLimit(display: CGRect, visible: CGRect) -> CGFloat {
+        max(1, min(display.height * 0.8, display.maxY - visible.minY - 12))
+    }
+
     public init(display: CGRect, visible: CGRect, center: CGFloat, desired: CGSize) {
         let left = max(display.minX, visible.minX), right = min(display.maxX, visible.maxX)
         let width = max(1, min(desired.width, display.width - 32, right - left))
-        let availableHeight = min(display.height * 0.8, display.maxY - visible.minY - 12)
-        let height = max(1, min(desired.height, availableHeight))
+        let height = max(1, min(desired.height, Self.heightLimit(display:display,visible:visible)))
         let x = min(max(left, center - width / 2), right - width)
         frame = CGRect(x: x, y: display.maxY - height, width: width, height: height)
-        compact = display.height < 760 || availableHeight < 330
     }
 }
 
@@ -226,6 +228,14 @@ public enum IslandMonitorLayout {
     public static let rowSpacing: CGFloat = 5
 
     public static func rowHeight(compact: Bool) -> CGFloat { compact ? 44 : 70 }
+
+    public static func prefersCompact(displayHeight: CGFloat, heightBelowEars: CGFloat) -> Bool {
+        displayHeight < 760 || heightBelowEars < height(cardCount:3,compact:false)
+    }
+
+    public static func showsSessionRows(cardCount: Int, heightBelowEars: CGFloat, compact: Bool) -> Bool {
+        cardCount > 0 && heightBelowEars >= height(cardCount:min(2,cardCount),compact:compact)
+    }
 
     /// Height below the ears, including a complete first row and fixed controls.
     public static func height(cardCount: Int, compact: Bool) -> CGFloat {

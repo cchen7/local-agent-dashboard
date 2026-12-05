@@ -244,27 +244,35 @@ struct IslandSurface: View {
         GeometryReader { geometry in
             VStack(spacing:0) {
                 if open {
+                    let belowEars = geometry.size.height-top
+                    let narrow = geometry.size.width<560
+                    let choices = controller.jumpChoices
+                    let showKeyHint = !narrow && belowEars >= IslandMonitorLayout.height(cardCount:rows.count,compact:compact)
                     ears.foregroundStyle(.white).frame(height:top)
-                    if controller.jumpChoices.isEmpty {
-                        filters.padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
+                    if choices.isEmpty {
+                        filters(showKeyHint:showKeyHint).padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
                     } else {
                         jumpChooserHeader.padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
                     }
-                    if geometry.size.height < top+IslandMonitorLayout.height(cardCount:1,compact:compact) {
-                        Text("Open Dashboard to see all sessions").font(.caption).frame(maxHeight:.infinity)
-                    } else if !controller.jumpChoices.isEmpty {
-                        ScrollView {
-                            LazyVStack(spacing:IslandMonitorLayout.rowSpacing) {
-                                ForEach(controller.jumpChoices) { choice in jumpChoiceRow(choice) }
-                            }.padding(.horizontal,12)
+                    if !choices.isEmpty {
+                        if belowEars < IslandMonitorLayout.height(cardCount:1,compact:compact) {
+                            monitorSummary(Text("Open Dashboard to see all sessions"))
+                        } else {
+                            ScrollView {
+                                LazyVStack(spacing:IslandMonitorLayout.rowSpacing) {
+                                    ForEach(choices) { choice in jumpChoiceRow(choice) }
+                                }.padding(.horizontal,12)
+                            }
                         }
                     } else if rows.isEmpty {
                         Text(filter == .needs ? "No requests in Observe" : "No active sessions")
                             .foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    } else if !IslandMonitorLayout.showsSessionRows(cardCount:rows.count,heightBelowEars:belowEars,compact:compact) {
+                        monitorSummary(Text("Active sessions: \(rows.count)"))
                     } else {
                         ScrollView {
                             LazyVStack(spacing:IslandMonitorLayout.rowSpacing) {
-                                ForEach(rows) { card in cardRow(card,narrow:geometry.size.width < 560) }
+                                ForEach(rows) { card in cardRow(card,narrow:narrow) }
                             }.padding(.horizontal,12)
                         }
                     }
@@ -379,7 +387,12 @@ struct IslandSurface: View {
         }.padding(.horizontal,open ? 16 : 0).frame(maxWidth:.infinity).frame(height:top)
         .font(.caption.weight(.semibold)).monospacedDigit()
     }
-    private var filters: some View {
+    private func monitorSummary(_ summary: Text) -> some View {
+        summary.font(.caption).lineLimit(1)
+            .padding(.horizontal,12).frame(maxHeight:.infinity)
+            .accessibilityIdentifier("island.monitor.summary")
+    }
+    private func filters(showKeyHint: Bool) -> some View {
         HStack(spacing:6) {
             ForEach(IslandFilter.allCases,id:\.self) { f in
                 Button {
@@ -390,11 +403,12 @@ struct IslandSurface: View {
                 }.buttonStyle(.plain).accessibilityIdentifier("island.filter."+f.rawValue)
             }
             Spacer()
-            if controller.keyboardOrigin != nil {
-                Text("Keyboard mode · Esc to close").font(.caption2).foregroundStyle(.secondary)
+            if controller.keyboardOrigin != nil && showKeyHint {
+                Text("Keyboard mode · Esc to close").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Button { controller.close() } label: { Image(systemName:"chevron.up") }
-                .help("Collapse").buttonStyle(.plain).accessibilityIdentifier("island.close")
+                .help(controller.keyboardOrigin == nil ? Text("Collapse") : Text("Keyboard mode · Esc to close"))
+                .buttonStyle(.plain).accessibilityIdentifier("island.close")
         }
     }
     private var jumpChooserHeader: some View {
@@ -438,8 +452,15 @@ struct IslandSurface: View {
                         .font(.caption2.weight(.bold)).foregroundStyle(card.id.agent.sessionColor)
                         .frame(width:26,height:24).background(card.id.agent.sessionColor.opacity(0.18),in:RoundedRectangle(cornerRadius:7))
                     VStack(alignment:.leading,spacing:1) {
-                        Text(verbatim:card.title ?? (card.indexed ? card.id.agent.sessionName : String(localized:"Live, not indexed yet"))).font(.callout.weight(.semibold)).lineLimit(1)
-                        if !compact {
+                        Text(verbatim:card.title ?? (card.indexed ? card.id.agent.sessionName : String(localized:"Live, not indexed yet")))
+                            .font(.callout.weight(.semibold)).lineLimit(1).truncationMode(narrow ? .middle : .tail)
+                        if compact {
+                            if let activity = card.tool ?? card.prompt {
+                                Text(verbatim:activity).font(card.tool == nil ? .caption2 : .caption2.monospaced())
+                                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                    .accessibilityIdentifier("island.card.activity")
+                            }
+                        } else {
                             HStack(spacing:5) {
                                 if let path = card.project { Text(verbatim:path).truncationMode(.middle) }
                                 Text(verbatim:card.id.agent.sessionName)
@@ -453,11 +474,16 @@ struct IslandSurface: View {
                         }
                     }
                     Spacer(minLength:4)
-                    if narrow { Circle().fill(card.status.color).frame(width:6,height:6) }
+                    if narrow {
+                        Circle().fill(card.status.color).frame(width:6,height:6)
+                            .accessibilityLabel(Text(card.status.label))
+                    }
                     else { Text(card.status.label).font(.caption2).foregroundStyle(card.status.color) }
                 }
-                if !compact, let prompt = card.prompt { Text(verbatim:prompt).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                if let tool = card.tool { Text(verbatim:tool).font(.caption.monospaced()).lineLimit(1) }
+                if !compact {
+                    if let prompt = card.prompt { Text(verbatim:prompt).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if let tool = card.tool { Text(verbatim:tool).font(.caption.monospaced()).lineLimit(1) }
+                }
             }.padding(.horizontal,10).padding(.vertical,5)
             .frame(maxWidth:.infinity,alignment:.leading).frame(height:IslandMonitorLayout.rowHeight(compact:compact),alignment:.leading)
             .background(Color.white.opacity(0.075),in:RoundedRectangle(cornerRadius:12))
@@ -466,8 +492,9 @@ struct IslandSurface: View {
     }
     private var footer: some View {
         HStack(spacing:10) {
-            Button("Open Dashboard") { controller.dashboard() }.accessibilityIdentifier("island.openDashboard")
-            if controller.jumpUnavailable { Text("Terminal unavailable").foregroundStyle(.secondary) }
+            Button("Open Dashboard") { controller.dashboard() }
+                .lineLimit(1).layoutPriority(1).accessibilityIdentifier("island.openDashboard")
+            if controller.jumpUnavailable { Text("Terminal unavailable").foregroundStyle(.secondary).lineLimit(1) }
             Spacer(minLength:2)
             if let reading = controller.usage {
                 Text(verbatim:reading.today.counts.total.formatted(.number.notation(.compactName)) + " tok" + (todayCost.map { " · " + $0 } ?? ""))
