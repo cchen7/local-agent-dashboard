@@ -1324,9 +1324,11 @@ far; there is no request feed, decision or new permission.
 For already-normalized unified diffs, match secrets against the original
 text and against the complete old and new sides without their diff
 markers. Apply the resulting ranges to display rows without renumbering
-them. Reject invalid hunk counts; expose at most 200 rows. Commands and
-directories are bounded, masked text. Mask structured MCP credential
-fields before formatting, and display at most 40 argument lines.
+them. Keep standard missing-newline markers and omit free-form file
+metadata and section labels. Reject invalid hunk counts; expose at most
+200 rows. Commands and directories are bounded, masked text. Mask MCP
+credential fields and named header values before formatting, including
+in JSON encoded as strings, and display at most 40 argument lines.
 
 The opt-in SyntheticQA panel keeps the heading and footer fixed and
 offers Dashboard for clipped or unavailable detail. These views neither

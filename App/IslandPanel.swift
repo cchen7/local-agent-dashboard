@@ -170,14 +170,19 @@ struct IslandPreferences: Codable, Equatable {
     private static let qaApproval: IslandApprovalDetails? = {
         switch ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_APPROVAL"] {
         case "diff":
-            let lines = ["@@ -12,210 +20,210 @@", "-API_KEY=qa-diff-old", "+API_KEY=qa-diff-new"] +
-                (1...209).map { i in i == 197 ? " QA diff last visible row" : " QA context \(i)" }
+            let lines = ["@@ -12,210 +20,210 @@ API_TOKEN=qa-heading", "-API_KEY=qa-diff-old", "+API_KEY=qa-diff-new"] +
+                (1...209).map { i in i == 197 ? " QA diff last visible row" : " QA context \(i)" } +
+                [#"\ No newline at end of file"#]
             return .unifiedDiff(lines.joined(separator:"\n"))
         case "command":
             return .command("QA_TOOL_TOKEN=qa-command-secret\nSECOND COMMAND LINE",
                             directory:"/example/qa workspace")
         case "mcp":
-            var fields: [String:Any] = ["authorization":"qa-mcp-secret"]
+            var fields: [String:Any] = [
+                "authorization":"qa-mcp-secret",
+                "encoded":#"{"authorization":"Bearer qa-mcp-encoded"}"#,
+                "headers":[["name":"Authorization","value":"Bearer qa-mcp-record"]]
+            ]
             for i in 0..<45 { fields[String(format:"row%02d",i)] = "qa-value-\(i)" }
             guard let data=try? JSONSerialization.data(withJSONObject:fields) else { return nil }
             return .mcp(server:"Fixture MCP",tool:"Inspector QA",argumentsJSON:String(decoding:data,as:UTF8.self))

@@ -20,6 +20,7 @@ public enum IslandApprovalDetails: Equatable, Sendable {
     private static let maximumInput = 256 * 1024
     private static let diffLimit = 200
     private static let mcpLimit = 40
+    private static let noNewline = #"\ No newline at end of file"#
 
     public static func command(_ text: String, directory: String?) -> Self {
         let size = text.utf8.count
@@ -31,33 +32,13 @@ public enum IslandApprovalDetails: Equatable, Sendable {
         guard !server.isEmpty, !tool.isEmpty, server.utf8.count <= 256, tool.utf8.count <= 256,
               argumentsJSON.utf8.count <= maximumInput,
               let object = try? JSONSerialization.jsonObject(with:Data(argumentsJSON.utf8)) as? [String:Any],
-              let data = try? JSONSerialization.data(withJSONObject:hideCredentialFields(object,depth:0)) else {
+              let formatted = try? JSONSerialization.data(withJSONObject:IndexSecretMasker.approvalArguments(object),
+                                                          options:[.sortedKeys,.prettyPrinted,.withoutEscapingSlashes]) else {
             return .unavailable
         }
-        let safe = IndexSecretMasker.text(String(decoding:data,as:UTF8.self))
-        guard let projected = try? JSONSerialization.jsonObject(with:Data(safe.utf8)),
-              let formatted = try? JSONSerialization.data(withJSONObject:projected,options:[.sortedKeys,.prettyPrinted,.withoutEscapingSlashes])
-              else { return .unavailable }
         let lines = String(decoding:formatted,as:UTF8.self).split(omittingEmptySubsequences:false,whereSeparator:\.isNewline)
         return .mcp(server:SecretMasker.mask(server),tool:SecretMasker.mask(tool),
                     arguments:lines.prefix(mcpLimit).joined(separator:"\n"),hasMore:lines.count>mcpLimit)
-    }
-
-    private static func hideCredentialFields(_ obj: Any, depth: Int) -> Any {
-        guard depth < 32 else { return SecretMasker.placeholder }
-        if let fields = obj as? [String:Any] {
-            return fields.reduce(into:[String:Any]()) { result, field in
-                let normalized = String(decoding:field.key.utf8.filter { byte in
-                    (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
-                },as:UTF8.self).uppercased()
-                let sensitive = ["AUTHORIZATION","PROXYAUTHORIZATION","COOKIE","SETCOOKIE"].contains(normalized)
-                    || SecretMasker.sensitiveSuffixes.contains { normalized.hasSuffix($0) }
-                result[field.key] = sensitive && !(field.value is NSNull)
-                    ? SecretMasker.placeholder : hideCredentialFields(field.value,depth:depth+1)
-            }
-        }
-        if let array = obj as? [Any] { return array.map { hideCredentialFields($0,depth:depth+1) } }
-        return obj
     }
 
     public static func unifiedDiff(_ diff: String) -> Self {
@@ -66,6 +47,7 @@ public enum IslandApprovalDetails: Equatable, Sendable {
         var shown: [PendingRow] = []
         var hunk: Hunk?
         var rows = 0, valid = true
+        var followsBody = false
         func append(_ row: PendingRow) {
             rows += 1
             if rows <= diffLimit { shown.append(row) }
@@ -73,19 +55,27 @@ public enum IslandApprovalDetails: Equatable, Sendable {
         let raw = diff as NSString
         raw.enumerateSubstrings(in:NSRange(location:0,length:raw.length),options:.byLines) { value, bounds, _, stop in
             guard let line = value else { valid = false; stop.pointee = true; return }
-            if var current = hunk, !current.finished, line != #" No newline at end of file"# {
+            let canMarkBody = followsBody
+            followsBody = false
+            if line == noNewline {
+                guard canMarkBody else { valid = false; stop.pointee = true; return }
+                append(.metadata(line,bounds:bounds))
+            } else if var current = hunk, !current.finished {
                 guard let kind = line.first, let row = current.consume(kind,body:String(line.dropFirst()),raw:bounds,
                                                                        old:&old,new:&new) else {
                     valid = false; stop.pointee = true; return
                 }
                 hunk = current
+                followsBody = true
                 append(row)
             } else if line.hasPrefix("@@ ") {
                 guard let next = Hunk(line) else { valid = false; stop.pointee = true; return }
                 hunk = next
-                append(.metadata(line,bounds:bounds))
-            } else if Self.metadata(line) {
-                append(.metadata(line,bounds:bounds))
+                append(.metadata(next.heading,bounds:bounds))
+            } else if let prefix = metadataPrefix(line) {
+                // Paths and other free-form metadata are not source lines.
+                // Keep the marker and omit its payload from this preview.
+                append(.metadata(prefix,bounds:bounds,suffix:SecretMasker.placeholder))
             } else {
                 valid = false; stop.pointee = true
             }
@@ -102,15 +92,14 @@ public enum IslandApprovalDetails: Equatable, Sendable {
             let ranges = row.clipped(original,in:row.rawBounds)+row.clipped(before,in:row.oldBounds)
                 + row.clipped(after,in:row.newBounds)
             let text = SecretMasker.applyingMask(to:row.text,ranges:ranges)
-            return DiffRow(kind:row.kind,oldNumber:row.oldNumber,newNumber:row.newNumber,text:text)
+            return DiffRow(kind:row.kind,oldNumber:row.oldNumber,newNumber:row.newNumber,text:text+row.suffix)
         }
         return .diff(display,hasMore:rows>diffLimit)
     }
 
-    private static func metadata(_ line: String) -> Bool {
-        if line == #" No newline at end of file"# { return true }
+    private static func metadataPrefix(_ line: String) -> String? {
         return ["diff --git ","index ","--- ","+++ ","old mode ","new mode ","new file mode ","deleted file mode ",
-                "rename from ","rename to ","similarity index "].contains { line.hasPrefix($0) }
+                "rename from ","rename to ","similarity index "].first { line.hasPrefix($0) }
     }
 
     private struct Side {
@@ -130,10 +119,13 @@ public enum IslandApprovalDetails: Equatable, Sendable {
         let kind: DiffRow.Kind
         let text: String
         let rawBounds: NSRange
+        var suffix = ""
         var oldNumber, newNumber: Int?
         var oldBounds, newBounds: NSRange?
 
-        static func metadata(_ line: String, bounds: NSRange) -> Self { .init(kind:.metadata,text:line,rawBounds:bounds) }
+        static func metadata(_ prefix: String, bounds: NSRange, suffix: String = "") -> Self {
+            .init(kind:.metadata,text:prefix,rawBounds:NSRange(location:bounds.location,length:prefix.utf16.count),suffix:suffix)
+        }
 
         func clipped(_ ranges: [NSRange], in bounds: NSRange?) -> [NSRange] {
             guard let bounds else { return [] }
@@ -146,19 +138,21 @@ public enum IslandApprovalDetails: Equatable, Sendable {
 
     private struct Hunk {
         private static let header = try? NSRegularExpression(
-            pattern:#"^@@ -([0-9]{1,9})(?:,([0-9]{1,9}))? \+([0-9]{1,9})(?:,([0-9]{1,9}))? @@(?: .*)?$"#)
+            pattern:#"^(@@ -([0-9]{1,9})(?:,([0-9]{1,9}))? \+([0-9]{1,9})(?:,([0-9]{1,9}))? @@)(?: .*)?$"#)
+        let heading: String
         var oldNumber, newNumber, oldLeft, newLeft: Int
         var finished: Bool { oldLeft == 0 && newLeft == 0 }
 
         init?(_ line: String) {
             let s = line as NSString
             guard let m=Self.header?.firstMatch(in:line,range:NSRange(location:0,length:s.length)),
-                  let old=Int(s.substring(with:m.range(at:1))),let new=Int(s.substring(with:m.range(at:3))) else { return nil }
+                  let old=Int(s.substring(with:m.range(at:2))),let new=Int(s.substring(with:m.range(at:4))) else { return nil }
             func count(_ i: Int) -> Int {
                 let range=m.range(at:i)
                 return range.location==NSNotFound ? 1 : (Int(s.substring(with:range)) ?? 0)
             }
-            oldNumber=old; newNumber=new; oldLeft=count(2); newLeft=count(4)
+            heading=s.substring(with:m.range(at:1))
+            oldNumber=old; newNumber=new; oldLeft=count(3); newLeft=count(5)
             guard (old > 0 || oldLeft == 0), (new > 0 || newLeft == 0) else { return nil }
         }
 

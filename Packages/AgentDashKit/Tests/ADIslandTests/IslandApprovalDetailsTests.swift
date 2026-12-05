@@ -43,6 +43,42 @@ func islandApprovalDiffLimits() {
     #expect(IslandApprovalDetails.unifiedDiff(String(repeating:"界",count:100_000)) == .unavailable)
 }
 
+@Test("ISL-21: standard no-newline markers do not consume either source line")
+func islandApprovalDiffMissingNewline() {
+    let raw = #"""
+        @@ -19 +23 @@
+        -旧
+        \ No newline at end of file
+        +新
+        \ No newline at end of file
+        """#
+    guard case .diff(let rows, false) = IslandApprovalDetails.unifiedDiff(raw) else {
+        Issue.record("Expected a complete diff with no-newline markers"); return
+    }
+    #expect(rows.map(\.oldNumber) == [nil,19,nil,nil,nil])
+    #expect(rows.map(\.newNumber) == [nil,nil,nil,23,nil])
+    #expect(rows.filter { $0.text == #"\ No newline at end of file"# }.count == 2)
+    #expect(IslandApprovalDetails.unifiedDiff(raw + "\n" + #"\ No newline at end of file"#) == .unavailable)
+}
+
+@Test("SEC-8: arbitrary diff metadata does not escape through a heading")
+func islandApprovalDiffMetadata() {
+    let raw = """
+        diff --git a/API_TOKEN=qa-old-filename b/API_TOKEN=qa-new-filename
+        --- a/API_TOKEN=qa-old-filename
+        +++ b/API_TOKEN=qa-new-filename
+        @@ -1 +1 @@ API_TOKEN=qa-hunk-trailer
+        -before
+        +after
+        """
+    guard case .diff(let rows, false) = IslandApprovalDetails.unifiedDiff(raw) else {
+        Issue.record("Expected a diff with a section heading"); return
+    }
+    #expect(!rows.map(\.text).joined().contains("qa-"))
+    #expect(rows[3].text == "@@ -1 +1 @@")
+    #expect(rows.suffix(2).map(\.text) == ["before","after"])
+}
+
 @Test("SEC-8: never expose a credential past a hunk heading or near the display limit")
 func islandApprovalDiffMasksBeforeClipping() throws {
     let rows = Array(repeating:"+safe context",count:196) +
@@ -86,4 +122,29 @@ func islandApprovalMCPArguments() throws {
     #expect(!arguments.contains("qa-password-secret"))
     #expect(!arguments.contains("value-44"))
     #expect(IslandApprovalDetails.mcp(server:"demo",tool:"inspect",argumentsJSON:"{bad") == .unavailable)
+}
+
+@Test("SEC-8: mask MCP headers inside encoded JSON and named header records")
+func islandApprovalMCPEncodedHeaders() throws {
+    let input = #"""
+        {
+            "encoded": "{\"Authorization\":\"Bearer qa-encoded-token\",\"keep\":\"encoded ordinary text\"}",
+            "headers": [
+                {"name":"proxy-authorization","value":"Basic qa-record-token"},
+                {"name":"Accept","value":"application/json"}
+            ],
+            "nestedEncoded": "[{\"name\":\"Set-Cookie\",\"value\":\"qa-encoded-cookie\"}]"
+        }
+        """#
+    guard case .mcp(_, _, let arguments, false) = IslandApprovalDetails.mcp(
+        server:"demo",tool:"inspect",argumentsJSON:input) else {
+        Issue.record("Expected the complete formatted argument projection"); return
+    }
+    #expect(!arguments.contains("qa-"))
+    #expect(arguments.contains("application/json"))
+    #expect(arguments.contains("encoded ordinary text"))
+    let pretty = try #require(JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String:Any])
+    let encoded = try #require(pretty["encoded"] as? String)
+    let embedded = try #require(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String:String])
+    #expect(embedded["Authorization"] == "••••••")
 }
