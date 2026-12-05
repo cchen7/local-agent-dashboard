@@ -31,7 +31,7 @@ import Observation
     @ObservationIgnored private var active = false
     @ObservationIgnored private var shuttingDown = false
     private let preference: String?
-    private(set) var respondWriteEnabled = false
+    private(set) var respondEnabled = false
     private(set) var qualificationApprovals: [IslandPermissionQualification.Request] = []
     private(set) var qualificationQueue: IslandApprovalQueue?
     private(set) var qualificationInFlight: UUID?
@@ -44,20 +44,21 @@ import Observation
         #endif
     }
 
-    var canEnableRespondWrite: Bool { !Self.qualifyPermission && active && state == .connected && !shuttingDown }
+    var canEnableRespond: Bool { !Self.qualifyPermission && active && state == .connected && !shuttingDown }
 
-    func setRespondWriteEnabled(_ value: Bool) {
-        guard respondWriteEnabled != value, !value || canEnableRespondWrite else { return }
-        respondWriteEnabled = value
+    func setRespondEnabled(_ value: Bool) {
+        guard respondEnabled != value, !value || canEnableRespond else { return }
+        respondEnabled = value
         restart()
     }
 
-    func copyRespondLaunchCommand() {
-        guard respondWriteEnabled, canEnableRespondWrite, let folder = connectedFolder, let host else { return }
+    func copyRespondLaunchCommand(question: Bool = false) {
+        guard respondEnabled, canEnableRespond, let folder = connectedFolder, let host else { return }
         let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers",isDirectory:true)
-        if let command = RespondWriteLaunch.terminalCommand(helpers:helpers,spool:folder.url,hostHome:host) {
-            _ = SessionActionFooter.copy(command)
-        }
+        let command = question
+            ? RespondWriteLaunch.questionCommand(helpers:helpers,spool:folder.url,hostHome:host)
+            : RespondWriteLaunch.terminalCommand(helpers:helpers,spool:folder.url,hostHome:host)
+        if let command { _ = SessionActionFooter.copy(command) }
     }
 
     func answerQualification(_ request: IslandPermissionQualification.Request, _ choice: IslandPermissionQualification.Choice) {
@@ -90,7 +91,7 @@ import Observation
         host = hostPath.map { URL(fileURLWithPath:$0,isDirectory:true) }
         #endif
         guard host != self.host || active != self.active else { return }
-        respondWriteEnabled = false
+        respondEnabled = false
         self.host = host; self.active = active; restart()
     }
     func choose() {
@@ -111,13 +112,13 @@ import Observation
                                                           includingResourceValuesForKeys:nil,relativeTo:nil),
                                 identity:spool.selectedIdentity())
             if let preference { UserDefaults.standard.set(try JSONEncoder().encode(new),forKey:preference) }
-            respondWriteEnabled = false
+            respondEnabled = false
             grant = new; hasSelection = true; selectionFailed = false; restart()
         } catch { selectionFailed = true }
     }
     func disconnect() {
         if let preference { UserDefaults.standard.removeObject(forKey:preference) }
-        respondWriteEnabled = false
+        respondEnabled = false
         grant = nil; hasSelection = false; selectionFailed = false; restart()
     }
 
@@ -173,7 +174,7 @@ import Observation
         clear(.observe)
         guard active, let grant, let host else { return }
         state = .connecting
-        let respond = respondWriteEnabled
+        let respond = respondEnabled
         let qualification = Self.qualifyPermission || respond
             ? AsyncStream<IslandPermissionQualification.Intent>.makeStream(bufferingPolicy:.bufferingOldest(1))
             : nil
@@ -207,7 +208,7 @@ import Observation
         }
         let failed: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self,self.generation == stamp else { return }
-            self.respondWriteEnabled = false
+            self.respondEnabled = false
             self.endQualification()
             self.clear(.unavailable)
         }

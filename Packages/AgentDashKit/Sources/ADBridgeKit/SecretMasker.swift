@@ -12,6 +12,9 @@ public enum SecretMasker {
     private static let privateKeyMarkers = try? NSRegularExpression(
         pattern: #"-----(BEGIN|END) ((?:[A-Z0-9-]+ )*PRIVATE KEY)-----"#
     )
+    private static let approvalHeaders = try? NSRegularExpression(
+        pattern: #"(?im)(?<![A-Za-z0-9_-])(?:authorization|proxy-authorization|cookie|set-cookie)[ \t]*:[ \t]*([^\r\n]+)"#
+    )
     /// Shared with stored index redaction: changing it changes what a redacted index keeps.
     package static let sensitiveSuffixes = ["KEY", "TOKEN", "SECRET", "PASSWORD"]
 
@@ -19,6 +22,66 @@ public enum SecretMasker {
     /// or changed. Callers should apply this to raw text before formatting it.
     public static func mask(_ text: String) -> String {
         applyingMask(to:text,ranges:maskingRanges(in:text))
+    }
+
+    /// Approval text can contain a serialized header map, credential record
+    /// or another JSON string. Apply the same projection before any spool write.
+    package static func approvalText(_ text: String) -> String { approvalText(text,depth:0) }
+
+    package static func approvalArguments(_ object: [String:Any]) -> Any {
+        approvalProjection(object,depth:0).value
+    }
+
+    private static func approvalText(_ text: String, depth: Int) -> String {
+        guard let first = text.utf8.first(where: { ![9,10,13,32].contains($0) }), first == 0x7B || first == 0x5B,
+              let value = try? JSONSerialization.jsonObject(with:Data(text.utf8)) else {
+            guard let approvalHeaders else { return placeholder }
+            let range = NSRange(text.startIndex...,in:text)
+            let fields = approvalHeaders.matches(in:text,range:range).map { $0.range(at:1) }
+            return applyingMask(to:text,ranges:maskingRanges(in:text)+fields)
+        }
+        let safe = approvalProjection(value,depth:depth)
+        guard safe.changed else { return text }
+        guard let data = try? JSONSerialization.data(withJSONObject:safe.value,options:[.sortedKeys,.fragmentsAllowed])
+        else { return placeholder }
+        return String(decoding:data,as:UTF8.self)
+    }
+
+    private static func approvalProjection(_ value: Any, depth: Int) -> (value: Any, changed: Bool) {
+        guard depth < 32 else { return (placeholder,true) }
+        if let text = value as? String {
+            let safe = approvalText(text,depth:depth+1)
+            return (safe,!safe.utf8.elementsEqual(text.utf8))
+        }
+        if let array = value as? [Any] {
+            let parts = array.map { approvalProjection($0,depth:depth+1) }
+            return (parts.map(\.value),parts.contains(where:\.changed))
+        }
+        guard let object = value as? [String:Any] else { return (value,false) }
+        let namedCredential = object.contains {
+            $0.key.lowercased() == "name" && ($0.value as? String).map(approvalCredentialName) == true
+        }
+        var result: [String:Any] = [:], changed = false
+        for (key, field) in object {
+            if mask(key) != key { changed = true }
+            else if !(field is NSNull), approvalCredentialName(key) || (namedCredential && key.lowercased() == "value") {
+                result[key] = placeholder
+                changed = changed || (field as? String) != placeholder
+            } else {
+                let safe = approvalProjection(field,depth:depth+1)
+                result[key] = safe.value
+                changed = changed || safe.changed
+            }
+        }
+        return (result,changed)
+    }
+
+    private static func approvalCredentialName(_ key: String) -> Bool {
+        let name = String(decoding:key.utf8.filter {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+        },as:UTF8.self).uppercased()
+        return ["AUTHORIZATION","PROXYAUTHORIZATION","COOKIE","SETCOOKIE"].contains(name)
+            || sensitiveSuffixes.contains { name.hasSuffix($0) }
     }
 
     // UTF-16 ranges, which may overlap. The diff preview uses them to mask

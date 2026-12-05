@@ -18,13 +18,16 @@ package struct RespondInvocationStore: Sendable {
         package let launcher: BridgeProcessIdentity
         package let session: UUID
         package let readerOwner: UUID?
+        fileprivate let scope: RespondTool?
         fileprivate let issued: UInt64
         package let expires: UInt64
 
         package var fileName: String { id.uuidString + ".json" }
 
+        fileprivate var tool: RespondTool { scope ?? .write }
+
         fileprivate var valid: Bool {
-            v == 1 && cliVersion == RespondClientIdentity.claudeVersion && launcher.valid
+            ((v == 1 && scope == nil) || (v == 2 && scope == .question)) && cliVersion == RespondClientIdentity.claudeVersion && launcher.valid
                 && issued > 0 && issued < expires
                 && expires - issued <= UInt64(RespondInvocationStore.maximumLifetime)*RespondInvocationStore.second
         }
@@ -55,7 +58,8 @@ package struct RespondInvocationStore: Sendable {
 
     /// Called by explicit preparation, while its parent is still the shell
     /// that will exec the requested image. This does not start any process.
-    package func prepare(executable: URL, session: UUID, lifetimeSeconds: Int, readerOwner: UUID? = nil) throws -> Permit {
+    package func prepare(executable: URL, session: UUID, lifetimeSeconds: Int, readerOwner: UUID? = nil,
+                         tool: RespondTool = .write) throws -> Permit {
         guard (1...Self.maximumLifetime).contains(lifetimeSeconds),
               let launcher = BridgeProcessIdentity.running(getppid()),
               !RespondClientIdentity.matchesRunningProcess(launcher),
@@ -65,8 +69,9 @@ package struct RespondInvocationStore: Sendable {
         let issued = Self.now()
         let (expires, overflow) = issued.addingReportingOverflow(UInt64(lifetimeSeconds)*Self.second)
         guard issued > 0, !overflow else { throw BridgeFailure.badConfiguration }
-        let permit = Permit(v:1,id:UUID(),cliVersion:RespondClientIdentity.claudeVersion,
-                            launcher:launcher,session:session,readerOwner:readerOwner,issued:issued,expires:expires)
+        let permit = Permit(v:tool == .write ? 1 : 2,id:UUID(),cliVersion:RespondClientIdentity.claudeVersion,
+                            launcher:launcher,session:session,readerOwner:readerOwner,scope:tool == .write ? nil : tool,
+                            issued:issued,expires:expires)
         try checkDirectory()
         try directory.put(BridgeJSON.encode(permit),name:permit.fileName,
                           retention:readerOwner == nil ? nil : .init(.invocations,launcher:launcher))
@@ -76,9 +81,9 @@ package struct RespondInvocationStore: Sendable {
     package func writeSettings(for permit: Permit, using hook: URL) throws {
         guard hook.isFileURL, permit.readerOwner != nil, permit.active(at:Self.now()) else { throw BridgeFailure.unowned }
         try checkDirectory()
-        let command = "exec " + [hook.path,"--respond-write",path,permit.id.uuidString]
+        let command = "exec " + [hook.path,permit.tool.entry,path,permit.id.uuidString]
             .map(RespondWriteLaunch.quote).joined(separator:" ")
-        let config = ["hooks":["PermissionRequest":[["matcher":"Write","hooks":[
+        let config = ["hooks":["PermissionRequest":[["matcher":permit.tool.rawValue,"hooks":[
             ["type":"command","command":command,"timeout":RespondWriteLaunch.hookSeconds]
         ]]]]] as [String:Any]
         let data = try JSONSerialization.data(withJSONObject:config,options:.sortedKeys)
@@ -95,11 +100,11 @@ package struct RespondInvocationStore: Sendable {
         guard let settings = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
               settings.count == 1, let hooks = settings["hooks"] as? [String:Any], hooks.count == 1,
               let rows = hooks["PermissionRequest"] as? [[String:Any]], rows.count == 1, rows[0].count == 2,
-              rows[0]["matcher"] as? String == "Write",
+              let matcher = rows[0]["matcher"] as? String, let tool = RespondTool(rawValue:matcher),
               let actions = rows[0]["hooks"] as? [[String:Any]], actions.count == 1, actions[0].count == 3,
               actions[0]["type"] as? String == "command", actions[0]["timeout"] as? Int == RespondWriteLaunch.hookSeconds,
               let command = actions[0]["command"] as? String,
-              RespondWriteLaunch.recognizesSettingsCommand(command)
+              RespondWriteLaunch.recognizesSettingsCommand(command,tool:tool)
         else { return false }
         return true
     }
@@ -107,12 +112,12 @@ package struct RespondInvocationStore: Sendable {
     private func fileName(_ id: UUID) -> String { id.uuidString + ".json" }
 
     /// A valid signature alone cannot authorize a different invocation.
-    package func authorize(id: UUID, sessionID: String) throws -> Grant? {
+    package func authorize(id: UUID, sessionID: String, tool: RespondTool = .write) throws -> Grant? {
         try checkDirectory()
         let name = fileName(id)
         guard let file = try directory.read(name,limit:Self.limit),
               let permit = try? BridgeJSON.decode(Permit.self,file.data), permit.id == id,
-              permit.active(at:Self.now()), permit.launcher.pid == getppid(),
+              permit.active(at:Self.now()), permit.tool == tool, permit.launcher.pid == getppid(),
               sessionID.utf8.elementsEqual(permit.session.uuidString.lowercased().utf8),
               RespondClientIdentity.directCaller() == permit.launcher
         else { return nil }
@@ -130,6 +135,6 @@ package struct RespondInvocationStore: Sendable {
     /// Validate again before publishing a later decision, against the same
     /// record that was accepted, not a new record with the same name.
     package func stillAuthorized(_ grant: Grant, sessionID: String) throws -> Bool {
-        try authorize(id:grant.permit.id,sessionID:sessionID) == grant
+        try authorize(id:grant.permit.id,sessionID:sessionID,tool:grant.permit.tool) == grant
     }
 }

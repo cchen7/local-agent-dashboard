@@ -117,16 +117,18 @@ struct IslandSettingsPane: View {
         }
         LabeledContent("Codex") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.codex")
         LabeledContent("Grok Build") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.grok")
-        if bridge.canEnableRespondWrite || bridge.respondWriteEnabled {
-            Toggle("Review Claude Write requests",isOn:.init(get:{ bridge.respondWriteEnabled },
-                                                              set:{ bridge.setRespondWriteEnabled($0) }))
+        if bridge.canEnableRespond || bridge.respondEnabled {
+            Toggle("Review Claude requests",isOn:.init(get:{ bridge.respondEnabled },
+                                                              set:{ bridge.setRespondEnabled($0) }))
                 .accessibilityIdentifier("island.respond.enabled")
         }
-        if bridge.respondWriteEnabled {
-            Text("Applies to Claude Code 2.1.337 sessions started with this command. Turns off when you disconnect or quit.")
+        if bridge.respondEnabled {
+            Text("Choose what to review in one Claude Code 2.1.337 session. Reviews turn off when you disconnect or quit.")
                 .font(.caption).foregroundStyle(.secondary)
-            Button("Copy scoped Claude launch command") { bridge.copyRespondLaunchCommand() }
-                .disabled(!bridge.canEnableRespondWrite).accessibilityIdentifier("island.respond.copyLaunch")
+            Button("Copy Write launch command") { bridge.copyRespondLaunchCommand() }
+                .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyLaunch")
+            Button("Copy question launch command") { bridge.copyRespondLaunchCommand(question:true) }
+                .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyQuestion")
         } else {
             Text("Approvals stay in the terminal.").font(.caption).foregroundStyle(.secondary)
         }
@@ -261,15 +263,10 @@ struct IslandSurface: View {
     }
     var body: some View {
         GeometryReader { geometry in
-            #if AGENTDASH_SYNTHETIC_ONLY
             let questionDraft = controller.questionDraft
-            #else
-            let questionDraft: IslandQuestionDraft? = nil
-            #endif
             VStack(spacing:0) {
                 if open, let questionDraft {
-                    #if AGENTDASH_SYNTHETIC_ONLY
-                    let question = qualificationPresentation.flatMap { $0.request.isQuestionFixture ? $0 : nil }
+                    let question = qualificationPresentation.flatMap { $0.request.isQuestion ? $0 : nil }
                     let available = geometry.size.height-top
                     let waiting = approvalQueue?.waitingCount ?? 0
                     let showsWaiting = controller.questionEditor != screenID
@@ -278,7 +275,6 @@ struct IslandSurface: View {
                     IslandQuestionPreview(controller:controller,screen:screenID,draft:questionDraft,
                                           available:available,presentation:question,queue:approvalQueue,showsWaiting:showsWaiting)
                         .id(question?.epoch)
-                    #endif
                 } else if open, let planPreview {
                     let planRequest = qualificationPresentation.flatMap { $0.request.isPlanFixture ? $0 : nil }
                     let available = geometry.size.height-top
@@ -1012,7 +1008,6 @@ private struct IslandApprovalPreview: View {
     }
 }
 
-#if AGENTDASH_SYNTHETIC_ONLY
 struct IslandQuestionPreview: View {
     let controller: IslandPanelController
     let screen: UInt32
@@ -1039,7 +1034,11 @@ struct IslandQuestionPreview: View {
         guard let presentation else { return false }
         return controller.model.islandIntegration.qualificationInFlight == presentation.request.id
     }
-    private var canSend: Bool { fitsChoices && !waitingForWrite && IslandPermissionQualification.canSend(draft) }
+    private var live: Bool { presentation?.request.isRespondQuestion == true }
+    private var validDraft: Bool {
+        presentation.map { IslandPermissionQualification.canSend(draft,for:$0.request) } ?? false
+    }
+    private var canSend: Bool { fitsChoices && !waitingForWrite && validDraft }
 
     private func edit(_ action: () -> Void) {
         if controller.isCurrentQuestionView(presentation), !waitingForWrite { action() }
@@ -1049,7 +1048,7 @@ struct IslandQuestionPreview: View {
         VStack(spacing:0) {
             VStack(alignment:.leading,spacing:4) {
                 HStack {
-                    Text(presentation == nil ? LocalizedStringKey("Question preview") : "Test question")
+                    Text(live ? LocalizedStringKey("Claude question") : presentation == nil ? "Question preview" : "Test question")
                         .accessibilityIdentifier("island.question.heading")
                     Spacer(minLength:6)
                     if let queue { IslandQueuePosition(total:queue.waitingCount+1) }
@@ -1075,13 +1074,18 @@ struct IslandQuestionPreview: View {
                     IslandResponseTextField(text:$other,submit:{ text in
                         edit { controller.saveQuestionOther(text,on:screen) }
                     },label:String(localized:"Other answer"),identifier:"island.question.other.field").frame(height:24)
-                    if !other.isEmpty && !IslandQuestionDraft.acceptsOther(other) {
-                        Text("Enter a nonempty answer under 4 KB.").font(.caption).foregroundStyle(.secondary)
+                    if !other.isEmpty && !controller.acceptsQuestionOther(other) {
+                        Text(live ? LocalizedStringKey("Use plain text up to 1 KB, or answer in terminal.")
+                                  : "Enter a nonempty answer under 4 KB.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             } else {
                 ScrollView {
                     VStack(alignment:.leading,spacing:IslandMonitorLayout.rowSpacing) {
+                        if live {
+                            Text(verbatim:draft.question.prompt).font(.caption).fixedSize(horizontal:false,vertical:true)
+                        }
                         ForEach(draft.question.options.indices,id:\.self) { index in option(index) }
                         HStack(spacing:10) {
                             Button {
@@ -1120,7 +1124,7 @@ struct IslandQuestionPreview: View {
                 } else if editing {
                     Button("Cancel") { edit { controller.finishQuestionText(on:screen) } }
                         .accessibilityIdentifier("island.question.other.cancel")
-                    Button("Use answer",action:save).disabled(!IslandQuestionDraft.acceptsOther(other))
+                    Button("Use answer",action:save).disabled(!controller.acceptsQuestionOther(other))
                         .accessibilityIdentifier("island.question.other.use")
                 } else if fitsChoices {
                     if draft.step > 0 {
@@ -1145,15 +1149,17 @@ struct IslandQuestionPreview: View {
             VStack(alignment:.leading,spacing:8) {
                 ForEach(draft.questions.indices,id:\.self) { index in
                     let question = draft.questions[index], answer = draft.answers[index]
-                    let labels = answer.options.sorted().map { question.options[$0].title }
+                    let values = live ? answer.values(for:question)
+                        : answer.options.sorted().map { question.options[$0].title } + [answer.other].compactMap { $0 }
                     VStack(alignment:.leading,spacing:2) {
                         Text(verbatim:question.prompt).fontWeight(.semibold)
-                        Text(verbatim:(labels + [answer.other].compactMap { $0 }).joined(separator:", "))
+                        Text(verbatim:values.joined(separator:", "))
                     }
                 }
                 if let queue, showsWaiting { IslandQueueWaitingRows(queue:queue) }
-                if !IslandPermissionQualification.canSend(draft) {
-                    Text("Only the fixed test answer can be sent.").foregroundStyle(.secondary)
+                if !validDraft {
+                    Text(live ? LocalizedStringKey("This answer cannot be sent here. Answer in terminal.")
+                              : "Only the fixed test answer can be sent.").foregroundStyle(.secondary)
                 }
             }.font(.caption).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
         }.accessibilityIdentifier("island.question.review")
@@ -1175,15 +1181,16 @@ struct IslandQuestionPreview: View {
             HStack(spacing:8) {
                 Image(systemName:icon).accessibilityHidden(true)
                 VStack(alignment:.leading,spacing:4) {
-                    Text(verbatim:value.title).font(.caption.weight(.semibold)).lineLimit(1)
+                    Text(verbatim:value.title).font(.caption.weight(.semibold)).lineLimit(live ? nil : 1)
                     if let detail = value.detail {
-                        Text(verbatim:detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(verbatim:detail).font(.caption2).foregroundStyle(.secondary).lineLimit(live ? nil : 1)
                     }
                 }
                 Spacer(minLength:4)
                 Text(verbatim:(index+1).formatted()).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-            }.padding(.horizontal,10).frame(height:Self.row)
+            }.padding(.horizontal,10).padding(.vertical,live ? 6 : 0).frame(minHeight:Self.row)
+                .fixedSize(horizontal:false,vertical:true)
                 .background(selected ? Color.accentColor.opacity(0.22) : Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:8))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -1254,7 +1261,6 @@ private struct IslandResponseTextField: NSViewRepresentable {
         if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
     }
 }
-#endif
 
 private enum IslandFilter: String,CaseIterable {
     case all, needs, running

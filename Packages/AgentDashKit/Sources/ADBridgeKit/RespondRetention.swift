@@ -27,7 +27,10 @@ final class RespondRetention: Sendable {
         }
 
         func recordLimit(_ original: String) -> Int {
-            self == .invocations && original.hasSuffix(".settings.json") ? Self.settingsLimit : 4096
+            switch self {
+            case .requests, .responses: BridgePermissionKind.maximumRecordBytes
+            case .invocations: original.hasSuffix(".settings.json") ? Self.settingsLimit : 4096
+            }
         }
 
         static let settingsLimit = 16 * 1024

@@ -11,13 +11,13 @@ public enum IndexSecretMasker {
     /// Apply the approval credential policy when a display field is text
     /// but can contain encoded JSON.
     package static func approvalText(_ text: String) -> String {
-        projectText(text, scope: .approval, depth: 0)
+        SecretMasker.approvalText(text)
     }
 
     /// MCP arguments may encode headers as fields, name/value records,
     /// or JSON inside a string. These rules apply only to that preview.
     package static func approvalArguments(_ object: [String: Any]) -> Any {
-        project(object, scope: .approval, depth: 0).value
+        SecretMasker.approvalArguments(object)
     }
 
     public static func eventMetadata(_ text: String) -> String? {
@@ -36,7 +36,7 @@ public enum IndexSecretMasker {
         return !project(decoded, scope: .decoder, depth: 0).changed
     }
 
-    private enum Scope { case text, eventMetadata, decoder, approval }
+    private enum Scope { case text, eventMetadata, decoder }
     private static let maximumDepth = 32
 
     private static func projectText(_ text: String, scope: Scope, depth: Int) -> String {
@@ -61,9 +61,6 @@ public enum IndexSecretMasker {
         if let object = value as? [String: Any] {
             var result: [String: Any] = [:]
             var changed = false
-            let credentialRecord = scope == .approval && object.contains { key, field in
-                key.lowercased() == "name" && (field as? String).map(approvalCredentialName) == true
-            }
             for (key, field) in object {
                 if SecretMasker.mask(key) != key {
                     // Dropping a credential-shaped key avoids collisions with
@@ -76,10 +73,7 @@ public enum IndexSecretMasker {
                     result[key] = "masked-call:" + SHA256.hash(data: Data(id.utf8))
                         .map { String(format: "%02x", $0) }.joined()
                     changed = true
-                } else if !(field is NSNull),
-                          (scope == .approval
-                            ? approvalCredentialName(key) || (credentialRecord && key.lowercased() == "value")
-                            : sensitiveName(key) && !decoderIdentity(key, field: field, scope: scope)) {
+                } else if !(field is NSNull), sensitiveName(key) && !decoderIdentity(key, field: field, scope: scope) {
                     result[key] = SecretMasker.placeholder
                     changed = changed || (field as? String) != SecretMasker.placeholder
                 } else {
@@ -103,14 +97,6 @@ public enum IndexSecretMasker {
         }) else { return false }
         let upper = key.uppercased()
         return SecretMasker.sensitiveSuffixes.contains { upper.hasSuffix($0) }
-    }
-
-    private static func approvalCredentialName(_ key: String) -> Bool {
-        let name = String(decoding: key.utf8.filter {
-            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
-        }, as: UTF8.self).uppercased()
-        return ["AUTHORIZATION", "PROXYAUTHORIZATION", "COOKIE", "SETCOOKIE"].contains(name)
-            || SecretMasker.sensitiveSuffixes.contains { name.hasSuffix($0) }
     }
 
     private static func decoderIdentity(_ key: String, field: Any, scope: Scope) -> Bool {

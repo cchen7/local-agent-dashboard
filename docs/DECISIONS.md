@@ -1496,3 +1496,15 @@ launch. A new Write publication that cannot be marked is withheld so the CLI
 keeps its native prompt. The mark is only cleanup evidence, not authentication
 against the same user. Within a boot the elapsed clock also has to cross the
 retention boundary, so a wall-clock jump cannot prune a new decision.
+
+## DEV-141 — Scope the pinned Claude questionnaire to one tool and launch
+
+Question launch commands use their own permit and mailbox kind. An old Write
+launch cannot answer a question, and a question launch does not authorize
+Write. The helper keeps the original question and label strings in memory.
+The App reviews protected display data and submits selection positions;
+reordering, guessing or substituting a masked label changes the native answer
+and is not permitted. Preserve the option selection order; as in the pinned
+CLI, append any Other text after the option labels. The panel only takes key focus when the user explicitly
+edits an answer. Preview-based questions, annotations, ambiguous labels and
+unrepresentable responses stay in the native questionnaire.

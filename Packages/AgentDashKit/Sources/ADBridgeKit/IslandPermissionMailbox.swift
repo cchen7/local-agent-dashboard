@@ -8,13 +8,18 @@ package enum BridgePermissionKind: Int, Sendable {
     case questionFixture = 2
     case planFixture = 3
     case respondWrite = 4
+    case respondQuestion = 5
+
+    var isRespond: Bool { self == .respondWrite || self == .respondQuestion }
+    var recordLimit: Int { self == .respondQuestion ? Self.maximumRecordBytes : 4096 }
+    static let maximumRecordBytes = 24 * 1024
 }
 
 package enum BridgePermissionLane: Sendable {
     case fixture, respond
 
     fileprivate func supports(_ kind: BridgePermissionKind) -> Bool {
-        self == .respond ? kind == .respondWrite : kind != .respondWrite
+        (self == .respond) == kind.isRespond
     }
 }
 
@@ -26,6 +31,14 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
     package let sessionID: String
     package let issued, expires: Date
     package let writePreview: RespondWritePreview?
+    package let questionPreview: RespondQuestionPreview?
+
+    package init(v: Int, id: UUID, heartbeatOwner: UUID, sessionID: String, issued: Date, expires: Date,
+                 writePreview: RespondWritePreview?, questionPreview: RespondQuestionPreview? = nil) {
+        self.v = v; self.id = id; self.heartbeatOwner = heartbeatOwner; self.sessionID = sessionID
+        self.issued = issued; self.expires = expires
+        self.writePreview = writePreview; self.questionPreview = questionPreview
+    }
 
     package var kind: BridgePermissionKind? { .init(rawValue:v) }
 
@@ -33,6 +46,7 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
         kind != nil && BridgeEvent.validID(sessionID) && issued < expires
             && expires.timeIntervalSince(issued) <= 120
             && (kind == .respondWrite ? writePreview?.valid == true : writePreview == nil)
+            && (kind == .respondQuestion ? questionPreview?.valid == true : questionPreview == nil)
     }
 
     fileprivate func isCurrent(at now: Date) -> Bool { valid && issued <= now && now < expires }
@@ -43,16 +57,17 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
 package enum BridgePermissionDecision: Equatable, Sendable {
     case allowOnce
     case deny(String?)
-    case answerQuestion([IslandQuestionFixture.Selection])
+    case answerQuestion([IslandQuestionSelection])
     case approvePlan(IslandPlanFixture.Mode)
     case planFeedback(String)
     case release
 
-    fileprivate func supports(_ kind: BridgePermissionKind) -> Bool {
+    fileprivate func supports(_ kind: BridgePermissionKind, preview: RespondQuestionPreview? = nil) -> Bool {
         switch self {
         case .allowOnce, .deny: kind == .writeFixture || kind == .respondWrite
-        case .answerQuestion(let selections): kind == .questionFixture
-            && IslandQuestionFixture.answers(selections, for:IslandQuestionFixture.questions) != nil
+        case .answerQuestion(let selections):
+            kind == .questionFixture && IslandQuestionFixture.answers(selections,for:IslandQuestionFixture.questions) != nil
+                || kind == .respondQuestion && (preview?.accepts(selections) ?? RespondQuestionPreview.validSelections(selections))
         case .approvePlan: kind == .planFixture
         case .planFeedback(let text): kind == .planFixture && IslandPlanFixture.acceptsFeedback(text)
         case .release: true
@@ -66,15 +81,15 @@ private struct PermissionResponse: Codable {
     let requestID, heartbeatOwner: UUID
     let action: Action
     let reason: String?
-    let selections: [IslandQuestionFixture.Selection]?
+    let selections: [IslandQuestionSelection]?
     let mode: IslandPlanFixture.Mode?
 
     func decision(for request: BridgePermissionRequest) -> BridgePermissionDecision? {
         guard v == request.v, let kind = request.kind else { return nil }
-        return decision(in:kind)
+        return decision(in:kind,preview:request.questionPreview)
     }
 
-    func decision(in kind: BridgePermissionKind) -> BridgePermissionDecision? {
+    func decision(in kind: BridgePermissionKind, preview: RespondQuestionPreview? = nil) -> BridgePermissionDecision? {
         let answer: BridgePermissionDecision
         switch action {
         case .allowOnce:
@@ -96,7 +111,7 @@ private struct PermissionResponse: Codable {
             guard reason == nil, selections == nil, mode == nil else { return nil }
             answer = .release
         }
-        return answer.supports(kind) ? answer : nil
+        return answer.supports(kind,preview:preview) ? answer : nil
     }
 }
 
@@ -123,12 +138,14 @@ package struct IslandPermissionMailbox: Sendable {
 
     static func recognizesRetention(_ data: Data, name: String, reply: Bool) -> Bool {
         if reply {
-            guard let response = try? BridgeJSON.decode(PermissionResponse.self,data) else { return false }
-            return response.v == BridgePermissionKind.respondWrite.rawValue
-                && response.requestID.uuidString + ".json" == name && response.decision(in:.respondWrite) != nil
+            guard let response = try? BridgeJSON.decode(PermissionResponse.self,data),
+                  let kind = BridgePermissionKind(rawValue:response.v), kind.isRespond, data.count <= kind.recordLimit
+            else { return false }
+            return response.requestID.uuidString + ".json" == name && response.decision(in:kind) != nil
         }
-        guard let request = try? BridgeJSON.decode(BridgePermissionRequest.self,data) else { return false }
-        return request.kind == .respondWrite && request.valid && request.name == name
+        guard let request = try? BridgeJSON.decode(BridgePermissionRequest.self,data),
+              let kind = request.kind, kind.isRespond, data.count <= kind.recordLimit else { return false }
+        return request.valid && request.name == name
     }
 
     /// Keep a private monotonic deadline; wall-clock metadata is only
@@ -187,10 +204,9 @@ package struct IslandPermissionMailbox: Sendable {
 
     package func open(sessionID: String, islandSeconds: Int, hookSeconds: Int,
                       kind: BridgePermissionKind = .writeFixture, writePreview: RespondWritePreview? = nil,
-                      expectedOwner: UUID? = nil, now: Date = .now, instant: ContinuousClock.Instant = .now) throws -> Pending? {
-        guard lane.supports(kind), BridgeEvent.validID(sessionID), (1...120).contains(islandSeconds), hookSeconds > 5,
-              kind == .respondWrite ? writePreview?.valid == true && expectedOwner != nil : writePreview == nil
-        else { return nil }
+                      questionPreview: RespondQuestionPreview? = nil, expectedOwner: UUID? = nil, now: Date = .now, instant: ContinuousClock.Instant = .now) throws -> Pending? {
+        guard lane.supports(kind), (1...120).contains(islandSeconds), hookSeconds > 5,
+              !kind.isRespond || expectedOwner != nil else { return nil }
         try checkNames()
         let queueLock = try root.lock(Self.queueLockName)
         defer { withExtendedLifetime(queueLock) {} }
@@ -198,11 +214,13 @@ package struct IslandPermissionMailbox: Sendable {
         guard let owner = try liveOwner(at:now), expectedOwner == nil || owner == expectedOwner else { return nil }
         let duration = min(islandSeconds,hookSeconds-5)
         let request = BridgePermissionRequest(v:kind.rawValue,id:UUID(),heartbeatOwner:owner,sessionID:sessionID,
-                                              issued:now,expires:now.addingTimeInterval(Double(duration)),writePreview:writePreview)
+                                              issued:now,expires:now.addingTimeInterval(Double(duration)),
+                                              writePreview:writePreview,questionPreview:questionPreview)
+        guard request.valid else { return nil }
         let data = try BridgeJSON.encode(request)
-        guard data.count <= 4096 else { throw BridgeFailure.tooLarge }
+        guard data.count <= kind.recordLimit else { throw BridgeFailure.tooLarge }
         try queueLock.check(in:root)
-        try requests.put(data,name:request.name,retention:kind == .respondWrite ? .init(.requests) : nil)
+        try requests.put(data,name:request.name,retention:kind.isRespond ? .init(.requests) : nil)
         return Pending(request:request,deadline:instant + .seconds(duration),encoded:data,endpoint:endpoint)
     }
 
@@ -218,12 +236,12 @@ package struct IslandPermissionMailbox: Sendable {
 
     private func next(_ pending: Pending, now: Date, instant: ContinuousClock.Instant) throws -> Poll {
         let request = pending.request
-        guard instant < pending.deadline else { return .released }
+        guard instant < pending.deadline, let kind = request.kind else { return .released }
         try checkNames()
         guard try liveOwner(at:now) == request.heartbeatOwner,
-              try requests.read(request.name,limit:4096)?.data == pending.encoded
+              try requests.read(request.name,limit:kind.recordLimit)?.data == pending.encoded
         else { return .released }
-        guard let file = try responses.read(request.name,limit:4096) else { return .waiting }
+        guard let file = try responses.read(request.name,limit:kind.recordLimit) else { return .waiting }
         let response = try BridgeJSON.decode(PermissionResponse.self,file.data)
         guard response.requestID == request.id, response.heartbeatOwner == request.heartbeatOwner,
               let decision = response.decision(for:request),
@@ -233,7 +251,7 @@ package struct IslandPermissionMailbox: Sendable {
         // A replaced scope, changed owner or elapsed deadline never
         // produces an answer, even after consuming a matching file.
         try checkNames()
-        guard try requests.read(request.name,limit:4096)?.data == pending.encoded,
+        guard try requests.read(request.name,limit:kind.recordLimit)?.data == pending.encoded,
               try liveOwner(at:.now) == request.heartbeatOwner, ContinuousClock.now < pending.deadline
         else { return .released }
         return decision == .release ? .released : .decided(decision)
@@ -245,7 +263,7 @@ package struct IslandPermissionMailbox: Sendable {
             finished = true
             let request = pending.request
             try checkNames()
-            if let file = try requests.read(request.name,limit:4096), file.data == pending.encoded {
+            if let file = try requests.read(request.name,limit:pending.encoded.count), file.data == pending.encoded {
                 try requests.remove(request.name,previous:file)
             }
         }
@@ -260,10 +278,10 @@ package struct IslandPermissionMailbox: Sendable {
         guard names.count <= 128 else { throw BridgeFailure.tooLarge }
         return names.sorted().compactMap { name in
             guard name.hasSuffix(".json"), UUID(uuidString:String(name.dropLast(5))) != nil,
-                  let file = try? requests.read(name,limit:4096),
+                  let file = try? requests.read(name,limit:BridgePermissionKind.maximumRecordBytes),
                   let request = try? BridgeJSON.decode(BridgePermissionRequest.self,file.data),
                   request.name == name, request.heartbeatOwner == owner, request.isCurrent(at:now),
-                  let kind = request.kind, lane.supports(kind)
+                  let kind = request.kind, lane.supports(kind), file.data.count <= kind.recordLimit
             else { return nil }
             return request
         }
@@ -279,11 +297,12 @@ package struct IslandPermissionMailbox: Sendable {
         defer { withExtendedLifetime(queueLock) {} }
         try checkNames()
         try lease.check(in:root)
-        guard request.heartbeatOwner == owner, request.isCurrent(at:now), try liveOwner(at:now) == owner,
-              let pending = try requests.read(request.name,limit:4096),
+        guard let kind = request.kind, lane.supports(kind), request.heartbeatOwner == owner,
+              request.isCurrent(at:now), try liveOwner(at:now) == owner,
+              let pending = try requests.read(request.name,limit:kind.recordLimit),
               try BridgeJSON.decode(BridgePermissionRequest.self,pending.data) == request
         else { throw BridgeFailure.changed }
-        guard let kind = request.kind, lane.supports(kind), decision.supports(kind),
+        guard decision.supports(kind,preview:request.questionPreview),
               decision != .allowOnce || request.writePreview?.truncated != true else { throw BridgeFailure.badConfiguration }
         if oldestOnly {
             let head = try list(owner:owner,lease:lease,now:now).min {
@@ -293,7 +312,7 @@ package struct IslandPermissionMailbox: Sendable {
             guard head == request else { throw BridgeFailure.changed }
         }
         let action: PermissionResponse.Action
-        var reason: String?, selections: [IslandQuestionFixture.Selection]?, mode: IslandPlanFixture.Mode?
+        var reason: String?, selections: [IslandQuestionSelection]?, mode: IslandPlanFixture.Mode?
         switch decision {
         case .allowOnce: action = .allowOnce
         case .release: action = .release
@@ -307,8 +326,8 @@ package struct IslandPermissionMailbox: Sendable {
         }
         let data = try BridgeJSON.encode(PermissionResponse(v:request.v,requestID:request.id,heartbeatOwner:owner,
                                                             action:action,reason:reason,selections:selections,mode:mode))
-        guard data.count <= 4096 else { throw BridgeFailure.tooLarge }
+        guard data.count <= kind.recordLimit else { throw BridgeFailure.tooLarge }
         try queueLock?.check(in:root)
-        try responses.put(data,name:request.name,retention:kind == .respondWrite ? .init(.responses) : nil)
+        try responses.put(data,name:request.name,retention:kind.isRespond ? .init(.responses) : nil)
     }
 }
