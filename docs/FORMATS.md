@@ -248,3 +248,36 @@ terminal fields in prompt records from older helpers; those fields did not
 establish a new lifecycle or extend the start's 24-hour validity. If distinct
 starts share the latest boundary's millisecond, retain two of them in the
 snapshot; the App treats their order as unknown.
+
+### M6 capability evidence (I0)
+
+This table applies to the merged Observe and Connected implementation.
+A supported parser or registration is not proof that a particular
+desktop client invokes it. A synthetic callback or chooser test is not
+proof that a real agent waits for an answer or that a terminal accepts
+Automation from the ordinary App. See the [M6 gates](DEVELOPMENT_PLAN.md#m6-dynamic-island).
+
+| Experiment | Verified scope and disposition |
+|---|---|
+| EXP-I1 · Callback and session fields | The six lifecycle callback shapes are documented in the [Connected report](reports/M6-CONNECTED.md). Claude Code uses `SessionStart`, `UserPromptSubmit`, `SessionEnd` and `session_id`; Copilot CLI uses `sessionStart`, `userPromptSubmitted`, `sessionEnd` and `sessionId`. The bridge validates the identity and normalizes them to start, prompt and end. [PR #52](https://github.com/cchen7/local-agent-dashboard/pull/52) exercised the helper subprocesses on disposable profiles and the signed App with synthetic events. Grok-inherited Claude callbacks are rejected by a synthetic regression. This does not qualify real permission, question or plan decisions. |
+| EXP-I2 · Safe release back to the client | Unqualified for every blocking client. A native prompt must appear and the tool must stay stopped until the user answers, including empty output, explicit release and timeout. Silent completion of the non-blocking helper does not establish that behavior. Respond stays off. |
+| EXP-I3 · Other agents' questions or plans | No supported answer round trip has been verified. Keep such decisions in the native client; the Island cannot grant or answer them. |
+| EXP-I4 · Signed sandbox and consent | PR #52 verified explicit folder selection, bookmark restore, and rejection of a replaced directory in the signed SyntheticQA App. The distribution helper signature check was a separate run. This qualifies the selected-spool path; the ordinary App has no Apple Events grant or precise Jump qualification. |
+| EXP-I5 · Desktop callback consumers | Unqualified. Codex and Copilot desktop hook delivery was not established by the CLI/helper checks. Where desktop logs are supported they can feed Observe; do not install a blocking registration on the assumption that only the CLI consumes it. |
+| EXP-I6 · Terminal selection | PR #52 verified app-level activation of the originally recorded Ghostty process and refusal of a later process of the same bundle. The code tests TTY matching and Ghostty ambiguity synthetically. [Draft #54](https://github.com/cchen7/local-agent-dashboard/pull/54) qualifies chooser behavior only in SyntheticQA. The ordinary App has not qualified precise selection or denied-consent fallback for Ghostty, Terminal or iTerm2. |
+| EXP-I7 · Local Claude limit sample | No Claude on-disk rate-limit record is qualified for display. This is not a claim that none exists. The separate Codex `token_count.payload.rate_limits` decoder does not establish a Claude counterpart. No usage API is called. |
+| EXP-I8 · Automatic crowded-menu detection (optional) | Unqualified. Standard and Compact ears remain manual choices; do not request Screen Recording access to infer menu crowding. |
+
+| Surface | Available in the merged implementation |
+|---|---|
+| Claude Code CLI / GitHub Copilot CLI | Observe from supported local logs; Connected when installed lifecycle callbacks reach the explicitly selected spool. No Island decisions. |
+| Codex CLI/app | Observe from supported local logs. No Connected hook registration. |
+| GitHub Copilot desktop | No independently qualified Island hook surface. Observe only where supported local records reach the index. |
+| Grok Build | No managed Island hook registration. Indexing stays deferred under the [release scope](RELEASE-SCOPE.md). |
+| Currently recorded terminal or editor | App-level activation only, after validating bundle ID, PID and creation time. No launching a replacement, guessed tab, or inner tmux/zellij pane selection. |
+
+To change an unqualified row, record the exact client or terminal build and
+the tested surface, retain sanitized success and failure evidence, and pass
+the applicable [SPEC §19](SPEC.md#19-dynamic-island-fr-001-v03-m6) gate.
+The [capture comparison](reports/M6-CAPTURE.md) qualifies only its stated
+app-filtered recording mode, not every recorder or the entire display matrix.
