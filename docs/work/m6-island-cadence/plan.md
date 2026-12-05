@@ -3,7 +3,7 @@
 Branch: `fix/m6-island-cadence` · SPEC §19.3, NFR-I5.
 
 The collapsed working indicator currently advances four times per second.
-Interpolate between the existing marks using the system animation schedule,
+Interpolate between the existing marks using a compositor-paced animation,
 retain the one-second cycle, and keep a static mark with Reduce Motion.
 Do not schedule this animation for idle, expanded or compact-ear states
 where the indicator is not shown.
