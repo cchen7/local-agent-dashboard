@@ -56,6 +56,7 @@ struct IslandSettingsPane: View {
                     get:{model.islandPreferences.suppressFrontmostSound != false},
                     set:{flag in model.updateIsland { $0.suppressFrontmostSound = flag }}))
                 Slider(value:binding(\.volume),in:0...1) { Text("Volume") }
+                IslandSoundPackControls(model:model.islandSounds)
             }
             Section("Agent integration") {
                 integration
@@ -75,7 +76,15 @@ struct IslandSettingsPane: View {
             if bridge.hasSelection {
                 Button("Disconnect folder") { bridge.disconnect() }.accessibilityIdentifier("island.bridge.disconnect")
             }
-            if let url = bridge.directory { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+        }
+        if bridge.state == .connected, let folder = bridge.connectedFolder {
+            LabeledContent("Connected hook folder") {
+                Text(verbatim:folder.url.path(percentEncoded:false))
+                    .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                    .accessibilityIdentifier("island.bridge.directory")
+            }
+            Button("Show Hook Folder in Finder") { bridge.revealHookFolder(folder) }
+                .accessibilityIdentifier("island.bridge.reveal")
         }
         if bridge.selectionFailed { Text("Choose the private island folder created by the installer.").foregroundStyle(.secondary) }
         ForEach(BridgeAgent.allCases, id:\.self) { agent in
@@ -106,6 +115,97 @@ struct IslandSettingsPane: View {
         if let date = bridge.lastEvent { LabeledContent("Last hook event") { Text(date, style:.relative) } }
         if bridge.rejected + bridge.unknownVersion > 0 {
             LabeledContent("Skipped hook records") { Text(verbatim:(bridge.rejected + bridge.unknownVersion).formatted()) }
+        }
+    }
+}
+
+@MainActor @Observable final class IslandSoundPacks {
+    private let storage: IslandSoundPackStorage?
+    private(set) var pack: IslandSoundPack?
+    private(set) var busy = false
+    private(set) var error: IslandSoundPackError?
+
+    init(presentationPrefix: String?) {
+        let directory: URL?
+        #if AGENTDASH_SYNTHETIC_ONLY
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AgentDashboard-IslandSounds-" + (presentationPrefix ?? UUID().uuidString),isDirectory:true)
+        #else
+        directory = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?
+            .appendingPathComponent("AgentDashboard-IslandSounds",isDirectory:true)
+        #endif
+        storage = directory.map(IslandSoundPackStorage.init(directory:))
+        if let storage { perform { try storage.load() } }
+    }
+
+    func choose() {
+        guard !busy else { return }
+        guard let storage else { error = .storage; return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false; panel.resolvesAliases = false
+        panel.message = String(localized:"Choose a folder containing a sound pack manifest and audio files.")
+        guard panel.runModal() == .OK, let selected = panel.url else { return }
+        perform {
+            let pack = try {
+                guard selected.startAccessingSecurityScopedResource() else { throw IslandSoundPackError.invalidFile }
+                defer { selected.stopAccessingSecurityScopedResource() }
+                return try IslandSoundPack.importFolder(selected)
+            }()
+            try storage.install(pack)
+            return pack
+        }
+    }
+
+    func restore() {
+        guard !busy else { return }
+        guard let storage else { error = .storage; return }
+        perform { try storage.restoreBuiltIn(); return nil }
+    }
+
+    private func perform(_ operation: @escaping @Sendable () throws -> IslandSoundPack?) {
+        busy = true; error = nil
+        Task { [weak self] in
+            let result = await Task.detached(priority:.utility) {
+                Result { try operation() }
+            }.value
+            guard let self else { return }
+            switch result {
+            case .success(let pack): self.pack = pack
+            case .failure(let error): self.error = (error as? IslandSoundPackError) ?? .storage
+            }
+            self.busy = false
+        }
+    }
+}
+
+private struct IslandSoundPackControls: View {
+    let model: IslandSoundPacks
+
+    var body: some View {
+        LabeledContent("Sound pack") {
+            if let pack = model.pack { Text(verbatim:pack.name) } else { Text("Built-in sounds") }
+        }.accessibilityIdentifier("island.soundPack.name")
+        HStack {
+            Button("Import Sound Pack…") { model.choose() }.accessibilityIdentifier("island.soundPack.import")
+            if model.pack != nil || model.error == .storage {
+                Button("Restore Built-in Sounds") { model.restore() }.accessibilityIdentifier("island.soundPack.restore")
+            }
+            if model.busy { ProgressView().controlSize(.small) }
+        }.disabled(model.busy)
+        if let error = model.error {
+            Text(message(error)).font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("island.soundPack.error")
+        }
+    }
+
+    private func message(_ error: IslandSoundPackError) -> LocalizedStringResource {
+        switch error {
+        case .manifest: "The sound pack needs a valid manifest.json."
+        case .invalidFile: "Use readable WAV or AIFF files in the chosen local folder."
+        case .duration: "Each sound must be no longer than two seconds."
+        case .size: "The sound pack is too large."
+        case .storage: "The sound pack could not be saved or loaded."
         }
     }
 }
@@ -158,6 +258,8 @@ struct IslandSurface: View {
                     }
                     footer.frame(height:IslandMonitorLayout.footer)
                 } else if banner, let card = monitor.banner {
+                    let target = controller.bannerJump(on:screenID)
+                    let doneTerminal = card.status == .failed ? nil : target?.terminal.bundleID
                     ears.frame(height:top)
                     VStack(alignment:.leading,spacing:5) {
                         HStack {
@@ -167,7 +269,14 @@ struct IslandSurface: View {
                             Spacer()
                             Text(card.status == .failed ? "Failed" : "Done").font(.caption)
                         }
-                        if let project = card.project { Text(verbatim:project).font(.caption2).foregroundStyle(.secondary) }
+                        if card.project != nil || doneTerminal != nil {
+                            HStack(spacing:6) {
+                                if let project = card.project { Text(verbatim:project).truncationMode(.middle) }
+                                if let doneTerminal {
+                                    Text(verbatim:IslandIntegration.terminalName(doneTerminal)).fixedSize(horizontal:true,vertical:false)
+                                }
+                            }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
                         if let evidence = turn, evidence.card == card {
                             let turn = evidence.readout
                             HStack(spacing:6) {
@@ -185,10 +294,10 @@ struct IslandSurface: View {
                         }
                         HStack {
                             Button("Open in Dashboard") { controller.dashboard(card.id) }
-                            if let target = controller.failureJump(on:screenID) {
-                                Button("Jump to Terminal") { controller.jumpFromFailure(target,on:screenID) }
+                            if let target {
+                                Button("Jump to Terminal") { controller.jumpFromBanner(target,on:screenID) }
                                     .accessibilityIdentifier("island.banner.jump")
-                                if controller.unavailableFailureJump == target.id {
+                                if controller.unavailableBannerJump == target.id {
                                     Text("Terminal unavailable").lineLimit(1).foregroundStyle(.secondary)
                                         .accessibilityIdentifier("island.banner.terminalUnavailable")
                                 }
@@ -352,9 +461,10 @@ struct IslandSurface: View {
                 Text(verbatim:reading.today.counts.total.formatted(.number.notation(.compactName)) + " tok" + (todayCost.map { " · " + $0 } ?? ""))
                     .lineLimit(1).foregroundStyle(.secondary)
             }
-            Button { controller.model.updateIsland { $0.sound.toggle() } } label: {
+            Button { controller.toggleSound() } label: {
                 Image(systemName:controller.model.islandPreferences.sound ? "speaker.wave.2" : "speaker.slash")
-            }.help("Island sounds").accessibilityIdentifier("island.mute")
+            }.help(controller.keyboardOrigin == nil ? Text("Island sounds") : Text("Toggle Island sounds (⇧⌘M)"))
+                .accessibilityIdentifier("island.mute")
             Button { controller.settings() } label: { Image(systemName:"gearshape") }.help("Settings").accessibilityIdentifier("island.settings")
         }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
     }

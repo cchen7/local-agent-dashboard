@@ -1255,11 +1255,13 @@ desktop QA. Debug and Release builds contain no preview fixtures and reject
 
 Unattended search and navigation smoke tests use the actual search field and
 index with prefilled synthetic text and UI controls. Also type and commit a
-Chinese query in the Dashboard and menu bar search fields with the already
-selected Apple Pinyin – Simplified, then verify the indexed result. Run ASCII
-entry and shortcut acceptance separately with ABC already selected. The same
-built-in source stays fixed throughout each run; tests never enumerate or change
-sources or request input permissions. See the [input QA matrix](reports/FIXED-INPUT-QA.md).
+Chinese query in the Dashboard and menu bar search fields with Apple Pinyin –
+Simplified, then verify the indexed result. Use ABC for separate ASCII and
+shortcut runs. A dedicated desktop QA runner may select the required enabled
+Apple source before a run and restore the original afterward under the
+[repository input rules](../AGENTS.md#hard-rules-for-input-development-and-qa).
+Keep the source fixed during each run. The App and Xcode test targets cannot
+select input sources. See the [input QA matrix](reports/FIXED-INPUT-QA.md).
 
 ### 15.5 Release checklist
 
@@ -1436,15 +1438,34 @@ or Alacritty window selection. Never guess a split or broaden Automation access.
 
 **Banners, sound and Settings (ISL-60–65, ISL-70–74).** Pause the Done timer
 on hover. Show turn summary, changed lines, tokens/cost and a masked last reply
-(≤300 characters) when known. On failure show the error and Jump / Copy resume
+(≤300 characters) when known. On Done, show the recorded terminal and an
+app-level Jump if that turn still has a trusted Connected target; otherwise
+keep Open in Dashboard. On failure show the error and Jump / Copy resume
 command where supported. Synthesize the built-in sounds locally (≤1.5 s);
 offer per-event toggles, volume/mute and default suppression when that terminal
-is frontmost. Use a local needs-you notification if the island is hidden.
+is frontmost. With the keyboard-opened panel shown and its originating app
+still frontmost, ⇧⌘M toggles Island sounds. Hover and pointer-only expansion
+do not bind the chord. Use a local needs-you notification if the island is hidden.
 Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
-malformed packs). Island settings control displays, expansion, readout, sounds
+malformed packs). Choose the folder in Island Settings. Example UTF-8 manifest:
+
+```json
+{"version":1,"name":"Soft sounds","sounds":{"done":"done.wav","failed":"failed.aiff"}}
+```
+
+Use the keys `approval`, `question`, `planReady`, `done`, `failed` and
+`started`. Only enabled events in the current tier can play. Omitted events
+use built-in sounds. References are file names in the selected local folder,
+with no symlinks or subfolders. A valid import is copied into the App container;
+changing or deleting the source does not affect it. An invalid replacement
+leaves the active pack intact; Settings can restore built-in sounds.
+
+Island settings control displays, expansion, readout, sounds
 and response timeout; Respond is off until eligible hooks exist and the user opts in.
 Show per-agent hook status, trust/error, config path and a **copy command**
 action. Read installer status from the spool and show last event/pending count.
+Show the verified hook folder when Connected. Recheck the selected bookmark
+and directory identity on the explicit Finder action.
 The App never runs an installer or silently edits any configuration.
 
 ### 19.2 Private hook exchange and failure behavior

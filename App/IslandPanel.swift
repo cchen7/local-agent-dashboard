@@ -97,9 +97,9 @@ struct IslandPreferences: Codable, Equatable {
     private(set) var usage: MenuUsageSnapshot?
     private(set) var expanded: UInt32?
     private(set) var jumpUnavailable = false
+    private(set) var unavailableBannerJump: UUID?
+    @ObservationIgnored private var pendingBannerJump: UUID?
     private(set) var jumpChoices: [IslandJumpChoice] = []
-    private(set) var unavailableFailureJump: UUID?
-    @ObservationIgnored private var pendingFailureJump: UUID?
     private var jump: IslandJumpService { model.islandJump }
     private struct JumpIntent: Sendable {
         let screen: UInt32
@@ -146,6 +146,7 @@ struct IslandPreferences: Codable, Equatable {
 
     private func configure() {
         let p = model.islandPreferences
+        if !p.enabled || !p.sound || p.volume <= 0 { tones.stop() }
         let next = p.enabled && !model.changingPrivacy && !model.clearingIndex ? model.store : nil
         let integration = model.islandIntegration
         integration.configure(hostPath:model.projectPathHome,active:next != nil)
@@ -216,17 +217,18 @@ struct IslandPreferences: Codable, Equatable {
             }, unavailable: { [weak self] in self?.usage = nil })
         }
     }
-    private func play(_ event: IslandTones.Event, for id: SessionKey) {
+    private func play(_ event: IslandSoundEvent, for id: SessionKey) {
         let bridge = model.islandIntegration
         if model.islandPreferences.suppressFrontmostSound != false, bridge.enabledAgents.contains(id.agent),
            let terminal = bridge.connections.terminal(for:id,now:.now),
            IslandJumpService.isFrontmost(terminal) { return }
-        tones.play(event,prefs:model.islandPreferences)
+        tones.play(event,prefs:model.islandPreferences,imported:model.islandSounds.pack?.audio(for:event))
     }
 
     @objc private func screensChanged() { render() }
     @objc private func activeAppChanged(_ notification: Notification) {
         guard let keyboardOrigin else { return }
+        // The notice may arrive before the foreground snapshot.
         let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         guard permitsJumpForeground(activated,reportedByNotification:true) else { close(); return }
         if !sawJumpTargetNotice && activated?.processIdentifier != keyboardOrigin {
@@ -251,8 +253,7 @@ struct IslandPreferences: Codable, Equatable {
             sawJumpTargetFrontmost = true
             // The snapshot can also precede the notice. Disable the
             // origin's keyboard shortcuts as soon as either source changes.
-            keys.toggle(2,key:UInt32(kVK_Escape),modifiers:0,enable:false)
-            keys.toggle(3,key:UInt32(kVK_ANSI_D),modifiers:UInt32(cmdKey),enable:false)
+            setPanelKeyboard(false)
         }
         return true
     }
@@ -282,12 +283,17 @@ struct IslandPreferences: Codable, Equatable {
         }
         outsideClicks.observe(expanded.flatMap { panels[$0] }) { [weak self] in self?.close() }
         // Merely hovering (or clicking the island to inspect it) must not
-        // reinterpret Escape or Command-D typed into the foreground terminal.
+        // reinterpret panel shortcuts typed into the foreground terminal.
         let keyboard = expanded != nil && keyboardOrigin != nil && !leftKeyboardOrigin &&
                        keyboardOrigin == NSWorkspace.shared.frontmostApplication?.processIdentifier
-        keys.toggle(2,key: UInt32(kVK_Escape),modifiers: 0,enable: keyboard)
-        keys.toggle(3,key: UInt32(kVK_ANSI_D),modifiers: UInt32(cmdKey),enable: keyboard)
+        setPanelKeyboard(keyboard)
         syncUsage()
+    }
+
+    private func setPanelKeyboard(_ enabled: Bool) {
+        keys.toggle(2,key:UInt32(kVK_Escape),modifiers:0,enable:enabled)
+        keys.toggle(3,key:UInt32(kVK_ANSI_D),modifiers:UInt32(cmdKey),enable:enabled)
+        keys.toggle(IslandHotKeys.muteID,key:UInt32(kVK_ANSI_M),modifiers:UInt32(shiftKey | cmdKey),enable:enabled)
     }
     private func position(_ screen: NSScreen) {
         let id = Self.number(screen), open = expanded == id
@@ -341,10 +347,11 @@ struct IslandPreferences: Codable, Equatable {
         close(); model.openIslandDashboard?()
     }
     func settings() { close(); model.openIslandSettings?() }
+    func toggleSound() { model.updateIsland { $0.sound.toggle() } }
 
-    func failureJump(on screen: UInt32) -> IslandFailureJump? {
+    func bannerJump(on screen: UInt32) -> IslandBannerJump? {
         let bridge = model.islandIntegration
-        guard let target = monitor.failureJump, expanded == nil, model.islandPreferences.enabled,
+        guard let target = monitor.bannerJump, expanded == nil, model.islandPreferences.enabled,
               screens.contains(where:{ Self.number($0) == screen }), !model.changingPrivacy, !model.clearingIndex,
               bridge.state == .connected, bridge.enabledAgents.contains(target.session.agent),
               observedConnections[target.session] == target.scope,
@@ -352,23 +359,23 @@ struct IslandPreferences: Codable, Equatable {
         return target
     }
 
-    func jumpFromFailure(_ target: IslandFailureJump, on screen: UInt32) {
-        guard failureJump(on:screen) == target, pendingFailureJump != target.id else { return }
-        pendingFailureJump = target.id; unavailableFailureJump = nil
+    func jumpFromBanner(_ target: IslandBannerJump, on screen: UInt32) {
+        guard bannerJump(on:screen) == target, pendingBannerJump != target.id else { return }
+        pendingBannerJump = target.id; unavailableBannerJump = nil
         Task { [weak self] in
             guard let self else { return }
-            defer { if self.pendingFailureJump == target.id { self.pendingFailureJump = nil } }
+            defer { if self.pendingBannerJump == target.id { self.pendingBannerJump = nil } }
             let current: @MainActor () -> Bool = {
-                self.pendingFailureJump == target.id && self.panels[screen]?.isVisible == true
-                    && self.failureJump(on:screen) == target
+                self.pendingBannerJump == target.id && self.panels[screen]?.isVisible == true
+                    && self.bannerJump(on:screen) == target
             }
             guard current() else { return }
-            let focused = await self.jump.activateFailedTerminal(target.terminal,whileCurrent:current)
+            let focused = await self.jump.activateBannerTerminal(target.terminal,whileCurrent:current)
             guard current() else { return }
             if focused {
                 self.expiry?.cancel(); self.expiryAt = nil; self.monitor.dismissBanner(); self.render()
             } else {
-                self.unavailableFailureJump = target.id
+                self.unavailableBannerJump = target.id
             }
         }
     }
@@ -457,12 +464,13 @@ struct IslandPreferences: Codable, Equatable {
             if expanded != nil { close(); return }
             let screen = screens.first { NSMouseInRect(NSEvent.mouseLocation,$0.frame,false) } ?? screens.first
             if let screen { open(Self.number(screen), keyboard:true) }
-        case 2,3:
-            guard let owner = keyboardOrigin, !leftKeyboardOrigin,
+        case 2,3,IslandHotKeys.muteID:
+            guard expanded != nil, let owner = keyboardOrigin, !leftKeyboardOrigin,
                   owner == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
                 close(); return
             }
-            if id == 2 { close() } else { dashboard() }
+            if id == IslandHotKeys.muteID { toggleSound() }
+            else if id == 2 { close() } else { dashboard() }
         default: break
         }
     }
@@ -532,45 +540,116 @@ struct IslandPreferences: Codable, Equatable {
 }
 
 @MainActor private final class IslandHotKeys {
+    static let muteID: UInt32 = 4
     var action: ((UInt32)->Void)?
     private var handler: EventHandlerRef?
     private var refs: [UInt32:EventHotKeyRef] = [:]
+    private var mutePressed = false
+    private var muteEventID: UInt32?
+    private var nextMuteEventID = IslandHotKeys.muteID
     private static let signature: OSType = 0x4144494c // ADIL
     func toggle(_ id: UInt32, key: UInt32, modifiers: UInt32, enable: Bool) {
-        guard enable else { if let r = refs.removeValue(forKey:id) { UnregisterEventHotKey(r) }; return }
+        guard enable else {
+            if id == Self.muteID { mutePressed = false; muteEventID = nil }
+            if let r = refs.removeValue(forKey:id) { UnregisterEventHotKey(r) }
+            return
+        }
         guard refs[id] == nil else { return }
         if handler == nil {
-            var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),eventKind: UInt32(kEventHotKeyPressed))
-            let status = InstallEventHandler(GetApplicationEventTarget(),{ _, event, context in
-                guard let event,let context else { return OSStatus(eventNotHandledErr) }
-                var key = EventHotKeyID()
-                guard GetEventParameter(event,EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),nil,
-                                        MemoryLayout<EventHotKeyID>.size,nil,&key) == noErr, key.signature == 0x4144494c else { return OSStatus(eventNotHandledErr) }
-                let id = key.id
-                MainActor.assumeIsolated { Unmanaged<IslandHotKeys>.fromOpaque(context).takeUnretainedValue().action?(id) }
-                return noErr
-            },1,&event,Unmanaged.passUnretained(self).toOpaque(),&handler)
+            let events = [kEventHotKeyPressed,kEventHotKeyReleased].map {
+                EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32($0))
+            }
+            let status = events.withUnsafeBufferPointer { types in
+                InstallEventHandler(GetApplicationEventTarget(),{ _, event, context in
+                    guard let event,let context else { return OSStatus(eventNotHandledErr) }
+                    var key = EventHotKeyID()
+                    guard GetEventParameter(event,EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),nil,
+                                            MemoryLayout<EventHotKeyID>.size,nil,&key) == noErr,
+                          key.signature == 0x4144494c else { return OSStatus(eventNotHandledErr) }
+                    let id = key.id, pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+                    MainActor.assumeIsolated {
+                        Unmanaged<IslandHotKeys>.fromOpaque(context).takeUnretainedValue().receive(id,pressed:pressed)
+                    }
+                    return noErr
+                },types.count,types.baseAddress,Unmanaged.passUnretained(self).toOpaque(),&handler)
+            }
             guard status == noErr else { return }
         }
         var ref: EventHotKeyRef?
-        if RegisterEventHotKey(key,modifiers,EventHotKeyID(signature:Self.signature,id:id),GetApplicationEventTarget(),0,&ref) == noErr {
+        let eventID = id == Self.muteID ? nextMuteEventID : id
+        if RegisterEventHotKey(key,modifiers,EventHotKeyID(signature:Self.signature,id:eventID),GetApplicationEventTarget(),0,&ref) == noErr,
+           let ref {
             refs[id] = ref
+            if id == Self.muteID {
+                muteEventID = eventID
+                nextMuteEventID = eventID == UInt32.max ? Self.muteID : eventID + 1
+            }
+        }
+    }
+
+    private func receive(_ eventID: UInt32, pressed: Bool) {
+        if eventID == muteEventID {
+            // A held chord must not toggle sound repeatedly. Ignore a release
+            // without a press under this registration, including stale events.
+            if pressed { mutePressed = true; return }
+            guard mutePressed else { return }
+            mutePressed = false
+            action?(Self.muteID)
+        } else if eventID < Self.muteID && pressed && refs[eventID] != nil {
+            action?(eventID)
         }
     }
 }
 
 @MainActor private final class IslandTones {
-    enum Event { case done,failed,started }
     private var playback: (AVAudioEngine,AVAudioPlayerNode)?
+    private var importedPlayback: AVAudioPlayer?
     private var cleanup: Task<Void,Never>?
-    func play(_ event: Event, prefs: IslandPreferences) {
-        guard prefs.sound,prefs.volume > 0, (event == .done ? prefs.doneSound : event == .failed ? prefs.failedSound : prefs.startSound) else { return }
-        cleanup?.cancel(); playback?.0.stop(); playback = nil
+
+    func stop() {
+        cleanup?.cancel(); cleanup = nil
+        playback?.0.stop(); playback = nil
+        importedPlayback?.stop(); importedPlayback = nil
+    }
+
+    func play(_ event: IslandSoundEvent, prefs: IslandPreferences, imported: Data?) {
+        let enabled = switch event {
+        case .done: prefs.doneSound
+        case .failed: prefs.failedSound
+        case .started: prefs.startSound
+        case .approval,.question,.planReady: true
+        }
+        guard prefs.sound,prefs.volume > 0,enabled else { return }
+        stop()
+        if let imported, let player = try? AVAudioPlayer(data:imported) {
+            player.volume = Float(min(prefs.volume,1))
+            if player.play() {
+                importedPlayback = player
+                #if AGENTDASH_SYNTHETIC_ONLY
+                if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
+                    FileHandle.standardOutput.write(Data("synthetic-island: imported sound playing\n".utf8))
+                }
+                #endif
+                cleanup = Task { [weak self] in
+                    try? await Task.sleep(for:.milliseconds(2100))
+                    guard !Task.isCancelled else { return }
+                    self?.importedPlayback?.stop(); self?.importedPlayback = nil
+                }
+                return
+            }
+        }
         let rate = 22_050.0
         guard let format = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1),
               let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:4410), let samples = buffer.floatChannelData?[0] else { return }
         buffer.frameLength = buffer.frameCapacity
-        let notes: [Double] = event == .done ? [523.25,783.99] : event == .failed ? [392,246.94] : [440,523.25]
+        let notes: [Double] = switch event {
+        case .done: [523.25,783.99]
+        case .failed: [392,246.94]
+        case .started: [440,523.25]
+        case .approval: [659.25,523.25]
+        case .question: [440,659.25]
+        case .planReady: [587.33,783.99]
+        }
         for n in 0..<Int(buffer.frameLength) {
             let t = Double(n)/rate
             let envelope = min(1,t*120) * min(1,(0.2-t)*35)
