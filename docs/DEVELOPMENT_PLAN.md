@@ -91,6 +91,10 @@ supports it. Each independently acceptable work item gets its own branch and PR.
 | I3 · Respond | Per-agent opt-in permission, and verified question/plan flows for Claude. | EXP-I1/I2 on the exact version and surface, NFR-I2 and all §19.3 failure cases. Observe both the native prompt and absence of tool execution until the user answers. No evidence → no blocking hook. |
 | I4 · Polish | Precise Jump and ambiguity chooser, capture exclusion, local sounds/optional packs, localization and fit. | Demonstrate correct target with 10+ tabs, Ghostty ambiguity and denied-consent fallback. Verify an actual screen recording, native focus and the entire ISL-87 display matrix. Separate manual hardware gaps from passing simulated cases. |
 
+The [signed fixture latency report](reports/M6-RESPOND-LATENCY.md) measures
+NFR-I2 for explicit Write, question and manual plan approval on the pinned
+CLI. It does not close the production Respond gate or the queued workload.
+
 **I0 experiments.** Use invented sessions in an isolated test profile; publish
 only synthetic or sanitized fixtures. A public description, a replay or a process
 exit code alone cannot establish what the real agent did on timeout.
