@@ -53,11 +53,33 @@ the sandbox. It does not show that a metadata check alone makes an
 Apple Events selection atomic, or that every TTY is distinguishable
 under every reuse sequence.
 
-The fixture tests do not qualify the ordinary App, foreground handoff,
-or denied and revoked consent. With the
-restoration server enabled, the isolated launch did not advance to a
-testable session. Keep application-level activation as the product
-behavior until the remaining signed-App gates pass.
+## Native handoff from another foreground app
+
+The same iTerm2 build was tested with an independent, signed origin
+window in the foreground. The origin window had no Automation
+entitlement; the sender was the same dedicated sandboxed QA identity,
+running separately with its existing nonprompting access. The sender
+verified that the origin was still foreground immediately before
+selection. An unknown session GUID produced no match and left the
+origin and iTerm2's current window unchanged.
+
+A two-window control passed, then a second run used 11 tabs plus a split
+in one window and an additional session in the other. The 13 sessions had
+distinct TTYs and GUIDs. The host selected the intended background tab
+using its current session's stable ID, then confirmed and selected the
+other split by its own GUID and TTY. Tab and split selection did not
+raise that window. Selecting the window by its native ID made it current
+in iTerm2, and an explicit activation of the verified iTerm2 process made
+it foreground. The final readback confirmed the foreground PID, window
+ID and requested split's GUID and TTY. The second window's current
+session was unchanged.
+
+This qualifies a native handoff from a separate app in the isolated
+fixture, not the ordinary App or denial and revocation of its consent.
+It does not prove atomicity between tab, split, window and activation
+operations. With the restoration server enabled, the isolated launch
+did not advance to a testable session. Keep application-level activation
+as the product behavior until the remaining signed-App gates pass.
 
 Apple Terminal's separate sandboxed fixture exposed a window ID and 11
 tab controls. A second fixture used the native **New Command** dialog
