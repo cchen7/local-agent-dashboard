@@ -1318,3 +1318,19 @@ spans block boundaries. When there is less than
 120 points for the middle, keep the heading and safe footer actions and
 show the summary. Only the opt-in SyntheticQA fixture supplies a plan so
 far; there is no request feed, decision or new permission.
+
+## DEV-130 — Project passive approval details before clipping (ISL-21)
+
+For already-normalized unified diffs, match secrets against the original
+text and against the complete old and new sides without their diff
+markers. Apply the resulting ranges to display rows without renumbering
+them. Keep standard missing-newline markers and omit free-form file
+metadata and section labels. Reject invalid hunk counts; expose at most
+200 rows. Commands and directories are bounded, masked text. Mask MCP
+credential fields and named header values before formatting, including
+in JSON encoded as strings, and display at most 40 argument lines.
+
+The opt-in SyntheticQA panel keeps the heading and footer fixed and
+offers Dashboard for clipped or unavailable detail. These views neither
+run the displayed command nor deliver a response. Mapping live request
+payloads remains dependent on the verified clients.

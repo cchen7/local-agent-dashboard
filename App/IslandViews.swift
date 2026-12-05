@@ -230,6 +230,7 @@ struct IslandSurface: View {
     let compact: Bool, open: Bool, banner: Bool
     let confirmation: IslandJumpConfirmation?
     let planPreview: IslandPlan?
+    let approvalPreview: IslandApprovalDetails?
     @State private var filter = IslandFilter.all
     @State private var resume: String?
     @State private var turn: (card: IslandCard, readout: IslandTurnReadout)?
@@ -250,6 +251,10 @@ struct IslandSurface: View {
                     ears.foregroundStyle(.white).frame(height:top)
                     IslandPlanPreview(plan:planPreview,available:geometry.size.height-top,
                                       close:controller.close,openDashboard:{ controller.dashboard() })
+                } else if open, let approvalPreview {
+                    ears.foregroundStyle(.white).frame(height:top)
+                    IslandApprovalPreview(details:approvalPreview,available:geometry.size.height-top,
+                                          close:controller.close,openDashboard:{ controller.dashboard() })
                 } else if open {
                     let belowEars = geometry.size.height-top
                     let narrow = geometry.size.width<560
@@ -619,6 +624,97 @@ private struct IslandPlanPreview: View {
             }.background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
                 .accessibilityIdentifier("island.plan.table")
         }
+    }
+}
+
+private struct IslandApprovalPreview: View {
+    let details: IslandApprovalDetails
+    let available: CGFloat
+    let close, openDashboard: () -> Void
+    private let rowHeight: CGFloat = 20
+
+    private var showsBody: Bool {
+        let height = available-IslandMonitorLayout.filters-IslandMonitorLayout.footer
+        switch details {
+        case .unavailable: return false
+        case .diff: return height >= 4*rowHeight
+        case .command,.mcp: return height >= 64
+        }
+    }
+
+    private var hasMore: Bool {
+        switch details {
+        case .diff(_,let more),.mcp(_,_,_,let more): more
+        default: false
+        }
+    }
+
+    var body: some View {
+        VStack(spacing:0) {
+            Text("Approval details preview")
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+                .frame(height:IslandMonitorLayout.filters)
+                .accessibilityIdentifier("island.approval.heading")
+            if showsBody {
+                ScrollView {
+                    detailsView.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+                }.accessibilityIdentifier("island.approval.body")
+            } else {
+                Text("Approval details unavailable here.")
+                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity).padding(.horizontal,14)
+                    .accessibilityIdentifier("island.approval.summary")
+            }
+            HStack {
+                if hasMore || !showsBody {
+                    Button("Open Dashboard",action:openDashboard)
+                        .accessibilityIdentifier("island.approval.dashboard")
+                }
+                Spacer()
+                Button("Collapse",action:close).accessibilityIdentifier("island.approval.close")
+            }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
+        }.accessibilityElement(children:.contain).accessibilityIdentifier("island.approval.preview")
+    }
+
+    @ViewBuilder private var detailsView: some View {
+        switch details {
+        case .diff(let rows, _):
+            ScrollView(.horizontal) {
+                LazyVStack(alignment:.leading,spacing:0) {
+                    ForEach(rows.indices,id:\.self) { i in
+                        let row = rows[i]
+                        let marker = row.kind == .addition ? "+" : row.kind == .removal ? "-" : " "
+                        HStack(spacing:6) {
+                            number(row.oldNumber)
+                            number(row.newNumber)
+                            Text(verbatim:marker)
+                            Text(verbatim:row.text)
+                        }.font(.caption.monospaced()).fixedSize(horizontal:true,vertical:false).frame(height:rowHeight)
+                    }
+                }
+            }.accessibilityIdentifier("island.approval.diff")
+        case .command(let text, let directory):
+            VStack(alignment:.leading,spacing:8) {
+                if let directory {
+                    LabeledContent("Working directory") { Text(verbatim:directory) }
+                        .accessibilityIdentifier("island.approval.directory")
+                }
+                Text(verbatim:text).font(.callout.monospaced()).accessibilityIdentifier("island.approval.command")
+            }
+        case .mcp(let server, let tool, let arguments, _):
+            VStack(alignment:.leading,spacing:8) {
+                LabeledContent("MCP server") { Text(verbatim:server) }
+                LabeledContent("Tool") { Text(verbatim:tool) }
+                Text(verbatim:arguments).font(.callout.monospaced()).accessibilityIdentifier("island.approval.arguments")
+            }
+        case .unavailable: EmptyView()
+        }
+    }
+
+    private func number(_ number: Int?) -> some View {
+        Text(verbatim:number.map(String.init) ?? "")
+            .foregroundStyle(.secondary).frame(width:64,alignment:.trailing)
     }
 }
 
