@@ -1200,6 +1200,13 @@ terminal hint until a newer start; the UUID does not indicate which came last.
 Idle feeds refresh when a hint expires, and Jump checks the same deadline at
 click time. The spool schema and sandbox grant are unchanged.
 
+The lifecycle bridge checks registration and publishes through one
+opened private spool. It binds the queue and recovery directories and
+revalidates their names before writing. A concurrent rename cannot
+redirect an already opened descriptor into the replacement. This does
+not make the directory operations an atomic revocation transaction.
+The callback remains silent and does not recreate a missing spool.
+
 ## DEV-118 — Preserve the island's pointer target at the screen edge (ISL-1–4)
 
 Set the panel's status-bar level after enabling floating behavior. Enabling
