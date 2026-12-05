@@ -342,10 +342,12 @@ struct IslandPreferences: Codable, Equatable {
             // Changing the flags of an ordered window does not always
             // remove it from the Space it already joined.
             replacedHoveredPanel = removePanel(id)
-            panel = OverlayPanel(contentRect: fit.frame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
+            let localFrame = fit.frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+            panel = OverlayPanel(contentRect: localFrame, styleMask: [.borderless, .nonactivatingPanel],
+                                 backing: .buffered, defer: true, screen: screen)
+            panel.collectionBehavior = behavior
             panel.identifier = .init("island.panel"); panel.setAccessibilityIdentifier("island.panel")
             panel.title = String(localized: "Island"); panel.isReleasedWhenClosed = false
-            panel.collectionBehavior = behavior
             panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
             // Enabling floating behavior resets the level below the menu bar.
             panel.level = .statusBar
