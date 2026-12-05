@@ -1436,7 +1436,10 @@ live node; a reusable name alone never authorizes tab selection. Offer a
 chooser for multiple matches, remembering the selection for that session. Disabled scripting, no match or error → Level 0. Briefly show the
 confirmed app without taking focus or intercepting clicks. Include the
 tab and split only for a successful precise selection with known positions.
-⇧⌘J jumps to the oldest waiting request. No tmux/zellij pane selection
+In the keyboard-opened panel, ⇧⌘J jumps to the oldest waiting request if its
+active session start identifies the same live CLI generation and a trusted
+terminal. If the head is unbound or changes, it does not jump to another
+request or answer anything. No tmux/zellij pane selection
 or Alacritty window selection. Never guess a split or broaden Automation access.
 
 **Banners, sound and Settings (ISL-60–65, ISL-70–74).** Pause the Done timer

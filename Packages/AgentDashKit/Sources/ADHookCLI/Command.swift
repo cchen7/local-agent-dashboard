@@ -62,7 +62,7 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
     guard let pending = try mailbox.open(sessionID:session,islandSeconds:RespondWriteLaunch.reviewSeconds,
                                          hookSeconds:RespondWriteLaunch.hookSeconds,
                                          kind:kind,writePreview:write,questionPreview:question?.preview,
-                                         planPreview:plan?.preview,expectedOwner:owner)
+                                         planPreview:plan?.preview,expectedOwner:owner,sourceProcess:grant.permit.launcher)
     else { return }
     defer { try? mailbox.discard(pending) }
     while clock_gettime_nsec_np(CLOCK_MONOTONIC) < grant.permit.expires {

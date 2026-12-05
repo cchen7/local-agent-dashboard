@@ -116,6 +116,10 @@ import AppKit
         #endif
     }
 
+    static func isSameProcess(_ process: IslandProcessIdentity) -> Bool {
+        BridgeProcessIdentity.running(process.pid)?.startedAtMicros == process.startedAtMicros
+    }
+
     static func isFrontmost(_ terminal: IslandTerminalRecord) -> Bool {
         matches(NSWorkspace.shared.frontmostApplication,bundleID:terminal.bundleID,process:terminal.process)
     }

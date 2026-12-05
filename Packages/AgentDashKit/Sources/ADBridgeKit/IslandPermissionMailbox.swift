@@ -40,13 +40,14 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
     package let writePreview: RespondWritePreview?
     package let questionPreview: RespondQuestionPreview?
     package let planPreview: RespondPlanPreview?
+    package let sourceProcess: BridgeProcessIdentity?
 
     package init(v: Int, id: UUID, heartbeatOwner: UUID, sessionID: String, issued: Date, expires: Date,
                  writePreview: RespondWritePreview?, questionPreview: RespondQuestionPreview? = nil,
-                 planPreview: RespondPlanPreview? = nil) {
+                 planPreview: RespondPlanPreview? = nil, sourceProcess: BridgeProcessIdentity? = nil) {
         self.v = v; self.id = id; self.heartbeatOwner = heartbeatOwner; self.sessionID = sessionID
         self.issued = issued; self.expires = expires
-        self.writePreview = writePreview; self.questionPreview = questionPreview; self.planPreview = planPreview
+        self.writePreview = writePreview; self.questionPreview = questionPreview; self.planPreview = planPreview; self.sourceProcess = sourceProcess
     }
 
     package var kind: BridgePermissionKind? { .init(rawValue:v) }
@@ -54,6 +55,7 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
     fileprivate var valid: Bool {
         kind != nil && BridgeEvent.validID(sessionID) && issued < expires
             && expires.timeIntervalSince(issued) <= 120
+            && (sourceProcess == nil || (kind?.isRespond == true && sourceProcess?.valid == true))
             && (kind == .respondWrite ? writePreview?.valid == true : writePreview == nil)
             && (kind == .respondQuestion ? questionPreview?.valid == true : questionPreview == nil)
             && (kind == .respondPlan ? planPreview?.valid == true : planPreview == nil)
@@ -217,7 +219,8 @@ package struct IslandPermissionMailbox: Sendable {
     package func open(sessionID: String, islandSeconds: Int, hookSeconds: Int,
                       kind: BridgePermissionKind = .writeFixture, writePreview: RespondWritePreview? = nil,
                       questionPreview: RespondQuestionPreview? = nil, planPreview: RespondPlanPreview? = nil,
-                      expectedOwner: UUID? = nil, now: Date = .now, instant: ContinuousClock.Instant = .now) throws -> Pending? {
+                      expectedOwner: UUID? = nil, sourceProcess: BridgeProcessIdentity? = nil,
+                      now: Date = .now, instant: ContinuousClock.Instant = .now) throws -> Pending? {
         guard lane.supports(kind), (1...120).contains(islandSeconds), hookSeconds > 5,
               !kind.isRespond || expectedOwner != nil else { return nil }
         try checkNames()
@@ -228,7 +231,8 @@ package struct IslandPermissionMailbox: Sendable {
         let duration = min(islandSeconds,hookSeconds-5)
         let request = BridgePermissionRequest(v:kind.rawValue,id:UUID(),heartbeatOwner:owner,sessionID:sessionID,
                                               issued:now,expires:now.addingTimeInterval(Double(duration)),
-                                              writePreview:writePreview,questionPreview:questionPreview,planPreview:planPreview)
+                                              writePreview:writePreview,questionPreview:questionPreview,planPreview:planPreview,
+                                              sourceProcess:sourceProcess)
         guard request.valid else { return nil }
         let data = try BridgeJSON.encode(request)
         guard data.count <= kind.recordLimit else { throw BridgeFailure.tooLarge }

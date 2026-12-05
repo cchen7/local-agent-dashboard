@@ -377,3 +377,12 @@ CLI itself has a controlling PTY. When the current helper cannot establish that
 identity from its own terminal, it can read the controlling device of the
 verified immediate pinned CLI caller. It never uses an earlier shell's
 terminal or a terminal name supplied by the payload.
+
+### Waiting Jump process link (ISL-55)
+
+A v1 lifecycle SessionStart with verified terminal ancestry may carry
+source_process, the kernel PID and start stamp of the immediate agent
+caller. Scoped Respond requests v4–v6 include the verified launch process
+as sourceProcess. The two optional fields allow a strictly older live
+start to be matched to the head request's CLI generation; a missing field
+never substitutes another session or invalidates older approval records.

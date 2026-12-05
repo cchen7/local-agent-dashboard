@@ -16,6 +16,10 @@ public enum IslandPermissionQualification {
     public struct Request: Equatable, Sendable {
         fileprivate let source: BridgePermissionRequest
         public var id: UUID { source.id }
+        public var session: SessionKey { .init(agent:.claudeCode,nativeID:source.sessionID) }
+        public var sourceProcess: IslandProcessIdentity? {
+            source.sourceProcess.map { .init(pid:$0.pid,startedAtMicros:$0.startedAtMicros) }
+        }
         public var issued: Date { source.issued }
         public var expires: Date { source.expires }
         public var isQuestionFixture: Bool { source.kind == .questionFixture }
@@ -289,6 +293,8 @@ public enum IslandBridgeFeed {
                   iTermSessionGUID:$0.iTermSessionGUID,ptyGeneration:$0.ptyGeneration.map {
                       .init(fileSystemDevice:$0.fileSystemDevice,terminalDevice:$0.terminalDevice,inode:$0.inode)
                   })
-        }, recordID:event.id)
+        }, recordID:event.id,sourceProcess:event.sourceProcess.map {
+            .init(pid:$0.pid,startedAtMicros:$0.startedAtMicros)
+        })
     }
 }
