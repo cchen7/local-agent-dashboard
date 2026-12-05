@@ -387,7 +387,9 @@ struct IslandPreferences: Codable, Equatable {
     func openCard(_ card: IslandCard, on screen: UInt32, dashboardOnly: Bool) {
         guard expanded == screen else { return }
         cancelJump()
-        guard let current = monitor.live.first(where:{ $0.id == card.id }) ?? (monitor.banner?.id == card.id ? monitor.banner : nil) else { return }
+        guard expanded == screen,
+              let current = monitor.live.first(where:{ $0.id == card.id }) ?? (monitor.banner?.id == card.id ? monitor.banner : nil)
+        else { return }
         jumpUnavailable = false
         let bridge = model.islandIntegration
         let terminal = bridge.state == .connected && bridge.enabledAgents.contains(current.id.agent)
@@ -419,11 +421,12 @@ struct IslandPreferences: Codable, Equatable {
     }
 
     private func cancelJump() {
+        let closeKeyboardPanel = handingOffKeyboard || leftKeyboardOrigin
         jumpTask?.cancel()
         jumpTask = nil; jumpID = nil; jumpIntent = nil; jumpChoices = []; expectedJumpForeground = nil
-        if leftKeyboardOrigin {
-            // A failed or invalidated jump after a foreground handoff must
-            // not leave a keyboard panel attached to the old application.
+        if closeKeyboardPanel {
+            // Canceling cannot recall an activation already sent. Do not
+            // register again against an origin snapshot that may be stale.
             hoverTask?.cancel(); expanded = nil; keyboardOrigin = nil
         }
         sawJumpTargetNotice = false; sawJumpTargetFrontmost = false
