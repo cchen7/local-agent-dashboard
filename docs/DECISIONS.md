@@ -1371,7 +1371,8 @@ fixture route or new key focus path.
 The qualification mailbox publishes a random request ID, the matching
 session and the current reader's heartbeat owner, without tool arguments.
 The wait uses a monotonic deadline. It only accepts a matching 0600 reply
-while the original spool and reader are still current, removes that reply,
-and does not deliver it twice. Release or failure yields no decision.
+while the original spool, heartbeat and kernel lease are still current.
+It removes the reply and does not deliver it twice. A discarded request
+cannot be revived. Release or failure yields no decision.
 The developer-only fixture uses the same mailbox and existing reader lease.
 The packaged bridge and installer still expose only lifecycle callbacks.

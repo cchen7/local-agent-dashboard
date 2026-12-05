@@ -34,7 +34,7 @@ private struct PermissionFixture {
 func permissionMailboxConsumesMatchingDecisionOnce() throws {
     let f = try PermissionFixture(); defer { f.cleanup() }
     #expect(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35) == nil)
-    let reader = try f.readerSpool.acquireReader()
+    let reader = try f.readerSpool.acquirePermissionReader()
     let pending = try #require(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35))
     let request = try #require(try reader.pendingPermissions().first)
     #expect(request.id == pending.request.id)
@@ -63,14 +63,14 @@ func permissionMailboxConsumesMatchingDecisionOnce() throws {
 @Test("BR-3: an old heartbeat owner or expired hook deadline cannot approve")
 func permissionMailboxBindsLivenessAndDeadline() throws {
     let f = try PermissionFixture(); defer { f.cleanup() }
-    var reader: IslandSpool.Reader? = try f.readerSpool.acquireReader()
+    var reader: IslandSpool.Reader? = try f.readerSpool.acquirePermissionReader()
     let pending = try #require(try f.box.open(sessionID:"fixture",islandSeconds:60,hookSeconds:7))
     let request = try #require(try reader?.pendingPermissions().first)
     #expect((1.99...2.01).contains(request.expires.timeIntervalSince(request.issued)))
     try reader?.answerPermission(request,decision:.allowOnce)
     reader = nil
     #expect(f.box.poll(pending) == .released)
-    let replacement = try f.readerSpool.acquireReader()
+    let replacement = try f.readerSpool.acquirePermissionReader()
     #expect(try replacement.pendingPermissions().isEmpty)
     #expect(throws: BridgeFailure.changed) { try replacement.answerPermission(request,decision:.allowOnce) }
     let current = try #require(try f.box.open(sessionID:"fixture",islandSeconds:60,hookSeconds:7))
@@ -83,15 +83,59 @@ func permissionMailboxBindsLivenessAndDeadline() throws {
 @Test("BR-3: malformed or permissive responses release without consuming them", arguments: [true,false])
 func permissionMailboxRejectsImproperResponse(_ restrictive: Bool) throws {
     let f = try PermissionFixture(); defer { f.cleanup() }
-    let reader = try f.readerSpool.acquireReader()
+    let reader = try f.readerSpool.acquirePermissionReader()
     let pending = try #require(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35))
     let request = try #require(try reader.pendingPermissions().first)
     let responses = try f.responseDir(), name = request.id.uuidString + ".json"
-    let data = restrictive ? Data("{".utf8) : Data("""
-        {"v":1,"requestID":"(request.id)","heartbeatOwner":"(request.heartbeatOwner)","action":"allowOnce"}
-        """.utf8)
-    try responses.put(data,name:name,mode:restrictive ? 0o600 : 0o644)
+    let data: Data
+    if restrictive {
+        data = Data("{".utf8)
+        try responses.put(data,name:name)
+    } else {
+        try reader.answerPermission(request,decision:.allowOnce)
+        let valid = try #require(try responses.read(name))
+        data = valid.data
+        try responses.put(data,name:name,existing:valid,mode:0o644)
+    }
     #expect(f.box.poll(pending) == .released)
     #expect(try responses.read(name,privateMode:false)?.data == data)
+    withExtendedLifetime(reader) {}
+}
+
+@Test("BR-3: a matching reply and fresh heartbeat file do not survive reader death")
+func permissionMailboxRejectsAHeartbeatWithoutItsLease() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let root = try BridgeDirectory.anchor(f.root,privateMode:true)
+    var reader: IslandSpool.Reader? = try f.readerSpool.acquirePermissionReader()
+    let pending = try #require(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35))
+    let request = try #require(try reader?.pendingPermissions().first)
+    try reader?.answerPermission(request,decision:.allowOnce)
+    let previousHeartbeat = try #require(try root.read("heartbeat")).data
+    reader = nil
+    // A crash leaves the previous heartbeat on disk. A newly started
+    // ordinary reader can hold the global lock before publishing its own.
+    let nextReader = try f.readerSpool.acquireReader()
+    let newHeartbeat = try #require(try root.read("heartbeat"))
+    try root.put(previousHeartbeat,name:"heartbeat",existing:newHeartbeat)
+    #expect(f.box.poll(pending) == .released)
+    #expect(try f.responseDir().read(request.id.uuidString + ".json") != nil)
+    #expect(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35) == nil)
+    withExtendedLifetime(nextReader) {}
+}
+
+@Test("BR-3: discarding a pending request is terminal even if its file returns")
+func permissionMailboxCannotReviveADiscardedRequest() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let pending = try #require(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35))
+    let request = try #require(try reader.pendingPermissions().first)
+    let requests = try BridgeDirectory.anchor(f.root).child("requests",privateMode:true)
+    let name = request.id.uuidString + ".json"
+    let contents = try #require(try requests.read(name)).data
+    try reader.answerPermission(request,decision:.allowOnce)
+    try f.box.discard(pending)
+    try requests.put(contents,name:name)
+    #expect(f.box.poll(pending) == .released)
+    #expect(try f.responseDir().read(name) != nil)
     withExtendedLifetime(reader) {}
 }

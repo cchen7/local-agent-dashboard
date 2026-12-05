@@ -89,10 +89,15 @@ package struct IslandPermissionMailbox: Sendable {
     private func liveOwner(at now: Date) throws -> UUID? {
         guard let pulse = try root.read("heartbeat",limit:64),
               (0...5).contains(now.timeIntervalSince(pulse.modified)),
-              let token = String(data:pulse.data,encoding:.utf8)
+              let token = String(data:pulse.data,encoding:.utf8),
+              let owner = UUID(uuidString:token),
+              try root.hasActiveLock(Self.leaseName(owner))
         else { return nil }
-        return UUID(uuidString:token)
+        return owner
     }
+
+    /// A new reader's global lock cannot vouch for a previous heartbeat.
+    static func leaseName(_ owner: UUID) -> String { "permission-reader-" + owner.uuidString + ".lock" }
 
     package func open(sessionID: String, islandSeconds: Int, hookSeconds: Int,
                       now: Date = .now, instant: ContinuousClock.Instant = .now) throws -> Pending? {
@@ -121,12 +126,13 @@ package struct IslandPermissionMailbox: Sendable {
         let request = pending.request
         guard instant < pending.deadline else { return .released }
         try checkNames()
-        guard try liveOwner(at:now) == request.heartbeatOwner else { return .released }
+        guard try liveOwner(at:now) == request.heartbeatOwner,
+              try requests.read(request.name,limit:4096)?.data == pending.encoded
+        else { return .released }
         guard let file = try responses.read(request.name,limit:4096) else { return .waiting }
         let response = try BridgeJSON.decode(PermissionResponse.self,file.data)
         guard response.requestID == request.id, response.heartbeatOwner == request.heartbeatOwner,
-              let decision = response.decision,
-              try requests.read(request.name,limit:4096)?.data == pending.encoded
+              let decision = response.decision
         else { return .released }
         try responses.remove(request.name,previous:file)
         // A replaced scope, changed owner or elapsed deadline never
@@ -140,10 +146,13 @@ package struct IslandPermissionMailbox: Sendable {
 
     package func discard(_ pending: Pending) throws {
         guard pending.endpoint == endpoint else { throw BridgeFailure.changed }
-        let request = pending.request
-        try checkNames()
-        if let file = try requests.read(request.name,limit:4096), file.data == pending.encoded {
-            try requests.remove(request.name,previous:file)
+        try pending.finished.withLock { finished in
+            finished = true
+            let request = pending.request
+            try checkNames()
+            if let file = try requests.read(request.name,limit:4096), file.data == pending.encoded {
+                try requests.remove(request.name,previous:file)
+            }
         }
     }
 

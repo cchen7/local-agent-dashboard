@@ -20,10 +20,11 @@ import Foundation
                   fixture.resolvingSymlinksInPath().path == fixture.path
             else { throw BridgeFailure.unowned }
             let dir = try BridgeDirectory.anchor(fixture,privateMode:true)
+            let heldHome = try dir.child("home",privateMode:true)
             let spool = home.appendingPathComponent(".agent-dashboard/island",isDirectory:true)
             switch args[0] {
             case "init" where args.count == 2:
-                try prepare(home:home,spool:spool)
+                try prepare(home:heldHome)
             case "reader" where args.count == 2:
                 try runReader(home:home,spool:spool,dir:dir)
             case "hook" where args.count == 4:
@@ -40,20 +41,19 @@ import Foundation
         }
     }
 
-    private static func prepare(home: URL, spool: URL) throws {
-        for path in [spool.deletingLastPathComponent(),spool]+["events","sessions","requests","responses"].map({
-            spool.appendingPathComponent($0,isDirectory:true)
-        }) {
-            try FileManager.default.createDirectory(at:path,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    private static func prepare(home: BridgeDirectory) throws {
+        let spool = try home.child(".agent-dashboard",create:true,privateMode:true).child("island",create:true,privateMode:true)
+        for area in ["events","sessions","requests","responses"] {
+            _ = try spool.child(area,create:true,privateMode:true)
         }
         let status=BridgeInstallStatus(v:1,updatedAt:.now,agents:BridgeAgent.allCases.map {
             .init(agent:$0,state:.notInstalled,configPath:$0.configPath)
         })
-        try BridgeDirectory.anchor(spool,privateMode:true).put(BridgeJSON.encode(status),name:"installer-status.json")
+        try spool.put(BridgeJSON.encode(status),name:"installer-status.json")
     }
 
     private static func runReader(home: URL, spool: URL, dir: BridgeDirectory) throws {
-        let reader = try IslandSpool(selectedDirectory:spool,hostHome:home).acquireReader()
+        let reader = try IslandSpool(selectedDirectory:spool,hostHome:home).acquirePermissionReader()
         try dir.put(Data([1]),name:"reader-ready")
         let clock = ContinuousClock()
         let stop = clock.now + .seconds(30)
