@@ -1,6 +1,41 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Approval reminders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Approval reminders" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "待答提醒" } }
+      }
+    },
+    "Notify when the Island is hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Notify when the Island is hidden" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "灵动岛不可见时通知我" } }
+      }
+    },
+    "Show a local reminder for new verified Claude requests.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Show a local reminder for new verified Claude requests." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "对已验证的新 Claude 待答请求显示本地提醒。" } }
+      }
+    },
+    "To receive reminders, allow alerts for this app in Notifications settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "To receive reminders, allow alerts for this app in Notifications settings." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "如需接收提醒，请在系统通知设置中允许此 App 显示提醒。" } }
+      }
+    },
+    "A request is waiting for your review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "A request is waiting for your review." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "有一条待处理的请求。" } }
+      }
+    },
     "Show Codex terminal reminders": {
       "extractionState": "manual",
       "localizations": {

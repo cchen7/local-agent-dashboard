@@ -1461,7 +1461,14 @@ command where supported. Synthesize the built-in sounds locally (≤1.5 s);
 offer per-event toggles, volume/mute and default suppression when that terminal
 is frontmost. With the keyboard-opened panel shown and its originating app
 still frontmost, ⇧⌘M toggles Island sounds. Hover and pointer-only expansion
-do not bind the chord. Use a local needs-you notification if the island is hidden.
+do not bind the chord. When enabled in Settings, show a generic local reminder
+for a new verified Respond request if no Island panel is visible on the active
+Space. Request alert permission only when the user turns reminders on.
+Keep at most one reminder while its request is pending, and withdraw it when
+the request ends or the panel becomes visible. A closed but visible Island with
+its waiting count does not duplicate the reminder. Inferred waits and historical
+index states do not trigger alerts. The notification cannot answer a request.
+Turning off the Island still stops Respond.
 Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
 malformed packs). Choose the folder in Island Settings. Example UTF-8 manifest:
 

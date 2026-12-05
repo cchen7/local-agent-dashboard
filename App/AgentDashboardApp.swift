@@ -174,13 +174,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     #endif
 
-    #if AGENTDASH_SYNTHETIC_ONLY
     func applicationWillFinishLaunching(_ notification: Notification) {
+        model.islandApprovalNotifications.installDelegate()
+        #if AGENTDASH_SYNTHETIC_ONLY
         if let appearance = SyntheticLaunchOptions.current?.appearance {
             NSApp.appearance = NSAppearance(named: appearance)
         }
+        #endif
     }
-    #endif
 
     let model = DashboardModel()
     private var island: IslandPanelController?
@@ -189,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let island = IslandPanelController(model: model)
         self.island = island
         island.start()
+        model.islandApprovalNotifications.refreshPermission()
         #if AGENTDASH_SYNTHETIC_ONLY
         DispatchQueue.main.async {
             self.model.syntheticQALaunchReady = true
@@ -203,14 +205,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var terminationPending = false
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.islandApprovalNotifications.refreshPermission()
+    }
+
     /// DEV-109: wait up to 2 s so a Stop pressed just before Quit is not lost.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminationPending else { return .terminateLater }
         terminationPending = true
+        model.islandApprovalNotifications.stop()
         Task {
             async let settings: Void = model.finishResumeWrites()
+            async let notifications: Void = model.islandApprovalNotifications.finishForTermination()
             await model.islandIntegration.finishForTermination()
             await settings
+            await notifications
             replyToTermination(sender)
         }
         Task { try? await Task.sleep(for: .seconds(2)); replyToTermination(sender) }

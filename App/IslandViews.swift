@@ -23,6 +23,7 @@ struct IslandSettingsPane: View {
                     Text("External displays").tag(IslandDisplay.external)
                     Text("All displays").tag(IslandDisplay.all)
                 }
+                .accessibilityIdentifier("island.settings.display")
                 Toggle("Expand on hover",isOn:binding(\.hover))
                 Toggle("Toggle with ⌃⌥Space",isOn:binding(\.shortcut))
                 Toggle("Hide collapsed Island in full screen", isOn: .init(
@@ -64,6 +65,19 @@ struct IslandSettingsPane: View {
                     set:{flag in model.updateIsland { $0.suppressFrontmostSound = flag }}))
                 Slider(value:binding(\.volume),in:0...1) { Text("Volume") }
                 IslandSoundPackControls(model:model.islandSounds)
+            }
+            Section("Approval reminders") {
+                let reminders = model.islandApprovalNotifications
+                Toggle("Notify when the Island is hidden",isOn:.init(get:{ reminders.enabled },
+                                                                   set:{ reminders.setEnabled($0) }))
+                    .disabled(reminders.requesting).accessibilityIdentifier("island.settings.approvalNotifications")
+                Text("Show a local reminder for new verified Claude requests.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if reminders.unavailable {
+                    Text("To receive reminders, allow alerts for this app in Notifications settings.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("island.settings.approvalNotifications.unavailable")
+                }
             }
             Section("Agent integration") {
                 integration
