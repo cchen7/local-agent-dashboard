@@ -88,6 +88,28 @@ metadata are optional. Store only the presence of a tmux session, not the
 socket path in its environment.
 Precise tab/split targeting still requires the separate signed Jump experiments.
 
+## Native latency with 30 running sessions
+
+On macOS 27.2.1, the signed SyntheticQA build of `2792215` matched the
+running and build inputs of `main@e2eed60`. The bridge used the production
+command and spool writer compiled with a QA-only home binding. The test
+used a disposable spool and did not install real hooks.
+
+| Measurement | Samples | p95 | Maximum |
+|---|---:|---:|---:|
+| Prompt notification launch to the target card and updated 30-running count in the native Monitor | 32 | 96.28 ms | 97.19 ms |
+| SessionStart process launch to exit | 32 | 9.08 ms | 9.48 ms |
+| UserPromptSubmit process launch to exit | 32 | 8.33 ms | 13.32 ms |
+| SessionEnd process launch to exit | 32 | 9.45 ms | 10.63 ms |
+
+The visible measurement includes the per-event test sandbox launcher and
+the AX observation of the card inside the panel, with 29 running sessions
+before the measured prompt. The exit measurements ran separately with
+no App process and with the test sandbox already inherited, so they do
+not include a new sandbox launcher for each event. This covers the
+tested non-blocking lifecycle path, not Respond, burst delivery or real
+client wait time.
+
 ## Reproduce
 
 `swift test --package-path Packages/AgentDashKit --filter ADBridgeKitTests`
