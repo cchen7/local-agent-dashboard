@@ -473,7 +473,10 @@ struct IslandQualificationPresentation: Equatable {
             ? expanded.flatMap { waitingJumpIntent(on:$0) } : nil
         if armedWaitingJump != waiting {
             // A release from the old head must not act on a different row.
-            keys.toggle(IslandHotKeys.waitingJumpID,key:UInt32(kVK_ANSI_J),modifiers:UInt32(shiftKey | cmdKey),enable:false)
+            let keepUntilRelease = waiting != nil && keys.cancelHeldWaitingJump()
+            if !keepUntilRelease {
+                keys.toggle(IslandHotKeys.waitingJumpID,key:UInt32(kVK_ANSI_J),modifiers:UInt32(shiftKey | cmdKey),enable:false)
+            }
             armedWaitingJump = waiting
         }
         keys.toggle(IslandHotKeys.waitingJumpID,key:UInt32(kVK_ANSI_J),modifiers:UInt32(shiftKey | cmdKey),enable:waiting != nil)
@@ -893,7 +896,8 @@ struct IslandQualificationPresentation: Equatable {
         guard expanded == screen, let panel = panels[screen], panel.isVisible, panel.isOnActiveSpace,
               bridge.state == .connected, responseEditor == nil, NSApp.modalWindow == nil,
               model.islandPreferences.shortcut,
-              let request = bridge.qualificationApprovals.first, liveQualificationQueue != nil,
+              let request = bridge.qualificationApprovals.first, approvalSource == request,
+              liveQualificationQueue != nil,
               bridge.qualificationInFlight == nil, request.expires > now,
               bridge.enabledAgents.contains(request.session.agent),
               let source = request.sourceProcess, IslandJumpService.isSameProcess(source),
@@ -1017,6 +1021,7 @@ struct IslandQualificationPresentation: Equatable {
     }
 
     private func key(_ id: UInt32) {
+        IslandJumpService.trace("scoped keyboard action \(id)")
         switch id {
         case 1:
             if expanded != nil { close(); return }
@@ -1119,10 +1124,25 @@ struct IslandQualificationPresentation: Equatable {
     private var releaseIDs: [UInt32:UInt32] = [:]
     private var pressedReleaseIDs: Set<UInt32> = []
     private var nextReleaseID: UInt32 = 16
+    private var cancelledWaitingPress = false
+
+    /// A repeat from the same held chord must not become a fresh press on
+    /// a younger waiting row. Keep its registration only while the panel
+    /// still has a safe waiting target; consume its release without acting.
+    func cancelHeldWaitingJump() -> Bool {
+        guard let generation = releaseIDs[Self.waitingJumpID], pressedReleaseIDs.contains(generation) else { return false }
+        cancelledWaitingPress = true
+        return true
+    }
     private static let signature: OSType = 0x4144494c // ADIL
     func toggle(_ id: UInt32, key: UInt32, modifiers: UInt32, enable: Bool) {
         guard enable else {
-            if let generation = releaseIDs.removeValue(forKey:id) { pressedReleaseIDs.remove(generation) }
+            if let generation = releaseIDs.removeValue(forKey:id),
+               pressedReleaseIDs.remove(generation) != nil, id == Self.waitingJumpID {
+                // Leaving the scope unregisters immediately. The next
+                // observed release clears the interrupted gesture only.
+                cancelledWaitingPress = true
+            }
             if let r = refs.removeValue(forKey:id) { UnregisterEventHotKey(r) }
             return
         }
@@ -1150,8 +1170,9 @@ struct IslandQualificationPresentation: Equatable {
         var ref: EventHotKeyRef?
         let onRelease = id == Self.muteID || id == Self.waitingJumpID
         let eventID = onRelease ? nextReleaseID : id
-        if RegisterEventHotKey(key,modifiers,EventHotKeyID(signature:Self.signature,id:eventID),GetApplicationEventTarget(),0,&ref) == noErr,
-           let ref {
+        let result = RegisterEventHotKey(key,modifiers,EventHotKeyID(signature:Self.signature,id:eventID),GetApplicationEventTarget(),0,&ref)
+        IslandJumpService.trace("keyboard registration \(id) status \(result)")
+        if result == noErr, let ref {
             refs[id] = ref
             if onRelease {
                 releaseIDs[id] = eventID
@@ -1167,7 +1188,12 @@ struct IslandQualificationPresentation: Equatable {
             // A held chord cannot repeat an action or carry a release over
             // to a different registration or waiting request.
             if pressed { pressedReleaseIDs.insert(eventID); return }
-            guard pressedReleaseIDs.remove(eventID) != nil else { return }
+            let beganHere = pressedReleaseIDs.remove(eventID) != nil
+            if id == Self.waitingJumpID, cancelledWaitingPress {
+                cancelledWaitingPress = false
+                return
+            }
+            guard beganHere else { return }
             action?(id)
         } else if eventID < Self.muteID && pressed && refs[eventID] != nil {
             action?(eventID)
