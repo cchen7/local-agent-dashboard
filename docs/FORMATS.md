@@ -315,6 +315,7 @@ No App or helper runs that command on the user's behalf.
 | Questions | [PR #105](https://github.com/cchen7/local-agent-dashboard/pull/105) verifies explicitly submitted answers on the supported Claude questionnaire shapes and lack of a tool result on fallback. Preview-driven or otherwise unrepresentable answers stay in the terminal. |
 | Plans | [PR #106](https://github.com/cchen7/local-agent-dashboard/pull/106) verifies manual approval and feedback on private plan files, including separate confirmation of a later Write and fallback on expired or invalid input. The pinned hook does not expose a trustworthy Auto capability, so direct Island Auto stays unavailable. |
 | Timing | [PR #109](https://github.com/cchen7/local-agent-dashboard/pull/109) verifies all three configured deadlines, unchanged timing in old commands and active requests, and native fallback with no execution after expiry. |
+| Queue | The [packaged queue report](reports/M6-PACKAGED-QUEUE.md) verifies ten concurrently waiting CLI clients with 30 representative Monitor sessions, one explicit head decision, and nine native fallbacks without an answer. |
 
 These are CLI and signed-fixture results. A real provider, clean-account
 first launch, shared blocking registration, other clients, direct Plan Auto
