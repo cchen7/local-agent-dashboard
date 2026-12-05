@@ -1488,6 +1488,15 @@ and responses; expire stale files after 24 h (launch and hourly). Skip unknown
 schema versions and count them in health; ignore unknown fields of a known
 version. Log only counts and error codes, including in both helpers.
 
+The explicit Write path keeps its generated settings and bound launch permit
+in `respond-invocations/` inside the same private spool. When the connected App
+binds the folder and hourly after that, it examines bounded batches of abandoned
+Write requests, responses, permits and generated settings. It removes only
+unchanged files published by these components over 24 hours ago. Legacy,
+unmarked, replaced, and edited files are kept; a generated settings file is
+also kept while its original launcher generation still exists. This cleanup
+never touches the client's ordinary settings or changes a decision.
+
 Non-blocking hooks emit no stdout, exit 0 and do not wait for the App. Suppress
 duplicate Claude callbacks inherited by Grok. Blocking requires a live heartbeat
 (App refreshes every 2 s; absent or older than 5 s means unavailable).

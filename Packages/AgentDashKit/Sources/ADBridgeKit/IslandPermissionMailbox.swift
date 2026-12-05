@@ -185,7 +185,7 @@ package struct IslandPermissionMailbox: Sendable {
                                               issued:now,expires:now.addingTimeInterval(Double(duration)),writePreview:writePreview)
         let data = try BridgeJSON.encode(request)
         try queueLock.check(in:root)
-        try requests.put(data,name:request.name)
+        try requests.put(data,name:request.name,retention:kind == .respondWrite ? .init(.requests) : nil)
         return Pending(request:request,deadline:instant + .seconds(duration),encoded:data,endpoint:endpoint)
     }
 
@@ -292,6 +292,6 @@ package struct IslandPermissionMailbox: Sendable {
                                                             action:action,reason:reason,selections:selections,mode:mode))
         guard data.count <= 4096 else { throw BridgeFailure.tooLarge }
         try queueLock?.check(in:root)
-        try responses.put(data,name:request.name)
+        try responses.put(data,name:request.name,retention:kind == .respondWrite ? .init(.responses) : nil)
     }
 }

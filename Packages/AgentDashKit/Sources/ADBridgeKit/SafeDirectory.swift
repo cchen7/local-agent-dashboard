@@ -34,9 +34,11 @@ package final class BridgeDirectory: @unchecked Sendable {
               current.st_mode & S_IFMT == S_IFDIR else { throw BridgeFailure.changed }
         try validate(owner:true,privateMode:true)
     }
-    package func identity() throws -> BridgeSpoolIdentity {
+    package func identity() throws -> BridgeSpoolIdentity { try Self.identity(of:fd) }
+
+    static func identity(of descriptor: Int32) throws -> BridgeSpoolIdentity {
         var f = stat()
-        guard fstat(fd, &f) == 0 else { throw BridgeFailure.io }
+        guard fstat(descriptor, &f) == 0 else { throw BridgeFailure.io }
         return .init(device:Int64(f.st_dev), inode:UInt64(f.st_ino), born:Int64(f.st_birthtimespec.tv_sec),
                      nanos:Int64(f.st_birthtimespec.tv_nsec))
     }
@@ -148,8 +150,12 @@ package final class BridgeDirectory: @unchecked Sendable {
         package let modified: Date
         package let inode: ino_t
         package let identity: BridgeSpoolIdentity
+        let retention: Data?
     }
     package func read(_ name: String, limit: Int = 256 * 1024, privateMode: Bool = true) throws -> File? {
+        try read(name,limit:limit,privateMode:privateMode,readRetention:false)
+    }
+    func read(_ name: String, limit: Int, privateMode: Bool = true, readRetention: Bool) throws -> File? {
         try Self.name(name)
         let file = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0)
         guard file >= 0 else { if errno == ENOENT { return nil }; throw BridgeFailure.unsafeFile }
@@ -170,14 +176,28 @@ package final class BridgeDirectory: @unchecked Sendable {
             guard data.count + count <= limit else { throw BridgeFailure.tooLarge }
             data.append(contentsOf: buffer.prefix(count))
         }
+        var retention: Data?
+        if readRetention {
+            var bytes = [UInt8](repeating:0,count:RespondRetention.limit)
+            let count = bytes.withUnsafeMutableBytes {
+                fgetxattr(file,RespondRetention.attribute,$0.baseAddress,$0.count,0,0)
+            }
+            if count > 0 { retention = Data(bytes.prefix(count)) }
+        }
         return File(data: data, mode: info.st_mode & 0o777,
-                    modified: Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec)),
+                    modified: Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec)
+                                   + (readRetention ? Double(info.st_mtimespec.tv_nsec)/1e9 : 0)),
                     inode: info.st_ino,
                     identity: .init(device:Int64(info.st_dev),inode:UInt64(info.st_ino),
-                                    born:Int64(info.st_birthtimespec.tv_sec),nanos:Int64(info.st_birthtimespec.tv_nsec)))
+                                    born:Int64(info.st_birthtimespec.tv_sec),nanos:Int64(info.st_birthtimespec.tv_nsec)),
+                    retention:retention)
     }
 
     package func put(_ data: Data, name: String, existing: File? = nil, mode: mode_t = 0o600) throws {
+        try put(data,name:name,existing:existing,mode:mode,retention:nil)
+    }
+    func put(_ data: Data, name: String, existing: File? = nil, mode: mode_t = 0o600,
+             retention: RespondRetention.Publication?) throws {
         try Self.name(name)
         let tmp = ".adb-" + UUID().uuidString + ".tmp"
         let file = openat(fd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
@@ -194,6 +214,7 @@ package final class BridgeDirectory: @unchecked Sendable {
             }
         }
         guard fchmod(file, mode) == 0 else { throw BridgeFailure.io }
+        if let retention { RespondRetention.mark(retention,in:self,name:name,fd:file,data:data) }
         if let existing {
             guard let current = try read(name, limit: max(data.count, existing.data.count), privateMode: false),
                   current.inode == existing.inode, current.mode == existing.mode, current.data == existing.data else { throw BridgeFailure.changed }
@@ -205,26 +226,47 @@ package final class BridgeDirectory: @unchecked Sendable {
         }
     }
     package func remove(_ name: String, previous: File) throws {
-        guard let current = try read(name, limit: previous.data.count, privateMode: false),
-              previous.inode == current.inode, previous.mode == current.mode, previous.data == current.data else { throw BridgeFailure.changed }
+        try remove(name,previous:previous,readRetention:false)
+    }
+    func remove(_ name: String, previous: File, readRetention: Bool, revalidate: () throws -> Void = {}) throws {
+        guard let current = try read(name,limit:previous.data.count,privateMode:readRetention,readRetention:readRetention),
+              previous.identity == current.identity, previous.mode == current.mode, previous.data == current.data,
+              !readRetention || (current.retention != nil && previous.retention == current.retention
+                                  && previous.modified == current.modified) else { throw BridgeFailure.changed }
+        try revalidate()
         guard unlinkat(fd, name, 0) == 0 else { throw BridgeFailure.io }
     }
-    package func names(upTo limit: Int = .max) throws -> [String] {
-        guard limit > 0 else { return [] }
+
+    // One owner serializes cursor access and holds the pinned directory.
+    final class Cursor: @unchecked Sendable {
+        private let directory: UnsafeMutablePointer<DIR>
+        fileprivate init(_ directory: UnsafeMutablePointer<DIR>) { self.directory = directory }
+        deinit { closedir(directory) }
+
+        func next(upTo limit: Int) -> (names: [String], finished: Bool) {
+            var names: [String] = [], remaining = limit
+            while remaining > 0 {
+                guard let ent = readdir(directory) else { return (names,true) }
+                let name = withUnsafePointer(to: &ent.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(validatingCString: $0) }
+                }
+                if name == "." || name == ".." { continue }
+                remaining -= 1 // Invalid names count toward the scan budget too.
+                if let name { names.append(name) }
+            }
+            return (names,false)
+        }
+    }
+
+    func cursor() throws -> Cursor {
         let descriptor = openat(fd, ".", Self.dirFlags, 0)
         guard descriptor >= 0 else { throw BridgeFailure.io }
         guard let dir = fdopendir(descriptor) else { close(descriptor); throw BridgeFailure.io }
-        defer { closedir(dir) }
-        var answer: [String] = [], remaining = limit
-        while remaining > 0, let ent = readdir(dir) {
-            let name = withUnsafePointer(to: &ent.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(validatingCString: $0) }
-            }
-            if name == "." || name == ".." { continue }
-            remaining -= 1 // Invalid names count toward the scan budget too.
-            if let name { answer.append(name) }
-        }
-        return answer
+        return Cursor(dir)
+    }
+    package func names(upTo limit: Int = .max) throws -> [String] {
+        guard limit > 0 else { return [] }
+        return try cursor().next(upTo:limit).names
     }
     package func stableLink(name: String, target: String) throws {
         try Self.name(name)

@@ -1483,3 +1483,16 @@ Xcode rebuilds both standalone helpers on every App build. A directory input
 alone did not tell the prior incremental phase when a child Swift source
 changed. The signed bundle must not retain an old permission producer while
 its visible App and reader use the new source.
+
+## DEV-140 — Retain only provably unchanged packaged Respond files for cleanup
+
+A UUID filename or valid JSON alone does not establish that the product can
+delete a file. The packaged Write producer marks each atomic publication with
+a digest of its original bytes, file and directory identities, and its name
+and role. Cleanup verifies that mark and the 24-hour age, uses the reader and
+queue guards, and resumes a bounded directory scan at the next pass. It leaves
+unmarked files (including leftovers from older builds or a file system without
+extended attributes), changed files, and settings of a still-running launch.
+The mark is used only for cleanup, never for permission or as authentication
+against the same user. Within a boot the elapsed clock also has to cross the
+retention boundary, so a wall-clock jump cannot prune a new decision.

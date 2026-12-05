@@ -66,7 +66,8 @@ package struct RespondInvocationStore: Sendable {
         let permit = Permit(v:1,id:UUID(),cliVersion:RespondClientIdentity.claudeVersion,
                             launcher:launcher,session:session,readerOwner:readerOwner,issued:issued,expires:expires)
         try checkDirectory()
-        try directory.put(BridgeJSON.encode(permit),name:permit.fileName)
+        try directory.put(BridgeJSON.encode(permit),name:permit.fileName,
+                          retention:readerOwner == nil ? nil : .init(.invocations,launcher:launcher))
         return permit
     }
 
@@ -79,7 +80,8 @@ package struct RespondInvocationStore: Sendable {
             ["type":"command","command":command,"timeout":RespondWriteLaunch.hookSeconds]
         ]]]]] as [String:Any]
         try directory.put(JSONSerialization.data(withJSONObject:config,options:.sortedKeys),
-                          name:RespondWriteLaunch.settingsName(permit.session))
+                          name:RespondWriteLaunch.settingsName(permit.session),
+                          retention:.init(.invocations,launcher:permit.launcher))
     }
 
     private func fileName(_ id: UUID) -> String { id.uuidString + ".json" }
