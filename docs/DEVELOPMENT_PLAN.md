@@ -91,6 +91,10 @@ supports it. Each independently acceptable work item gets its own branch and PR.
 | I3 · Respond | Per-agent opt-in permission, and verified question/plan flows for Claude. | EXP-I1/I2 on the exact version and surface, NFR-I2 and all §19.3 failure cases. Observe both the native prompt and absence of tool execution until the user answers. No evidence → no blocking hook. |
 | I4 · Polish | Precise Jump and ambiguity chooser, capture exclusion, local sounds/optional packs, localization and fit. | Demonstrate correct target with 10+ tabs, Ghostty ambiguity and denied-consent fallback. Verify an actual screen recording, native focus and the entire ISL-87 display matrix. Separate manual hardware gaps from passing simulated cases. |
 
+The [current built-in cadence report](reports/M6-CURRENT-BUILTIN-CADENCE.md)
+measures NFR-I5 in both ear layouts on the tested 60 Hz notched display.
+It does not replace the remaining ISL-87 display matrix.
+
 The [current Connected idle report](reports/M6-CURRENT-CONNECTED-IDLE.md)
 measures NFR-I4 on one signed build with the Island disabled, in Observe,
 and Connected to an empty disposable spool. It separates early idle after

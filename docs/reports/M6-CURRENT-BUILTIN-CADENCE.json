@@ -1,0 +1,124 @@
+{
+  "baselineMain": "2f8994913ca475f94f39ab7705606785e6e60dea",
+  "sourceRevision": "34eaf052a79c5a68e0ce83650595897a1a086ebc",
+  "appSha256": "9fae0df91ff569141655e048780f9360fde08b72480db5938a4617260741dcd9",
+  "mode": "1470 x 956 @ 60.00Hz",
+  "displayType": "physical built-in notched display",
+  "displayRefreshHz": 60,
+  "lanes": {
+    "standard": {
+      "captures": [
+        {
+          "validFrames": 230,
+          "durationSeconds": 3.816635,
+          "changes": 229,
+          "changesPerSecond": 60.0005,
+          "maxCompleteFrameGapMs": 16.666709,
+          "unclearFrames": 0,
+          "distinctStates": 61,
+          "alignmentErrorPt": 0.5,
+          "cropSizePt": [
+            64,
+            32
+          ]
+        },
+        {
+          "validFrames": 226,
+          "durationSeconds": 3.749968,
+          "changes": 225,
+          "changesPerSecond": 60.0005,
+          "maxCompleteFrameGapMs": 16.666667,
+          "unclearFrames": 0,
+          "distinctStates": 61,
+          "alignmentErrorPt": 0.5,
+          "cropSizePt": [
+            64,
+            32
+          ]
+        },
+        {
+          "validFrames": 226,
+          "durationSeconds": 3.749968,
+          "changes": 225,
+          "changesPerSecond": 60.0005,
+          "maxCompleteFrameGapMs": 16.666667,
+          "unclearFrames": 0,
+          "distinctStates": 61,
+          "alignmentErrorPt": 0.5,
+          "cropSizePt": [
+            64,
+            32
+          ]
+        }
+      ],
+      "clicks": [
+        {
+          "clickToVisibleMs": 93.022,
+          "focusPreserved": true
+        }
+      ],
+      "medianChangesPerSecond": 60.0005,
+      "rangeChangesPerSecond": [
+        60.0005,
+        60.0005
+      ]
+    },
+    "compact": {
+      "captures": [
+        {
+          "validFrames": 226,
+          "durationSeconds": 3.749969,
+          "changes": 225,
+          "changesPerSecond": 60.0005,
+          "maxCompleteFrameGapMs": 16.666708,
+          "unclearFrames": 0,
+          "distinctStates": 61,
+          "alignmentErrorPt": 0.5,
+          "cropSizePt": [
+            28,
+            32
+          ]
+        },
+        {
+          "validFrames": 230,
+          "durationSeconds": 3.816635,
+          "changes": 229,
+          "changesPerSecond": 60.0005,
+          "maxCompleteFrameGapMs": 16.666709,
+          "unclearFrames": 0,
+          "distinctStates": 62,
+          "alignmentErrorPt": 0.5,
+          "cropSizePt": [
+            28,
+            32
+          ]
+        },
+        {
+          "validFrames": 228,
+          "durationSeconds": 3.783301,
+          "changes": 227,
+          "changesPerSecond": 60.0005,
+          "maxCompleteFrameGapMs": 16.666708,
+          "unclearFrames": 0,
+          "distinctStates": 60,
+          "alignmentErrorPt": 0.5,
+          "cropSizePt": [
+            28,
+            32
+          ]
+        }
+      ],
+      "clicks": [
+        {
+          "clickToVisibleMs": 82.933,
+          "focusPreserved": true
+        }
+      ],
+      "medianChangesPerSecond": 60.0005,
+      "rangeChangesPerSecond": [
+        60.0005,
+        60.0005
+      ]
+    }
+  }
+}
