@@ -122,7 +122,7 @@ struct IslandPreferences: Codable, Equatable {
         model.islandIntegration.changed = { [weak self] in self?.configure() }
         keys.action = { [weak self] id in self?.key(id) }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged(_:)),
                 name: NSWorkspace.didActivateApplicationNotification, object: nil)
         configure()
     }
@@ -208,8 +208,12 @@ struct IslandPreferences: Codable, Equatable {
     }
 
     @objc private func screensChanged() { render() }
-    @objc private func activeAppChanged() {
-        if let keyboardOrigin, keyboardOrigin != NSWorkspace.shared.frontmostApplication?.processIdentifier { close() }
+    @objc private func activeAppChanged(_ notification: Notification) {
+        guard let keyboardOrigin else { return }
+        // The activation notification can precede the frontmost snapshot.
+        // Release scoped shortcuts based on the announced app immediately.
+        let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if activated?.processIdentifier != keyboardOrigin { close() }
     }
     private var screens: [NSScreen] {
         let all = NSScreen.screens
