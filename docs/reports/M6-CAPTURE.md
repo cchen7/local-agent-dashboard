@@ -44,6 +44,36 @@ that configuration on the tested host and says nothing about other
 recorders, meeting apps or macOS versions. The guidance to turn off
 **Show Dynamic Island** for sensitive whole-display shares still applies.
 
+## Capture across native panel replacement
+
+The signed SyntheticQA runtime `9cb71fb` matched the runtime and build inputs
+of `main@c868e37`. On macOS 27.2.1, the setting to hide collapsed full-screen
+activity was enabled so ordinary-display hover expansion and pointer exit
+recreated the native Island window. Each trial observed three collapsed
+windows and two expanded windows with distinct window identities.
+
+A continuous ScreenCaptureKit display-source stream with no excluded
+windows sampled the expanded body below the menu bar, in a fixed 220×128 pt
+crop over an opaque synthetic foreground window in an ordinary Space.
+An out-of-sample fixture marker kept complete frames flowing. The sampler
+checked the crop's window ownership and fixture color before classifying
+each complete frame. It compared the body region with an adjacent control
+of the same synthetic background color, allowing a three-level difference
+per RGB channel.
+
+| Island sharing state | Complete frames | Body differed from the control | Body visibly present | Sampled during window movement |
+|---|---:|---:|---:|---:|
+| Off by default | 107 | 0 | 0 | 12 |
+| Manually enabled | 105 | 55 | 47 | 11 |
+| Restored off | 106 | 0 | 0 | 14 |
+
+No background control failed. The allowed trial confirmed 47 frames
+with a recognizable body; the color comparison was more sensitive than
+the body classification. The off trials found no difference in the
+measured body region. Only aggregate counts were kept. This does not
+cover the ears above the crop, frames not sampled, other recorders, or
+general whole-display or meeting-app sharing.
+
 ## Reproduce the comparison
 
 1. Start the signed SyntheticQA candidate with a disposable presentation
