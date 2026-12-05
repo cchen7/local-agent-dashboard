@@ -110,7 +110,9 @@ struct IslandPreferences: Codable, Equatable {
     @ObservationIgnored private var jumpID: UUID?
     @ObservationIgnored private var jumpTask: Task<Void,Never>?
     @ObservationIgnored private var expectedJumpForeground: IslandJumpApp?
-    @ObservationIgnored private var leftKeyboardOrigin = false
+    @ObservationIgnored private var sawJumpTargetNotice = false
+    @ObservationIgnored private var sawJumpTargetFrontmost = false
+    private var leftKeyboardOrigin: Bool { sawJumpTargetNotice || sawJumpTargetFrontmost }
     @ObservationIgnored private var observedConnections: [SessionKey:IslandConnectionScope] = [:]
     private(set) var keyboardOrigin: pid_t?
     @ObservationIgnored private var panels: [UInt32: OverlayPanel] = [:]
@@ -224,10 +226,8 @@ struct IslandPreferences: Codable, Equatable {
         guard let keyboardOrigin else { return }
         let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         guard permitsJumpForeground(activated,reportedByNotification:true) else { close(); return }
-        if !leftKeyboardOrigin && activated?.processIdentifier != keyboardOrigin {
-            // Drop keyboard shortcuts while the verified target comes forward,
-            // but keep the request alive until the router has confirmed focus.
-            leftKeyboardOrigin = true
+        if !sawJumpTargetNotice && activated?.processIdentifier != keyboardOrigin {
+            sawJumpTargetNotice = true
             IslandJumpService.trace("keyboard Jump foreground handoff")
             render()
         }
@@ -235,13 +235,23 @@ struct IslandPreferences: Codable, Equatable {
 
     private func permitsJumpForeground(_ app: NSRunningApplication?, reportedByNotification: Bool = false) -> Bool {
         guard let keyboardOrigin else { return true }
-        // The activation notice and the frontmost snapshot need not update
-        // together. A snapshot of the origin during transition is fine, but
-        // a new notice naming it after handoff means the user switched back.
-        if app?.processIdentifier == keyboardOrigin && (!reportedByNotification || !leftKeyboardOrigin) { return true }
-        guard let expectedJumpForeground else { return false }
-        return IslandJumpService.matches(app,bundleID:expectedJumpForeground.bundleID,
-                                         process:expectedJumpForeground.process)
+        // A target notice can precede the frontmost snapshot, which then
+        // still reads as the origin. Once the target has actually appeared
+        // in a snapshot, either source can report a switch back and cancel.
+        if app?.processIdentifier == keyboardOrigin {
+            return !sawJumpTargetFrontmost && (!reportedByNotification || !sawJumpTargetNotice)
+        }
+        guard let expectedJumpForeground,
+              IslandJumpService.matches(app,bundleID:expectedJumpForeground.bundleID,
+                                        process:expectedJumpForeground.process) else { return false }
+        if !reportedByNotification && !sawJumpTargetFrontmost {
+            sawJumpTargetFrontmost = true
+            // The snapshot can also precede the notice. Disable the
+            // origin's keyboard shortcuts as soon as either source changes.
+            keys.toggle(2,key:UInt32(kVK_Escape),modifiers:0,enable:false)
+            keys.toggle(3,key:UInt32(kVK_ANSI_D),modifiers:UInt32(cmdKey),enable:false)
+        }
+        return true
     }
     private var screens: [NSScreen] {
         let all = NSScreen.screens
@@ -317,7 +327,7 @@ struct IslandPreferences: Codable, Equatable {
     func open(_ id: UInt32, keyboard: Bool = false) {
         hoverTask?.cancel()
         if expanded != id { cancelJump() }
-        leftKeyboardOrigin = false
+        sawJumpTargetNotice = false; sawJumpTargetFrontmost = false
         keyboardOrigin = keyboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         expanded = id; render()
     }
@@ -362,8 +372,9 @@ struct IslandPreferences: Codable, Equatable {
         if leftKeyboardOrigin {
             // A failed or invalidated jump after a foreground handoff must
             // not leave a keyboard panel attached to the old application.
-            hoverTask?.cancel(); expanded = nil; keyboardOrigin = nil; leftKeyboardOrigin = false
+            hoverTask?.cancel(); expanded = nil; keyboardOrigin = nil
         }
+        sawJumpTargetNotice = false; sawJumpTargetFrontmost = false
     }
 
     private func isCurrent(_ intent: JumpIntent) -> Bool {
