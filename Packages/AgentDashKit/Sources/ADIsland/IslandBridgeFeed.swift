@@ -197,7 +197,7 @@ public enum IslandBridgeFeed {
                         let written: Bool
                         do {
                             guard let decision = intent.choice.decision else { throw BridgeFailure.badConfiguration }
-                            try reader.answerPermission(intent.request.source,decision:decision)
+                            try reader.answerOldestPermission(intent.request.source,decision:decision)
                             written = true
                         } catch { written = false }
                         await qualification.completed(intent.request.id,written)

@@ -68,6 +68,9 @@ public struct IslandSpool: Sendable {
         package func answerPermission(_ request: BridgePermissionRequest, decision: BridgePermissionDecision) throws {
             try permissionMailbox().answer(request,decision:decision,owner:owner,lease:lease)
         }
+        package func answerOldestPermission(_ request: BridgePermissionRequest, decision: BridgePermissionDecision) throws {
+            try permissionMailbox().answer(request,decision:decision,owner:owner,lease:lease,oldestOnly:true)
+        }
         private func permissionMailbox() throws -> IslandPermissionMailbox {
             guard let permissionLease, let mailbox else { throw BridgeFailure.unowned }
             let dir = try spool.checkReader(lease)

@@ -89,6 +89,7 @@ package struct IslandPermissionMailbox: Sendable {
     private let path: URL
     private let root, requests, responses: BridgeDirectory
     private let scoped: Bool
+    static let queueLockName = "permission-queue-lock"
 
     package init(directory: URL) throws {
         try self.init(directory:directory,root:BridgeDirectory.anchor(directory,privateMode:true))
@@ -152,11 +153,15 @@ package struct IslandPermissionMailbox: Sendable {
                       kind: BridgePermissionKind = .writeFixture, now: Date = .now, instant: ContinuousClock.Instant = .now) throws -> Pending? {
         guard BridgeEvent.validID(sessionID), (1...120).contains(islandSeconds), hookSeconds > 5 else { return nil }
         try checkNames()
+        let queueLock = try root.lock(Self.queueLockName)
+        defer { withExtendedLifetime(queueLock) {} }
+        try checkNames()
         guard let owner = try liveOwner(at:now) else { return nil }
         let duration = min(islandSeconds,hookSeconds-5)
         let request = BridgePermissionRequest(v:kind.rawValue,id:UUID(),heartbeatOwner:owner,sessionID:sessionID,
                                               issued:now,expires:now.addingTimeInterval(Double(duration)))
         let data = try BridgeJSON.encode(request)
+        try queueLock.check(in:root)
         try requests.put(data,name:request.name)
         return Pending(request:request,deadline:instant + .seconds(duration),encoded:data,endpoint:endpoint)
     }
@@ -209,7 +214,10 @@ package struct IslandPermissionMailbox: Sendable {
         try checkNames()
         try lease.check(in:root)
         guard try liveOwner(at:now) == owner else { return [] }
-        return try requests.names(upTo:128).sorted().compactMap { name in
+        let names = try requests.names(upTo:129)
+        // Never answer using a partial inventory as evidence of the head.
+        guard names.count <= 128 else { throw BridgeFailure.tooLarge }
+        return names.sorted().compactMap { name in
             guard name.hasSuffix(".json"), UUID(uuidString:String(name.dropLast(5))) != nil,
                   let file = try? requests.read(name,limit:4096),
                   let request = try? BridgeJSON.decode(BridgePermissionRequest.self,file.data),
@@ -220,7 +228,13 @@ package struct IslandPermissionMailbox: Sendable {
     }
 
     package func answer(_ request: BridgePermissionRequest, decision: BridgePermissionDecision,
-                        owner: UUID, lease: BridgeDirectory.Lock, now: Date = .now) throws {
+                        owner: UUID, lease: BridgeDirectory.Lock, oldestOnly: Bool = false,
+                        now: Date = .now) throws {
+        try checkNames()
+        // Share the publication lock when acting on a displayed head. A
+        // delayed refresh must not approve while an earlier request is already queued.
+        let queueLock = oldestOnly ? try root.lock(Self.queueLockName) : nil
+        defer { withExtendedLifetime(queueLock) {} }
         try checkNames()
         try lease.check(in:root)
         guard request.heartbeatOwner == owner, request.isCurrent(at:now), try liveOwner(at:now) == owner,
@@ -228,6 +242,13 @@ package struct IslandPermissionMailbox: Sendable {
               try BridgeJSON.decode(BridgePermissionRequest.self,pending.data) == request
         else { throw BridgeFailure.changed }
         guard let kind = request.kind, decision.supports(kind) else { throw BridgeFailure.badConfiguration }
+        if oldestOnly {
+            let head = try list(owner:owner,lease:lease,now:now).min {
+                if $0.issued != $1.issued { return $0.issued < $1.issued }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+            guard head == request else { throw BridgeFailure.changed }
+        }
         let action: PermissionResponse.Action
         var reason: String?, selections: [IslandQuestionFixture.Selection]?, mode: IslandPlanFixture.Mode?
         switch decision {
@@ -244,6 +265,7 @@ package struct IslandPermissionMailbox: Sendable {
         let data = try BridgeJSON.encode(PermissionResponse(v:request.v,requestID:request.id,heartbeatOwner:owner,
                                                             action:action,reason:reason,selections:selections,mode:mode))
         guard data.count <= 4096 else { throw BridgeFailure.tooLarge }
+        try queueLock?.check(in:root)
         try responses.put(data,name:request.name)
     }
 }

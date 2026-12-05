@@ -1436,3 +1436,9 @@ The collapsed qualification count takes priority over Monitor readouts and
 keeps the owned panel discoverable when the Monitor is idle. Clearing or
 releasing the queue drops that signal. This uses the existing signed test
 mailbox and does not add a production request source, hook or permission.
+
+Before the App publishes a decision, the mailbox checks the actual oldest
+request under the same queue lock used for qualification publication. A
+stale presentation cannot answer a later request when an older one enters
+before that write. A contended lock or incomplete inventory fails closed;
+cooperating helper and reader binaries must use the same test protocol.

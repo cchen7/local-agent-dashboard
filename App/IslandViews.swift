@@ -408,8 +408,15 @@ struct IslandSurface: View {
                         await checkResume(card.id)
                     }
                 } else {
-                    Button { controller.open(screenID) } label: { ears().contentShape(Rectangle()) }
-                        .buttonStyle(.plain).accessibilityIdentifier("island.collapsed")
+                    let opener = Button { controller.open(screenID) } label: { ears().contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                    if pendingQualificationCount > 0 {
+                        opener.accessibilityLabel("Pending requests")
+                            .accessibilityValue(Text(verbatim:pendingQualificationCount.formatted()))
+                            .accessibilityIdentifier("island.collapsed")
+                    } else {
+                        opener.accessibilityIdentifier("island.collapsed")
+                    }
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -453,9 +460,7 @@ struct IslandSurface: View {
                     else { Text(controller.model.islandIntegration.state == .connected ? "Connected" : "Observe").foregroundStyle(.secondary) }
                 } else if pendingQualificationCount > 0 {
                     Text(verbatim:pendingQualificationCount.formatted()).lineLimit(1).minimumScaleFactor(0.65)
-                        .accessibilityLabel("Pending requests")
-                        .accessibilityValue(Text(verbatim:pendingQualificationCount.formatted()))
-                        .accessibilityIdentifier("island.approval.queue.collapsedCount")
+                        .accessibilityHidden(true)
                 } else {
                     switch compactEars ? .count : preferences.readout {
                     case .count: Text(verbatim:monitor.live.count.formatted()).lineLimit(1).minimumScaleFactor(0.65)
