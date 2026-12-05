@@ -1432,8 +1432,10 @@ the recorded app, or opens the local project folder in the VS Code family.
 Level 1 is limited to D-I4: select the matching TTY in Terminal or iTerm2;
 in Ghostty 1.3+ probe its scripting interface for each jump and match cwd then
 title. Offer a chooser for multiple matches, remembering the selection for
-that session. Disabled scripting, no match or error → Level 0. Show what was
-focused; ⇧⌘J jumps to the oldest waiting request. No tmux/zellij pane selection
+that session. Disabled scripting, no match or error → Level 0. Briefly show the
+confirmed app without taking focus or intercepting clicks. Include the
+tab and split only for a successful precise selection with known positions.
+⇧⌘J jumps to the oldest waiting request. No tmux/zellij pane selection
 or Alacritty window selection. Never guess a split or broaden Automation access.
 
 **Banners, sound and Settings (ISL-60–65, ISL-70–74).** Pause the Done timer
