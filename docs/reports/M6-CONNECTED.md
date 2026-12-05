@@ -235,6 +235,31 @@ executables were unchanged from the local tests. No release was published.
 The host distribution result does not verify launch or reopen in a
 clean account.
 
+## Native reader suspension and abrupt-exit recovery
+
+The notarized package's exact Developer ID helpers and a signed
+SyntheticQA build for the same runtime source used the same private spool.
+The helper's no-symlink home path and the App's chosen folder were
+verified to address the same directory. The native picker completed
+the initial grant.
+
+- A live reader drained the initial events and showed two Connected
+  cards. After suspending that exact test process, its heartbeat aged
+  past five seconds, but a nonblocking lock probe still found the
+  lease held. The helper queued a valid prompt during suspension.
+- Force-terminating that process released its kernel lock without
+  clearing the stale heartbeat. Three more exact records landed
+  while the App was absent. The bridge did not change the heartbeat.
+- The same App reopened from the saved grant without a new folder
+  selection. It drained the four queued records, showed the surviving
+  and new sessions but not the ended one, and advanced a fresh
+  heartbeat. It reacquired the same lock inode. Normal Quit cleared
+  the new heartbeat, and uninstall restored the fixture configuration.
+
+The lock probe measured kernel ownership without launching a competing
+App instance. This used synthetic sessions; ordinary clean-account
+startup and blocking Respond still require separate evidence.
+
 ## Reproduce
 
 `swift test --package-path Packages/AgentDashKit --filter ADBridgeKitTests`
