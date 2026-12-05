@@ -1600,3 +1600,12 @@ identifies the same live CLI generation and its terminal is the exact
 frontmost process. Missing or stale evidence keeps the sound enabled.
 The decision uses the existing Connected records and foreground snapshot;
 it does not activate a window, answer the request, or defer a muted sound.
+
+## DEV-151 — Keep Dashboard reachable from constrained approvals (ISL-82)
+
+When the Island cannot show its minimum review content, a packaged Write
+replaces its unavailable Allow action with Open Dashboard. A packaged Plan
+replaces its plan choices with Open Dashboard in the same fixed row as
+Answer in terminal and Collapse, leaving room for the summary. Opening
+Dashboard sends no decision; it keeps the request pending. The existing
+Question fallback uses the same recovery route.
