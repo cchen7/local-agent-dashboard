@@ -34,3 +34,16 @@ func islandApprovalQueueMasksLabels() throws {
     #expect(summary.tool?.count == 120)
     #expect(summary.tool?.hasSuffix("…") == true)
 }
+
+@Test("SEC-8: queue labels use the same structured masking as approval details")
+func islandApprovalQueueMasksEncodedHeaders() throws {
+    let request = IslandApprovalQueue.Request(
+        id:UUID(),agent:.codex,project:#"{"Authorization":"Bearer qa-queue-project"}"#,
+        tool:#"{"Name":"Set-Cookie","Value":"qa-queue-tool"}"#,received:Date(),details:.unavailable
+    )
+    let summary = try #require(IslandApprovalQueue([request])).oldest.summary
+    let project = try #require(summary.project)
+    let tool = try #require(summary.tool)
+    #expect(project.contains("Authorization") && project.contains("••••••") && !project.contains("qa-queue-project"))
+    #expect(tool.contains("Set-Cookie") && tool.contains("••••••") && !tool.contains("qa-queue-tool"))
+}

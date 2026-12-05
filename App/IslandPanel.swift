@@ -197,7 +197,8 @@ struct IslandPreferences: Codable, Equatable {
                 : "QUEUED-DETAIL-NOT-SHOWN"
             return IslandApprovalQueue.Request(
                 id:UUID(),agent:n.isMultiple(of:2) ? .codex : .claudeCode,
-                project:"Queue fixture \(n)",tool:"QueueTool\(n)",
+                project:n == 10 ? #"{"Authorization":"Bearer qa-queue-metadata"}"# : "Queue fixture \(n)",
+                tool:"QueueTool\(n)",
                 received:Date(timeIntervalSince1970:Double(n)),
                 details:.command(text,directory:"/example/approval-queue")
             )

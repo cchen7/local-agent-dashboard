@@ -1341,6 +1341,8 @@ The read-only presentation orders a normalized snapshot by receipt
 time, with request ID as a stable tiebreaker. Duplicate IDs make that
 snapshot unavailable. The oldest request owns the detail; the queue
 shows no more than nine waiting summaries and retains the full count.
+Labels use the approval detail credential policy before folding them
+onto one line and clipping.
 The header and footer stay fixed. Less room folds the waiting rows into
 an ear count before replacing the detail with a summary. Verify ten
 requests in SyntheticQA without registering blocking hooks or sending a

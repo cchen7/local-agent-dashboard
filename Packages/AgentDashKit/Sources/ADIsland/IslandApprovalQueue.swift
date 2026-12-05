@@ -26,7 +26,7 @@ public struct IslandApprovalQueue: Sendable {
 
         private static func label(_ raw: String) -> String? {
             guard raw.utf8.count <= 4096 else { return nil }
-            let masked = IndexSecretMasker.text(raw)
+            let masked = IndexSecretMasker.approvalText(raw)
             let singleLine = masked.split(whereSeparator:\.isWhitespace).joined(separator:" ")
             guard !singleLine.isEmpty else { return nil }
             return singleLine.count > 120 ? String(singleLine.prefix(119)) + "…" : singleLine
