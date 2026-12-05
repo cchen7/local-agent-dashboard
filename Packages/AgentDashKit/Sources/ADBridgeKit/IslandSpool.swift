@@ -106,10 +106,12 @@ public struct IslandSpool: Sendable {
         let dir = try root()
         let lease = try dir.lock("reader-lock")
         let owner = UUID()
-        if lane == .respond || lane == .codexShell {
+        if lane == .respond {
             // Created only after explicit App opt-in in the selected private
             // spool. The app produces no requests and touches no agent config.
             for name in ["requests","responses"] { _ = try dir.child(name,create:true,privateMode:true) }
+        } else if lane == .codexShell {
+            _ = try dir.child(IslandPermissionMailbox.codexInboxName,create:true,privateMode:true)
         }
         let permissionLease = try lane.map { try dir.lock(IslandPermissionMailbox.leaseName(owner,lane:$0)) }
         let mailbox = try lane.map { try IslandPermissionMailbox(directory:directory,root:dir,scoped:true,lane:$0) }

@@ -157,6 +157,7 @@ struct IslandWriteDenialEditor: Equatable {
     private let tones = IslandTones()
     private let outsideClicks = IslandOutsideClicks()
     @ObservationIgnored private var lastPresentedQualification: UUID?
+    @ObservationIgnored private var codexNoticeOpenedPanel = false
     @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
     @ObservationIgnored private var approvalSource: IslandPermissionQualification.Request?
     #if AGENTDASH_SYNTHETIC_ONLY
@@ -357,10 +358,18 @@ struct IslandWriteDenialEditor: Equatable {
         }
         let arrival = approval?.id != lastPresentedQualification
         lastPresentedQualification = approval?.id
+        if codexNoticeOpenedPanel && approval == nil {
+            close()
+            return
+        }
         if arrival, let approval, let screen = screens.first {
             let tone: IslandSoundEvent = approval.isQuestion ? .question : approval.isPlan ? .planReady : .approval
             if p.sound, p.volume > 0 { tones.play(tone,prefs:p,imported:model.islandSounds.pack?.audio(for:tone)) }
-            open(Self.number(screen))
+            if !approval.isCodexShellNotice || expanded == nil {
+                open(Self.number(screen), codexNotice:approval.isCodexShellNotice)
+            } else {
+                render()
+            }
             return
         }
         render()
@@ -549,9 +558,14 @@ struct IslandWriteDenialEditor: Equatable {
         let available = min(IslandFit.heightLimit(display:screen.frame,visible:screen.visibleFrame),qaLimit?.height ?? .infinity)
         let monitorWidth = min(planPreview == nil ? 660 : 700,qaLimit?.width ?? .infinity)
         let compact = IslandMonitorLayout.prefersCompact(displayHeight:screen.frame.height,heightBelowEars:available-top)
-        let openHeight = planPreview == nil && approvalPreview == nil && !showsQuestion
-            ? top+IslandMonitorLayout.height(cardCount:max(monitor.live.count,jumpChoices.count),compact:compact)
-            : 460
+        let openHeight: CGFloat
+        if approvalSource?.isCodexShellNotice == true {
+            openHeight = top + 92
+        } else {
+            openHeight = planPreview == nil && approvalPreview == nil && !showsQuestion
+                ? top+IslandMonitorLayout.height(cardCount:max(monitor.live.count,jumpChoices.count),compact:compact)
+                : 460
+        }
         let ideal = CGSize(width: open ? monitorWidth : receipt != nil ? 380 : banner ? 600 : 2*ear+gap,
                            height: open ? min(available,openHeight)
                                         : receipt != nil ? top+30 : banner ? top+124 : top)
@@ -615,7 +629,8 @@ struct IslandWriteDenialEditor: Equatable {
             }
         }
     }
-    func open(_ id: UInt32, keyboard: Bool = false) {
+    func open(_ id: UInt32, keyboard: Bool = false, codexNotice: Bool = false) {
+        codexNoticeOpenedPanel = codexNotice
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
         questionInputUnavailable = false
         planInputUnavailable = false
@@ -632,6 +647,7 @@ struct IslandWriteDenialEditor: Equatable {
         expanded = id; render()
     }
     func close() {
+        codexNoticeOpenedPanel = false
         qualificationPresentation = nil
         fullPlanReview = nil
         if let responseEditor { finishResponseText(on:responseEditor.screen) }

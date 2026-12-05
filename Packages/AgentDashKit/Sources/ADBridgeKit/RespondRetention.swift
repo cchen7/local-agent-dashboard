@@ -8,8 +8,10 @@ import Synchronization
 final class RespondRetention: Sendable {
     enum Area: String, CaseIterable, Sendable {
         case requests, responses, invocations = "respond-invocations"
+        case codexNotices = "codex-notices"
 
         func ownsName(_ name: String) -> Bool {
+            if self == .codexNotices { return name == IslandPermissionMailbox.codexNoticeName }
             let suffix = self == .invocations && name.hasSuffix(".settings.json") ? ".settings.json" : ".json"
             guard name.hasSuffix(suffix), let id = UUID(uuidString:String(name.dropLast(suffix.count))) else { return false }
             return name == id.uuidString + suffix
@@ -30,6 +32,7 @@ final class RespondRetention: Sendable {
             switch self {
             case .requests, .responses: BridgePermissionKind.maximumRecordBytes
             case .invocations: original.hasSuffix(".settings.json") ? Self.settingsLimit : 4096
+            case .codexNotices: 4096
             }
         }
 
@@ -39,6 +42,7 @@ final class RespondRetention: Sendable {
             switch self {
             case .requests: IslandPermissionMailbox.recognizesRetention(data,name:name,reply:false)
             case .responses: IslandPermissionMailbox.recognizesRetention(data,name:name,reply:true)
+            case .codexNotices: IslandPermissionMailbox.recognizesCodexNotice(data,name:name)
             case .invocations:
                 RespondInvocationStore.recognizesRetention(data,name:name)
                     || CodexShellInvocationStore.recognizesRetention(data,name:name)
@@ -112,18 +116,28 @@ final class RespondRetention: Sendable {
         else { throw BridgeFailure.io }
     }
 
+    static func owns(_ file: BridgeDirectory.File, name: String, area: Area, parent: BridgeSpoolIdentity) -> Bool {
+        ownedMark(file,name:name,area:area,parent:parent) != nil
+    }
+
+    private static func ownedMark(_ file: BridgeDirectory.File, name: String, area: Area,
+                                  parent: BridgeSpoolIdentity) -> Mark? {
+        guard let bytes = file.retention, let mark = try? BridgeJSON.decode(Mark.self,bytes), mark.clock.tick > 0
+        else { return nil }
+        let origin = Origin(area:area.rawValue,name:name,directory:parent,file:file.identity,
+                            clock:mark.clock,launcher:mark.launcher)
+        guard (try? digest(origin,data:file.data)) == mark.digest,
+              area.recognizes(file.data,name:name) else { return nil }
+        return mark
+    }
+
     private static func expired(_ file: BridgeDirectory.File, name: String, area: Area,
                                 parent: BridgeSpoolIdentity, now: Date, clock: Clock) -> Bool {
         guard now.timeIntervalSince(file.modified) > age,
               now.timeIntervalSince1970 - (Double(file.identity.born) + Double(file.identity.nanos)/1e9) > age,
-              let bytes = file.retention, let mark = try? BridgeJSON.decode(Mark.self,bytes),
-              mark.clock.tick > 0,
+              let mark = ownedMark(file,name:name,area:area,parent:parent),
               mark.clock.boot != clock.boot || (clock.tick > mark.clock.tick && clock.tick - mark.clock.tick > ageInTicks)
         else { return false }
-        let origin = Origin(area:area.rawValue,name:name,directory:parent,file:file.identity,
-                            clock:mark.clock,launcher:mark.launcher)
-        guard (try? digest(origin,data:file.data)) == mark.digest,
-              area.recognizes(file.data,name:name) else { return false }
         if let launcher = mark.launcher {
             // The CLI can retain its --settings path after its permit expires.
             // If identity is hidden and the PID exists, leave the file alone.

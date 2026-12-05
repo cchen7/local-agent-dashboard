@@ -65,7 +65,7 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
             && (kind == .respondWrite ? writePreview?.valid == true : writePreview == nil)
             && (kind == .respondQuestion ? questionPreview?.valid == true : questionPreview == nil)
             && (kind == .respondPlan ? planPreview?.valid == true : planPreview == nil)
-            && (kind != .codexShellNotice || sourceProcess?.valid == true)
+            && (kind != .codexShellNotice || (sourceProcess?.valid == true && expires.timeIntervalSince(issued) <= 6))
     }
 
     fileprivate func maySendDecision(_ decision: BridgePermissionDecision) -> Bool {
@@ -151,10 +151,13 @@ private struct PermissionResponse: Codable {
 package struct IslandPermissionMailbox: Sendable {
     private let endpoint = UUID()
     private let path: URL
-    private let root, requests, responses: BridgeDirectory
+    private let root, requests: BridgeDirectory
+    private let responses: BridgeDirectory?
     private let scoped: Bool
     private let lane: BridgePermissionLane
     static let queueLockName = "permission-queue-lock"
+    static let codexNoticeName = "notice.json"
+    static let codexInboxName = "codex-notices"
 
     package init(directory: URL, lane: BridgePermissionLane = .fixture) throws {
         try self.init(directory:directory,root:BridgeDirectory.anchor(directory,privateMode:true),lane:lane)
@@ -165,8 +168,8 @@ package struct IslandPermissionMailbox: Sendable {
         self.root = root
         self.scoped = scoped
         self.lane = lane
-        requests = try root.child("requests",privateMode:true)
-        responses = try root.child("responses",privateMode:true)
+        requests = try root.child(lane == .codexShell ? Self.codexInboxName : "requests",privateMode:true)
+        responses = lane == .codexShell ? nil : try root.child("responses",privateMode:true)
     }
 
     static func recognizesRetention(_ data: Data, name: String, reply: Bool) -> Bool {
@@ -177,8 +180,16 @@ package struct IslandPermissionMailbox: Sendable {
             return response.requestID.uuidString + ".json" == name && response.decision(in:kind) != nil
         }
         guard let request = try? BridgeJSON.decode(BridgePermissionRequest.self,data),
-              let kind = request.kind, kind.isRespond, data.count <= kind.recordLimit else { return false }
+              let kind = request.kind, kind.isRespond, kind != .codexShellNotice,
+              data.count <= kind.recordLimit else { return false }
         return request.valid && request.name == name
+    }
+
+    static func recognizesCodexNotice(_ data: Data, name: String) -> Bool {
+        guard name == codexNoticeName, data.count <= BridgePermissionKind.codexShellNotice.recordLimit,
+              let notice = try? BridgeJSON.decode(BridgePermissionRequest.self,data)
+        else { return false }
+        return notice.kind == .codexShellNotice && notice.valid
     }
 
     /// Keep a private monotonic deadline; wall-clock metadata is only
@@ -210,8 +221,8 @@ package struct IslandPermissionMailbox: Sendable {
             guard try BridgeDirectory.anchor(path,privateMode:true).identity() == root.identity()
             else { throw BridgeFailure.changed }
         }
-        try root.checkPrivateChild("requests",held:requests)
-        try root.checkPrivateChild("responses",held:responses)
+        try root.checkPrivateChild(lane == .codexShell ? Self.codexInboxName : "requests",held:requests)
+        if let responses { try root.checkPrivateChild("responses",held:responses) }
     }
 
     private func liveOwner(at now: Date) throws -> UUID? {
@@ -266,7 +277,19 @@ package struct IslandPermissionMailbox: Sendable {
         let data = try BridgeJSON.encode(request)
         guard data.count <= kind.recordLimit else { throw BridgeFailure.tooLarge }
         try queueLock.check(in:root)
-        try requests.put(data,name:request.name,retention:kind.isRespond ? .init(.requests) : nil)
+        if lane == .codexShell {
+            // Independent, one-record mailbox. Old notices can neither
+            // grow the Claude inventory nor keep a later reader from listing.
+            let name = Self.codexNoticeName
+            let prior = try requests.read(name,limit:kind.recordLimit,readRetention:true)
+            if let prior {
+                guard RespondRetention.owns(prior,name:name,area:.codexNotices,parent:try requests.identity())
+                else { return nil }
+            }
+            try requests.put(data,name:name,existing:prior,retention:.init(.codexNotices))
+        } else {
+            try requests.put(data,name:request.name,retention:kind.isRespond ? .init(.requests) : nil)
+        }
         return Pending(request:request,deadline:deadline,encoded:data,endpoint:endpoint)
     }
 
@@ -282,7 +305,7 @@ package struct IslandPermissionMailbox: Sendable {
 
     private func next(_ pending: Pending, now: Date, instant: ContinuousClock.Instant) throws -> Poll {
         let request = pending.request
-        guard instant < pending.deadline, let kind = request.kind else { return .released }
+        guard instant < pending.deadline, let kind = request.kind, let responses else { return .released }
         try checkNames()
         guard try liveOwner(at:now) == request.heartbeatOwner,
               try requests.read(request.name,limit:kind.recordLimit)?.data == pending.encoded
@@ -305,7 +328,7 @@ package struct IslandPermissionMailbox: Sendable {
 
     /// Recheck the same reviewed request after building the final decision.
     package func isCurrent(_ pending: Pending) throws -> Bool {
-        guard pending.endpoint == endpoint, let kind = pending.request.kind else { return false }
+        guard lane != .codexShell, pending.endpoint == endpoint, let kind = pending.request.kind else { return false }
         try checkNames()
         let request = pending.request
         return try liveOwner(at:.now) == request.heartbeatOwner
@@ -316,6 +339,7 @@ package struct IslandPermissionMailbox: Sendable {
         guard pending.endpoint == endpoint else { throw BridgeFailure.changed }
         try pending.finished.withLock { finished in
             finished = true
+            if lane == .codexShell { return }
             let request = pending.request
             try checkNames()
             if let file = try requests.read(request.name,limit:pending.encoded.count), file.data == pending.encoded {
@@ -328,6 +352,14 @@ package struct IslandPermissionMailbox: Sendable {
         try checkNames()
         try lease.check(in:root)
         guard try liveOwner(at:now) == owner else { return [] }
+        if lane == .codexShell {
+            let name = Self.codexNoticeName
+            guard let file = try requests.read(name,limit:BridgePermissionKind.codexShellNotice.recordLimit,readRetention:true),
+                  RespondRetention.owns(file,name:name,area:.codexNotices,parent:try requests.identity()),
+                  let notice = try? BridgeJSON.decode(BridgePermissionRequest.self,file.data),
+                  notice.heartbeatOwner == owner, notice.isCurrent(at:now) else { return [] }
+            return [notice]
+        }
         let names = try requests.names(upTo:129)
         // Never answer using a partial inventory as evidence of the head.
         guard names.count <= 128 else { throw BridgeFailure.tooLarge }
@@ -345,6 +377,7 @@ package struct IslandPermissionMailbox: Sendable {
     package func answer(_ request: BridgePermissionRequest, decision: BridgePermissionDecision,
                         owner: UUID, lease: BridgeDirectory.Lock, oldestOnly: Bool = false,
                         now: Date = .now) throws {
+        guard let responses else { throw BridgeFailure.badConfiguration }
         try checkNames()
         // Share the publication lock when acting on a displayed head. A
         // delayed refresh must not approve while an earlier request is already queued.
