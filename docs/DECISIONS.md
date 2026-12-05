@@ -1276,3 +1276,12 @@ of an existing window did not move it out of an already joined native
 full-screen Space in the signed probe. Neither the global foreground
 presentation flags nor another app's window bounds establish per-display
 full screen. No new permission or observation of other apps is needed.
+
+## DEV-126 — Keep journal backlog off the notification path (BR-2)
+
+Write the private recovery record and queue entry before best-effort
+compaction. Each non-blocking helper inspects at most 16 directory entries
+for superseded records, without waiting for an App reader. Drop entries
+only when the retained status or lifecycle boundaries in that batch already
+supersede them. Recovery still checks the entire journal; later callbacks
+continue compaction and the 24-hour pruning policy is unchanged.

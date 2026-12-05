@@ -8,6 +8,7 @@ public struct BridgeSpoolIdentity: Codable, Equatable, Sendable {
 }
 
 public struct IslandSpool: Sendable {
+    private static let journalCleanupBatch = 16
     private final class Unconsumable: Sendable {
         let items = Mutex<[String:String]>([:])
     }
@@ -126,13 +127,15 @@ public struct IslandSpool: Sendable {
         guard input.valid else { throw BridgeFailure.badConfiguration }
         let sessions = try area("sessions"), events = try area("events"), name = Self.sessionName(input)
         let journal = try sessions.child(name,create:true,privateMode:true)
-        // Distinct atomic publications cannot overwrite one another. Compact
-        // only older committed records, keeping the newest lifecycle boundary
-        // (start/end) for terminal hints as well as the newest status.
-        let filename = Self.eventName(input)
-        try journal.put(BridgeJSON.encode(input),name:filename)
-        let history = try checkpoints(journal, session:name)
-        try events.put(BridgeJSON.encode(input),name:filename)
+        // Distinct atomic publications cannot overwrite one another. Write
+        // the recovery copy first, but never make publication wait for cleanup.
+        let filename = Self.eventName(input), data = try BridgeJSON.encode(input)
+        try journal.put(data,name:filename)
+        try events.put(data,name:filename)
+        // A record excluded by retention in this batch cannot be retained
+        // in the full journal: enough newer statuses, boundaries or tied
+        // starts were already seen. Recovery still scans the full journal.
+        guard let history = try? checkpoints(journal, session:name, upTo:Self.journalCleanupBatch) else { return }
         let retained = Set(Self.retained(history).map(\.name))
         for r in history where !retained.contains(r.name) {
             try? journal.remove(r.name,previous:r.file)
@@ -162,8 +165,8 @@ public struct IslandSpool: Sendable {
         if order(l) != order(r) { return order(l) < order(r) }
         return l.id.uuidString < r.id.uuidString
     }
-    private func checkpoints(_ dir: BridgeDirectory, session: String) throws -> [Checkpoint] {
-        try dir.names().filter(Self.eventFilename).compactMap { name in
+    private func checkpoints(_ dir: BridgeDirectory, session: String, upTo limit: Int = .max) throws -> [Checkpoint] {
+        try dir.names(upTo:limit).filter(Self.eventFilename).compactMap { name in
             guard let f = try? dir.read(name), let e = try? BridgeJSON.decode(BridgeEvent.self,f.data),
                   e.valid, Self.sessionName(e) == session, e.id.uuidString == name.dropFirst(17).dropLast(5) else { return nil }
             return Checkpoint(name:name,file:f,event:e)
