@@ -65,13 +65,13 @@ struct IslandSettingsPane: View {
                 Button("Disconnect folder") { bridge.disconnect() }.accessibilityIdentifier("island.bridge.disconnect")
             }
         }
-        if bridge.state == .connected, let directory = bridge.directory {
+        if bridge.state == .connected, let folder = bridge.connectedFolder {
             LabeledContent("Connected hook folder") {
-                Text(verbatim:directory.path(percentEncoded:false))
+                Text(verbatim:folder.url.path(percentEncoded:false))
                     .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                     .accessibilityIdentifier("island.bridge.directory")
             }
-            Button("Show Hook Folder in Finder") { bridge.revealHookFolder(directory) }
+            Button("Show Hook Folder in Finder") { bridge.revealHookFolder(folder) }
                 .accessibilityIdentifier("island.bridge.reveal")
         }
         if bridge.selectionFailed { Text("Choose the private island folder created by the installer.").foregroundStyle(.secondary) }

@@ -7,6 +7,10 @@ import Observation
 
 @MainActor @Observable final class IslandIntegration {
     enum State { case observe, connecting, connected, unavailable }
+    struct ConnectedFolder: Equatable, Sendable {
+        let url: URL
+        fileprivate let generation: Int
+    }
     private(set) var state = State.observe
     private(set) var selectionFailed = false
     private(set) var hasSelection = false
@@ -17,7 +21,7 @@ import Observation
     private(set) var installerReport: Date?
     private(set) var rejected = 0
     private(set) var unknownVersion = 0
-    private(set) var directory: URL?
+    private(set) var connectedFolder: ConnectedFolder?
     @ObservationIgnored var changed: (() -> Void)?
     private struct Grant: Codable { let bookmark: Data; let identity: BridgeSpoolIdentity }
     @ObservationIgnored private var grant: Grant?
@@ -72,12 +76,15 @@ import Observation
         grant = nil; hasSelection = false; selectionFailed = false; restart()
     }
 
-    func revealHookFolder(_ shownDirectory: URL) {
-        guard active, !shuttingDown, state == .connected, directory == shownDirectory,
+    func revealHookFolder(_ shownFolder: ConnectedFolder) {
+        // The same name can be disconnected and explicitly reauthorized.
+        // A button rendered for the old grant cannot use the new one.
+        guard active, !shuttingDown, state == .connected, connectedFolder == shownFolder,
+              generation == shownFolder.generation,
               let grant, let host else { return }
         do {
             let root = try Self.resolveBookmark(grant.bookmark)
-            guard root.standardizedFileURL == shownDirectory.standardizedFileURL,
+            guard root.standardizedFileURL == shownFolder.url.standardizedFileURL,
                   root.startAccessingSecurityScopedResource() else { throw BridgeFailure.changed }
             defer { root.stopAccessingSecurityScopedResource() }
             let spool = try IslandSpool(selectedDirectory:root,hostHome:host,identity:grant.identity)
@@ -109,7 +116,7 @@ import Observation
         clear(.observe)
     }
     private func clear(_ next: State) {
-        state = next; directory = nil; connections = .init(); statuses = [:]; registrations = [:]
+        state = next; connectedFolder = nil; connections = .init(); statuses = [:]; registrations = [:]
         lastEvent = nil; installerReport = nil; rejected = 0; unknownVersion = 0; changed?()
     }
     private func restart() {
@@ -120,7 +127,7 @@ import Observation
         state = .connecting
         let receive: @MainActor @Sendable (URL, IslandBridgeUpdate) -> Void = { [weak self] url, update in
             guard let self,self.generation == stamp else { return }
-            self.state = .connected; self.directory = url
+            self.state = .connected; self.connectedFolder = .init(url:url,generation:stamp)
             self.connections = update.connections; self.lastEvent = update.lastEvent
             self.installerReport = update.status.updatedAt
             self.statuses = Dictionary(uniqueKeysWithValues:update.status.agents.map { ($0.agent,$0.state) })
