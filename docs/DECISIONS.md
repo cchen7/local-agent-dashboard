@@ -1386,3 +1386,21 @@ channel. The reader pins its mailbox directories for the lifetime of the
 grant. Collapsing the non-activating panel does not answer. The fixture
 discloses only its fixed test Write and leaves production enrollment and
 other tools or client surfaces out of this lane.
+
+## DEV-135 — Qualify explicit question submission separately from Write (ISL-30–31)
+
+The signed SyntheticQA panel can review the fixed three-step questionnaire.
+Choice edits, preparing the review and collapsing the panel do not respond.
+Send requires the same visible presentation, pending request and reviewed
+answers. Answer in terminal releases the hook without submitting a choice.
+Replacing the request drops the draft; closing and reopening the same request
+keeps it, with a new presentation identity. No desktop key becomes a Send
+shortcut through this fixture.
+
+The test mailbox keeps the original Write request version and adds a distinct
+question version, which an older reader rejects. It rejects the wrong decision
+kind, partial choices and unrecognized option positions. The test hook compares
+the entire known input and resolves positions against its original question
+order; only the fixed Other text can cross the test spool. Nothing enrolls this
+hook from the ordinary App or the installer, and real question text does not
+enter this qualification path.

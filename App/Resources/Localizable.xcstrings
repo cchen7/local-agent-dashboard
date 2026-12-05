@@ -919,6 +919,57 @@
         }
       }
     },
+    "Test question": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test question"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测试问卷"
+          }
+        }
+      }
+    },
+    "Send answers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send answers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送答案"
+          }
+        }
+      }
+    },
+    "Only the fixed test answer can be sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the fixed test answer can be sent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只能发送预设的测试答案。"
+          }
+        }
+      }
+    },
     "Question preview": {
       "extractionState": "manual",
       "localizations": {

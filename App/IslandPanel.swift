@@ -157,6 +157,7 @@ struct IslandQualificationPresentation: Equatable {
     @ObservationIgnored private var reportedInitialSnapshot = false
     @ObservationIgnored private var lastPresentedQualification: UUID?
     @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
+    @ObservationIgnored private var questionSource: IslandPermissionQualification.Request?
     private(set) var questionDraft = IslandPanelController.qaQuestion
     private(set) var questionEditor: UInt32?
     @ObservationIgnored private weak var questionPriorWindow: NSWindow?
@@ -245,11 +246,9 @@ struct IslandQualificationPresentation: Equatable {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged(_:)),
                 name: NSWorkspace.didActivateApplicationNotification, object: nil)
         #if AGENTDASH_SYNTHETIC_ONLY
-        if questionDraft != nil {
-            questionKeyMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
-                if self?.handleQuestionKey(event) == true { return nil }
-                return event
-            }
+        questionKeyMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
+            if self?.handleQuestionKey(event) == true { return nil }
+            return event
         }
         #endif
         configure()
@@ -319,6 +318,16 @@ struct IslandQualificationPresentation: Equatable {
         // A collapsed request remains pending. Subsequent refreshes of its
         // same UUID do not reopen it or play its arrival sound again.
         let approval = next == nil ? nil : integration.qualificationApprovals.first
+        if questionSource != approval {
+            if let questionEditor { finishQuestionText(on:questionEditor) }
+            questionKeyboardWindow = nil
+            questionSource = approval
+            if let approval {
+                questionDraft = approval.isQuestionFixture ? IslandPermissionQualification.questionDraft : nil
+            } else {
+                questionDraft = Self.qaQuestion
+            }
+        }
         let arrival = approval?.id != lastPresentedQualification
         lastPresentedQualification = approval?.id
         if arrival, approval != nil, let screen = screens.first {
@@ -482,7 +491,7 @@ struct IslandQualificationPresentation: Equatable {
         planPreview = open && !showsQuestion ? Self.qaPlan : nil
         let showApproval = open && planPreview == nil && !showsQuestion
         approvalQueue = showApproval ? Self.qaApprovalQueue : nil
-        if showApproval && !model.islandIntegration.qualificationApprovals.isEmpty {
+        if showApproval && model.islandIntegration.qualificationApprovals.first?.isQuestionFixture == false {
             // This qualification protocol accepts exactly the fixture Write.
             // Do not infer this description for a live or arbitrary tool.
             approvalPreview = .command("Write synthetic-exp-marker.txt",directory:"Disposable test workspace")
@@ -607,12 +616,36 @@ struct IslandQualificationPresentation: Equatable {
         return next
     }
 
-    func answerQualification(_ presented: IslandQualificationPresentation, _ choice: IslandPermissionQualification.Choice) {
+    private func isCurrentQualification(_ presented: IslandQualificationPresentation) -> Bool {
         guard qualificationPresentation == presented, expanded == presented.screen,
               model.islandPreferences.enabled, !model.changingPrivacy, !model.clearingIndex,
+              model.islandIntegration.qualificationApprovals.first == presented.request,
+              presented.request.expires > .now,
               let panel = panels[presented.screen], panel.isVisible, panel.isOnActiveSpace
-        else { return }
+        else { return false }
+        return true
+    }
+
+    func answerQualification(_ presented: IslandQualificationPresentation, _ choice: IslandPermissionQualification.Choice) {
+        guard isCurrentQualification(presented) else { return }
         model.islandIntegration.answerQualification(presented.request,choice)
+    }
+
+    func isCurrentQuestionView(_ presented: IslandQualificationPresentation?) -> Bool {
+        guard let presented else { return questionSource == nil }
+        return presented.request.isQuestionFixture && questionSource == presented.request && isCurrentQualification(presented)
+    }
+
+    func sendQuestion(_ presented: IslandQualificationPresentation, draft: IslandQuestionDraft) {
+        guard isCurrentQuestionView(presented), questionEditor == nil, questionDraft == draft,
+              IslandPermissionQualification.canSend(draft) else { return }
+        answerQualification(presented,.answerQuestion(draft))
+    }
+
+    func releaseQuestion(_ presented: IslandQualificationPresentation) {
+        guard isCurrentQuestionView(presented) else { return }
+        answerQualification(presented,.release)
+        close()
     }
 
     func beginQuestionText(on id: UInt32) {

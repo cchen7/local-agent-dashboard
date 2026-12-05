@@ -163,3 +163,46 @@ func permissionMailboxCannotReviveADiscardedRequest() throws {
     #expect(try f.responseDir().read(name) != nil)
     withExtendedLifetime(reader) {}
 }
+
+@Test("BR-3: question replies cannot authorize Write or contain a partial draft")
+func permissionMailboxKeepsQuestionAndWriteSeparate() throws {
+    let fixture = try PermissionFixture(); defer { fixture.cleanup() }
+    let reader = try fixture.readerSpool.acquirePermissionReader()
+    let question = try #require(try fixture.box.open(sessionID:"question",islandSeconds:30,hookSeconds:35,kind:.questionFixture))
+    let write = try #require(try fixture.box.open(sessionID:"write",islandSeconds:30,hookSeconds:35))
+    let selections: [IslandQuestionFixture.Selection] = [.init(optionIndexes:[1]), .init(optionIndexes:[0,1]),
+                                                         .init(optionIndexes:[],other:IslandQuestionFixture.other)]
+    let listed = try reader.pendingPermissions()
+    #expect(listed.count == 2)
+    let questionRequest = try #require(listed.first { $0.id == question.request.id })
+    let writeRequest = try #require(listed.first { $0.id == write.request.id })
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerPermission(questionRequest,decision:.allowOnce) }
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerPermission(writeRequest,decision:.answerQuestion(selections)) }
+    #expect(throws: BridgeFailure.badConfiguration) {
+        try reader.answerPermission(questionRequest,decision:.answerQuestion(Array(selections.dropLast())))
+    }
+    #expect(fixture.box.poll(question) == .waiting)
+    #expect(fixture.box.poll(write) == .waiting)
+    try reader.answerPermission(questionRequest,decision:.answerQuestion(selections))
+    #expect(fixture.box.poll(question) == .decided(.answerQuestion(selections)))
+    #expect(fixture.box.poll(question) == .released)
+    #expect(fixture.box.poll(write) == .waiting)
+}
+
+@Test("BR-3: a forged Write allow copied onto a question still releases")
+func permissionMailboxRejectsAReplyOfTheWrongKind() throws {
+    let fixture = try PermissionFixture(); defer { fixture.cleanup() }
+    let reader = try fixture.readerSpool.acquirePermissionReader()
+    let question = try #require(try fixture.box.open(sessionID:"question",islandSeconds:30,hookSeconds:35,kind:.questionFixture))
+    let write = try #require(try fixture.box.open(sessionID:"write",islandSeconds:30,hookSeconds:35))
+    let writeRequest = try #require(try reader.pendingPermissions().first { $0.id == write.request.id })
+    try reader.answerPermission(writeRequest,decision:.allowOnce)
+    let replies = try fixture.responseDir()
+    let old = try #require(try replies.read(write.request.id.uuidString + ".json"))
+    var forged = try #require(try JSONSerialization.jsonObject(with:old.data) as? [String:Any])
+    forged["v"] = question.request.v
+    forged["requestID"] = question.request.id.uuidString
+    try replies.put(JSONSerialization.data(withJSONObject:forged),name:question.request.id.uuidString + ".json")
+    #expect(fixture.box.poll(question) == .released)
+    #expect(fixture.box.poll(write) == .decided(.allowOnce))
+}
