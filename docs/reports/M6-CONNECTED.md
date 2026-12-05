@@ -164,6 +164,38 @@ in a non-aliased directory. No real agent was invoked, and the ordinary App
 was not launched. This is separate from notarization, Gatekeeper assessment,
 and running the full App in a clean macOS account.
 
+## Packaged bridge timing (BR-2, BR-4, NFR-I3)
+
+The Developer ID package built from `75cded72f4201f69928409da5c1341d563b5c66f`
+passed BR-1 and was used unchanged in three independent disposable homes
+on macOS 27.2.1. Each run installed the fixture hooks, then invoked the
+packaged bridge through the installed link for 384 sequential callbacks
+and 192 callbacks across four workers. Each cohort covered start, prompt
+and end for both supported agents. The offline sandbox was already
+inherited. The monotonic timer covered process launch, exit and result
+collection from the parent, with no App reader or new sandbox process
+per event.
+
+| Run | Sequential p95 / max | Sequential above 50 ms | Four-worker p95 / max |
+|---|---:|---:|---:|
+| Initial | 13.42 / 157.09 ms | 2 of 384 | 9.59 / 10.86 ms |
+| Instrumented repeat | 9.33 / 17.94 ms | 0 of 384 | 10.08 / 14.50 ms |
+| Original method repeated | 9.29 / 24.27 ms | 0 of 384 | 10.02 / 11.27 ms |
+
+All 1,728 valid calls exited silently and produced exactly their expected
+private records. Malformed, oversized, unregistered, wrong-registration
+and Grok-inherited inputs wrote no records. A valid payload with stdin
+held open returned silently without a record; the parent's measured wait
+was under 48 ms in all three runs. Each run restored the synthetic
+configuration on uninstall.
+
+The original sequential run exceeded 50 ms at 67.61 ms and 157.09 ms.
+Neither overrun recurred. The instrumented repeat measured 5.79 ms p95
+child CPU in the sequential cohort, but it does not explain the earlier
+outliers, which were not instrumented. The initial result remains a
+failure of the observed 50 ms bound. This evidence does not measure live
+client wait time, App display latency or any blocking Respond hook.
+
 ## Reproduce
 
 `swift test --package-path Packages/AgentDashKit --filter ADBridgeKitTests`

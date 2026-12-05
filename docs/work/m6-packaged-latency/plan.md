@@ -6,7 +6,7 @@ Time the unchanged Developer ID bridge through its installed link using a
 non-aliased disposable home. Measure all six lifecycle callbacks sequentially
 and in a four-worker burst with the offline sandbox already inherited.
 Verify silent exit, the exact private records and a complete uninstall.
-Exercise malformed, oversized, unregistered, stale registration,
+Exercise malformed, oversized, unregistered, wrong registration,
 Grok-inherited and no-EOF synthetic calls without touching agent profiles.
 
 Retain all runs and any samples over 50 ms. An instrumented repeat may
