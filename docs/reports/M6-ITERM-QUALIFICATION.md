@@ -20,9 +20,22 @@ shell text, contents or history.
 | Same tab, different splits | Selecting each of two distinct sessions in one tab made its stable ID and TTY current in turn. |
 | Removed session | After a fixture session closed, its old ID remained invalid after opening another tab. The replacement did not reuse the TTY in this run; no selection was dispatched to the stale ID. |
 
+## Native tab reorder
+
+A separate two-tab fixture used a tab selector whose current session had
+the exact target ID, rather than saving a tab ordinal. The QA host read
+back the matching ID and TTY before moving the tabs. The native **Move Tab
+Left** action then swapped their positions. The test read both positions
+back to verify that the swap really happened.
+
+Dispatching the same session-ID selector after the move made the original
+target ID and TTY current in the window. No ordinal was used for that
+selection. This is one actual reorder on the same isolated iTerm2 build
+and does not qualify every reorder, cross-window move or disappearance.
+
 This qualifies native selection and readback inside the tested iTerm2
 fixture. It does not qualify the ordinary App, foreground handoff,
-physical reordering, TTY reuse, or denied and revoked consent. With the
+TTY reuse, or denied and revoked consent. With the
 restoration server enabled, the isolated launch did not advance to a
 testable session. Keep application-level activation as the product
 behavior until the remaining signed-App gates pass.
