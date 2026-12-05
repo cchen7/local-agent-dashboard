@@ -14,3 +14,10 @@ Begin with one synthetic `AskUserQuestion`. Keep plan exits, real providers,
 personal settings, ordinary App integration and production Respond out of
 scope. Preserve first failures and the exact binary identity. Record results
 and unresolved boundaries before asking for independent exact-head review.
+
+## Evidence
+
+[The pinned CLI report](../../reports/M6-CLAUDE-QUESTION-WIRE.md) records the
+native comparison, matching results in the local transcript and provider
+request, empty output, real timeout, and the explicit ask-rule negative
+control. It identifies each boundary this test does not qualify.
