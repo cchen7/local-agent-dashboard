@@ -1438,7 +1438,9 @@ or Alacritty window selection. Never guess a split or broaden Automation access.
 
 **Banners, sound and Settings (ISL-60–65, ISL-70–74).** Pause the Done timer
 on hover. Show turn summary, changed lines, tokens/cost and a masked last reply
-(≤300 characters) when known. On failure show the error and Jump / Copy resume
+(≤300 characters) when known. On Done, show the recorded terminal and an
+app-level Jump if that turn still has a trusted Connected target; otherwise
+keep Open in Dashboard. On failure show the error and Jump / Copy resume
 command where supported. Synthesize the built-in sounds locally (≤1.5 s);
 offer per-event toggles, volume/mute and default suppression when that terminal
 is frontmost. Use a local needs-you notification if the island is hidden.

@@ -229,6 +229,8 @@ struct IslandSurface: View {
                     }
                     footer.frame(height:IslandMonitorLayout.footer)
                 } else if banner, let card = monitor.banner {
+                    let target = controller.bannerJump(on:screenID)
+                    let doneTerminal = card.status == .failed ? nil : target?.terminal.bundleID
                     ears.frame(height:top)
                     VStack(alignment:.leading,spacing:5) {
                         HStack {
@@ -238,7 +240,14 @@ struct IslandSurface: View {
                             Spacer()
                             Text(card.status == .failed ? "Failed" : "Done").font(.caption)
                         }
-                        if let project = card.project { Text(verbatim:project).font(.caption2).foregroundStyle(.secondary) }
+                        if card.project != nil || doneTerminal != nil {
+                            HStack(spacing:6) {
+                                if let project = card.project { Text(verbatim:project).truncationMode(.middle) }
+                                if let doneTerminal {
+                                    Text(verbatim:IslandIntegration.terminalName(doneTerminal)).fixedSize(horizontal:true,vertical:false)
+                                }
+                            }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
                         if let evidence = turn, evidence.card == card {
                             let turn = evidence.readout
                             HStack(spacing:6) {
@@ -256,10 +265,10 @@ struct IslandSurface: View {
                         }
                         HStack {
                             Button("Open in Dashboard") { controller.dashboard(card.id) }
-                            if let target = controller.failureJump(on:screenID) {
-                                Button("Jump to Terminal") { controller.jumpFromFailure(target,on:screenID) }
+                            if let target {
+                                Button("Jump to Terminal") { controller.jumpFromBanner(target,on:screenID) }
                                     .accessibilityIdentifier("island.banner.jump")
-                                if controller.unavailableFailureJump == target.id {
+                                if controller.unavailableBannerJump == target.id {
                                     Text("Terminal unavailable").lineLimit(1).foregroundStyle(.secondary)
                                         .accessibilityIdentifier("island.banner.terminalUnavailable")
                                 }

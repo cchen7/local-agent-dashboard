@@ -1236,3 +1236,11 @@ no source path or bookmark. Pin each storage directory without following
 symlinks before opening or replacing the leaf. Use the existing folder
 picker and sandbox entitlements. Missing clips and a failed playback fall
 back to built-in sounds under the same sound preferences.
+
+## DEV-122 — Share terminal proof between Done and Failed banners (ISL-60)
+
+The confirmed Done banner uses the same earlier-start and current-scope
+checks as Failed. Changing from waiting for reply to completed for the same
+confirmed turn retains the target. A later prompt, different lifecycle, end
+or privacy decision invalidates it. The Done timer and its hover pause
+remain independent of app activation.
