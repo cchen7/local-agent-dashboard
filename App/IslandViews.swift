@@ -36,6 +36,17 @@ struct IslandSettingsPane: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("island.settings.sharingHelp")
             }
+            if model.islandJump.offersPreciseGhostty {
+                Section("Terminal jump") {
+                    Toggle("Choose Ghostty tabs and splits",isOn:.init(
+                        get:{ model.islandPreferences.preciseGhosttyJump == true },
+                        set:{ enabled in model.updateIsland { $0.preciseGhosttyJump = enabled } }))
+                        .accessibilityIdentifier("island.settings.preciseGhostty")
+                    Text("If a tab or split cannot be verified, the Island only activates the running Ghostty app.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section("Island sounds") {
                 Toggle("Play island sounds",isOn:binding(\.sound))
                 Toggle("Session started",isOn:binding(\.startSound))
@@ -122,9 +133,19 @@ struct IslandSurface: View {
             VStack(spacing:0) {
                 if open {
                     ears.foregroundStyle(.white).frame(height:top)
-                    filters.padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
+                    if controller.jumpChoices.isEmpty {
+                        filters.padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
+                    } else {
+                        jumpChooserHeader.padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
+                    }
                     if geometry.size.height < top+IslandMonitorLayout.height(cardCount:1,compact:compact) {
                         Text("Open Dashboard to see all sessions").font(.caption).frame(maxHeight:.infinity)
+                    } else if !controller.jumpChoices.isEmpty {
+                        ScrollView {
+                            LazyVStack(spacing:IslandMonitorLayout.rowSpacing) {
+                                ForEach(controller.jumpChoices) { choice in jumpChoiceRow(choice) }
+                            }.padding(.horizontal,12)
+                        }
                     } else if rows.isEmpty {
                         Text(filter == .needs ? "No requests in Observe" : "No active sessions")
                             .foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -247,8 +268,41 @@ struct IslandSurface: View {
                 .help("Collapse").buttonStyle(.plain).accessibilityIdentifier("island.close")
         }
     }
+    private var jumpChooserHeader: some View {
+        HStack {
+            Text("Choose a terminal surface").font(.caption.weight(.semibold))
+            Spacer()
+            Button("Cancel") { controller.cancelJump() }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("island.jump.cancel")
+        }
+        .accessibilityElement(children:.contain)
+        .accessibilityIdentifier("island.jump.chooser")
+    }
+
+    private func jumpChoiceRow(_ choice: IslandJumpChoice) -> some View {
+        let surface = choice.candidate
+        let safeTitle = IslandJumpService.displayTitle(surface)
+        return Button { controller.chooseJump(choice) } label: {
+            VStack(alignment:.leading,spacing:3) {
+                if let safeTitle, !safeTitle.isEmpty {
+                    Text(verbatim:safeTitle).font(.callout.weight(.medium)).lineLimit(1)
+                }
+                Text("Window \(surface.window), tab \(surface.tab), split \(surface.split)")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.horizontal,10)
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .frame(height:IslandMonitorLayout.rowHeight(compact:compact))
+            .background(Color.white.opacity(0.075),in:RoundedRectangle(cornerRadius:12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("island.jump.candidate")
+    }
+
     private func cardRow(_ card: IslandCard, narrow: Bool) -> some View {
-        Button { controller.openCard(card,dashboardOnly:NSApp.currentEvent?.modifierFlags.contains(.command) == true) } label: {
+        Button { controller.openCard(card,on:screenID,dashboardOnly:NSApp.currentEvent?.modifierFlags.contains(.command) == true) } label: {
             VStack(alignment:.leading,spacing:3) {
                 HStack(spacing:7) {
                     Text(verbatim:card.id.agent.sessionInitials)

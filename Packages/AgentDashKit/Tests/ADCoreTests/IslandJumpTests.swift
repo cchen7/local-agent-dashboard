@@ -74,16 +74,51 @@ private func app(_ id: String = ghost, time: TimeInterval = 1, pid: Int32 = 10, 
     var granted = true, revokeAfterEnumeration = false, failure = false
     var rows = [candidate("A"),candidate("B", split: 2)]
     var enumerations = 0, focused: [String] = []
+    var beforeEnumeratingReturns: (() -> Void)?
+    var beforeFocusReturns: (() -> Void)?
     func verifiedAndConsented(_ app: IslandJumpApp, terminal: IslandJumpTerminal) -> Bool { granted }
     func candidates(_ app: IslandJumpApp, terminal: IslandJumpTerminal) async throws -> [IslandJumpCandidate] {
         enumerations += 1
         if revokeAfterEnumeration { granted = false }
+        beforeEnumeratingReturns?()
         return rows
     }
     func focus(_ candidate: IslandJumpCandidate, chosen: Bool, for hint: IslandJumpHint, in app: IslandJumpApp,
                terminal: IslandJumpTerminal) async throws -> Bool {
         if failure { return false }
-        focused.append(candidate.id); return true
+        focused.append(candidate.id)
+        beforeFocusReturns?()
+        return true
+    }
+}
+
+@Test @MainActor func closingTheRequestWhileListingDoesNotFocusOrActivate() async {
+    let space = FakeWorkspace(), driver = FakeDriver()
+    let router = IslandJumpRouter(workspace:space,precise:driver)
+    var current = true
+    driver.beforeEnumeratingReturns = { current = false }
+    driver.rows = [candidate("sole")]
+    #expect(await router.jump(hint(),preciseOptIn:true,isCurrent:{ current }) == .unavailable)
+    #expect(driver.focused.isEmpty && space.activated == 0)
+    driver.rows = [candidate("another")]
+    #expect(await router.jump(hint(),preciseOptIn:false,isCurrent:{ current }) == .unavailable)
+    #expect(driver.enumerations == 1 && space.activated == 0)
+}
+
+@Test @MainActor func aFocusReplyAfterInvalidationCannotActivateOrRememberTheChoice() async throws {
+    let space = FakeWorkspace(), driver = FakeDriver()
+    let query = hint(), router = IslandJumpRouter(workspace:space,precise:driver)
+    guard case let .choose(options) = await router.jump(query,preciseOptIn:true) else {
+        Issue.record("missing chooser"); return
+    }
+    let selected = try #require(options.first)
+    var current = true
+    driver.beforeFocusReturns = { current = false }
+    #expect(await router.jump(query,preciseOptIn:true,choosing:selected,isCurrent:{ current }) == .unavailable)
+    #expect(space.activated == 0)
+    // Nothing from the invalidated request can stand in for explicit choice.
+    guard case .choose = await router.jump(query,preciseOptIn:true) else {
+        Issue.record("a canceled request remembered its target"); return
     }
 }
 

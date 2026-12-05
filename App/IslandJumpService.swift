@@ -63,12 +63,27 @@ import AppKit
 
 @MainActor final class IslandJumpService {
     private let router: IslandJumpRouter
-    init(precise: (any IslandPreciseJumpDriver)? = nil) {
-        router = .init(workspace: IslandRunningWorkspace(), precise: precise)
+    let offersPreciseGhostty: Bool
+
+    init(workspace: (any IslandJumpWorkspace)? = nil, precise: (any IslandPreciseJumpDriver)? = nil) {
+        offersPreciseGhostty = precise != nil
+        router = .init(workspace:workspace ?? IslandRunningWorkspace(),precise:precise)
     }
+
+    static func forBuild() -> IslandJumpService {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_PRECISE_JUMP"] == "1" {
+            let fixture = SyntheticIslandJump()
+            return .init(workspace:fixture,precise:fixture)
+        }
+        #endif
+        return .init()
+    }
+
     func jump(_ hint: IslandJumpHint, preciseOptIn: Bool = false,
-              choosing choice: IslandJumpChoice? = nil) async -> IslandJumpOutcome {
-        await router.jump(hint, preciseOptIn: preciseOptIn, choosing: choice)
+              choosing choice: IslandJumpChoice? = nil,
+              isCurrent: @MainActor () -> Bool) async -> IslandJumpOutcome {
+        await router.jump(hint,preciseOptIn:preciseOptIn,choosing:choice,isCurrent:isCurrent)
     }
     func forget(_ session: SessionKey) { router.forget(session) }
     func forgetAll() { router.forgetAll() }
@@ -94,3 +109,40 @@ import AppKit
         return String(SecretMasker.mask(source).split(whereSeparator: \.isNewline).first?.prefix(120) ?? "")
     }
 }
+
+#if AGENTDASH_SYNTHETIC_ONLY
+/// Only responds to the synthetic stamp. It cannot activate a real process or
+/// communicate with a terminal, even if a fixture supplies a real bundle ID.
+@MainActor private final class SyntheticIslandJump: IslandJumpWorkspace, IslandPreciseJumpDriver {
+    private let identity = IslandProcessIdentity(pid:4242,startedAtMicros:1_234_567)
+    private let bundle = IslandJumpTerminal.ghostty.rawValue
+
+    func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp? {
+        guard bundleID == bundle, process == identity else { return nil }
+        return .init(bundleID:bundle,pid:identity.pid,launched:Date(timeIntervalSince1970:1),
+                     build:"SyntheticQA",version:"1.4.0",process:identity)
+    }
+    func activate(_ app: IslandJumpApp) async -> Bool {
+        guard app.process == identity, app.bundleID == bundle else { return false }
+        IslandJumpService.trace("fixture app-level jump")
+        return true
+    }
+    func verifiedAndConsented(_ app: IslandJumpApp, terminal: IslandJumpTerminal) -> Bool {
+        terminal == .ghostty && app.process == identity && app.bundleID == bundle
+    }
+    func candidates(_ app: IslandJumpApp, terminal: IslandJumpTerminal) async throws -> [IslandJumpCandidate] {
+        guard verifiedAndConsented(app,terminal:terminal) else { return [] }
+        return [
+            .init(id:"fixture-one",cwd:"/example/island-demo",tabTitle:"API_KEY=synthetic-fixture-key",window:1,tab:1,split:1),
+            .init(id:"fixture-two",cwd:"/example/island-demo",tabTitle:"Synthetic review",window:1,tab:2,split:1)
+        ]
+    }
+    func focus(_ candidate: IslandJumpCandidate, chosen: Bool, for hint: IslandJumpHint, in app: IslandJumpApp,
+               terminal: IslandJumpTerminal) async throws -> Bool {
+        guard chosen, verifiedAndConsented(app,terminal:terminal), hint.process == identity,
+              candidate.id == "fixture-one" || candidate.id == "fixture-two" else { return false }
+        IslandJumpService.trace(candidate.id == "fixture-two" ? "fixture chose second surface" : "fixture chose first surface")
+        return true
+    }
+}
+#endif

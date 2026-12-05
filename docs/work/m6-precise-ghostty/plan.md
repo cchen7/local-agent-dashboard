@@ -23,3 +23,10 @@ when ready. Repeat native qualification on that candidate, including
 reorder and revoked-consent behavior. An independent reviewer must review
 the exact head before merge. Keep other terminal targets unqualified
 until their own tested cases pass.
+
+The reversible wiring uses a driver that exists only in SyntheticQA to
+exercise the native chooser. The ordinary App still routes at app level
+and does not offer a precise opt-in until a qualified driver is supplied.
+Dismiss or invalidate a pending request when its panel, connection scope,
+recorded terminal, privacy snapshot, or opt-in changes. A canceled or stale
+result cannot open choices, focus another candidate, or remember a choice.

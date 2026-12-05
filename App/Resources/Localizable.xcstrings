@@ -715,6 +715,91 @@
         }
       }
     },
+    "Terminal jump": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal jump"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端跳转"
+          }
+        }
+      }
+    },
+    "Choose Ghostty tabs and splits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Ghostty tabs and splits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择 Ghostty 标签页或分屏"
+          }
+        }
+      }
+    },
+    "If a tab or split cannot be verified, the Island only activates the running Ghostty app.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If a tab or split cannot be verified, the Island only activates the running Ghostty app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果无法核实标签页或分屏，灵动岛只会切换到正在运行的 Ghostty。"
+          }
+        }
+      }
+    },
+    "Choose a terminal surface": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a terminal surface"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择终端标签页或分屏"
+          }
+        }
+      }
+    },
+    "Window %lld, tab %lld, split %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window %lld, tab %lld, split %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口 %lld，标签页 %lld，分屏 %lld"
+          }
+        }
+      }
+    },
     "Island sounds": {
       "extractionState": "manual",
       "localizations": {

@@ -19,6 +19,8 @@ struct IslandPreferences: Codable, Equatable {
     var hover = true, shortcut = true, compactEars = false, allowCapture = false
     var sound = true, doneSound = true, failedSound = true, startSound = false
     var suppressFrontmostSound: Bool?
+    // Absent in older saved preferences; keep their other settings intact.
+    var preciseGhosttyJump: Bool?
     var volume = 0.45
 }
 
@@ -95,7 +97,18 @@ struct IslandPreferences: Codable, Equatable {
     private(set) var usage: MenuUsageSnapshot?
     private(set) var expanded: UInt32?
     private(set) var jumpUnavailable = false
-    private let jump = IslandJumpService()
+    private(set) var jumpChoices: [IslandJumpChoice] = []
+    private var jump: IslandJumpService { model.islandJump }
+    private struct JumpIntent: Sendable {
+        let screen: UInt32
+        let scope: IslandConnectionScope
+        let terminal: IslandTerminalRecord
+        let hint: IslandJumpHint
+        let precise: Bool
+    }
+    @ObservationIgnored private var jumpIntent: JumpIntent?
+    @ObservationIgnored private var jumpID: UUID?
+    @ObservationIgnored private var jumpTask: Task<Void,Never>?
     @ObservationIgnored private var observedConnections: [SessionKey:IslandConnectionScope] = [:]
     private(set) var keyboardOrigin: pid_t?
     @ObservationIgnored private var panels: [UInt32: OverlayPanel] = [:]
@@ -135,6 +148,7 @@ struct IslandPreferences: Codable, Equatable {
             if next !== store {
                 usageTask?.cancel(); usageTask = nil; usage = nil
                 expiry?.cancel(); hoverTask?.cancel(); hoverID = nil; expanded = nil
+                cancelJump()
                 monitor = IslandMonitor(); store = next; jump.forgetAll()
             }
             for (key,scope) in observedConnections where scopes[key] != scope { jump.forget(key) }
@@ -223,6 +237,7 @@ struct IslandPreferences: Codable, Equatable {
         let active = model.islandPreferences.enabled ? screens : []
         let ids = Set(active.map(Self.number))
         if let expanded, !ids.contains(expanded) { self.expanded = nil; keyboardOrigin = nil }
+        if let intent = jumpIntent, !isCurrent(intent) { cancelJump() }
         for id in Array(panels.keys) where !ids.contains(id) || (monitor.mode == .idle && expanded != id) {
             panels.removeValue(forKey: id)?.orderOut(nil)
             if hoverID == id { hoverID = nil; hoverTask?.cancel() }
@@ -250,7 +265,8 @@ struct IslandPreferences: Codable, Equatable {
         let available = min(screen.frame.height * 0.8, screen.frame.maxY-screen.visibleFrame.minY-12)
         let compact = screen.frame.height < 760 || available < 330
         let ideal = CGSize(width: open ? 660 : banner ? 600 : 2*ear+gap,
-                           height: open ? top+IslandMonitorLayout.height(cardCount:monitor.live.count,compact:compact) : banner ? top+124 : top)
+                           height: open ? top+IslandMonitorLayout.height(cardCount:max(monitor.live.count,jumpChoices.count),compact:compact)
+                                        : banner ? top+124 : top)
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
         let surface = IslandSurface(controller: self, screenID: id, gap: gap, top: top, compact: fit.compact, open: open, banner: banner)
         let panel: OverlayPanel
@@ -278,37 +294,81 @@ struct IslandPreferences: Codable, Equatable {
     }
     func open(_ id: UInt32, keyboard: Bool = false) {
         hoverTask?.cancel()
+        if expanded != id { cancelJump() }
         keyboardOrigin = keyboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         expanded = id; render()
     }
-    func close() { hoverTask?.cancel(); expanded = nil; keyboardOrigin = nil; render() }
+    func close() { hoverTask?.cancel(); cancelJump(); expanded = nil; keyboardOrigin = nil; render() }
     func dashboard(_ id: SessionKey? = nil) {
         if let id { model.openProjectSession(id) }
         close(); model.openIslandDashboard?()
     }
     func settings() { close(); model.openIslandSettings?() }
-    func openCard(_ card: IslandCard, dashboardOnly: Bool) {
+    func openCard(_ card: IslandCard, on screen: UInt32, dashboardOnly: Bool) {
+        guard expanded == screen else { return }
+        cancelJump()
         guard let current = monitor.live.first(where:{ $0.id == card.id }) ?? (monitor.banner?.id == card.id ? monitor.banner : nil) else { return }
         jumpUnavailable = false
         let bridge = model.islandIntegration
         let terminal = bridge.state == .connected && bridge.enabledAgents.contains(current.id.agent)
             ? bridge.connections.terminal(for:current.id,now:.now) : nil
         guard !dashboardOnly, let terminal, let bundle = terminal.bundleID,
-              let process = terminal.process, current.terminal == terminal else {
+              let process = terminal.process, current.terminal == terminal,
+              let scope = observedConnections[current.id] else {
             IslandJumpService.trace("no current jump target")
             if current.indexed { dashboard(current.id) } else { jumpUnavailable = true }
             return
         }
         let hint = IslandJumpHint(session:current.id,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process)
-        Task { [weak self] in
-            guard let self, self.monitor.live.contains(where: { $0.id == current.id && $0.terminal == terminal }),
-                  bridge.connections.terminal(for:current.id,now:.now) == terminal else {
-                IslandJumpService.trace("connection no longer current")
+        let precise = bundle == IslandJumpTerminal.ghostty.rawValue && jump.offersPreciseGhostty
+            && model.islandPreferences.preciseGhosttyJump == true
+        performJump(.init(screen:screen,scope:scope,terminal:terminal,hint:hint,precise:precise))
+    }
+
+    func chooseJump(_ choice: IslandJumpChoice) {
+        guard let intent = jumpIntent, jumpChoices.contains(choice), isCurrent(intent) else {
+            cancelJump()
+            return
+        }
+        performJump(intent,choosing:choice)
+    }
+
+    func cancelJump() {
+        jumpTask?.cancel()
+        jumpTask = nil; jumpID = nil; jumpIntent = nil; jumpChoices = []
+    }
+
+    private func isCurrent(_ intent: JumpIntent) -> Bool {
+        let bridge = model.islandIntegration
+        let id = intent.hint.session
+        return expanded == intent.screen && model.islandPreferences.enabled && bridge.state == .connected
+            && observedConnections[id] == intent.scope
+            && (!intent.precise || model.islandPreferences.preciseGhosttyJump == true)
+            && bridge.connections.terminal(for:id,now:.now) == intent.terminal
+            && monitor.live.contains { $0.id == id && $0.terminal == intent.terminal }
+    }
+
+    private func performJump(_ intent: JumpIntent, choosing choice: IslandJumpChoice? = nil) {
+        cancelJump()
+        let id = UUID()
+        jumpIntent = intent; jumpID = id
+        jumpTask = Task { [weak self] in
+            guard let self else { return }
+            let current: @MainActor @Sendable () -> Bool = { self.jumpID == id && self.isCurrent(intent) }
+            let result = await self.jump.jump(intent.hint,preciseOptIn:intent.precise,choosing:choice,isCurrent:current)
+            guard current(), !Task.isCancelled else {
+                if self.jumpID == id { self.cancelJump() }
                 return
             }
-            switch await self.jump.jump(hint) {
+            self.jumpTask = nil
+            switch result {
             case .activated, .focused: self.close()
-            case .unavailable, .choose: self.jumpUnavailable = true
+            case .unavailable:
+                self.cancelJump()
+                self.jumpUnavailable = true
+            case .choose(let choices):
+                self.jumpChoices = choices
+                self.render()
             }
         }
     }
