@@ -1252,3 +1252,13 @@ Dashboard. Toggle the footer's existing sound preference on a complete
 press and release; muting stops Island audio without changing other
 event settings or system volume. Register no shortcut in a hovered or
 pointer-opened panel.
+
+## DEV-124 — Show the live hook directory, open only after revalidation (ISL-73)
+
+Connected Settings displays the directory currently opened by its reader.
+Bind the Finder button to the reader generation that displayed it.
+Before the explicit action, resolve the same security-scoped bookmark
+and recheck the expected host path and saved directory identity.
+If the directory is no longer valid, drop the published connection and
+leave the selection available for reauthorization. This does not open a
+replacement or invent a pending-request count for the non-blocking tier.

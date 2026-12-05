@@ -65,7 +65,15 @@ struct IslandSettingsPane: View {
             if bridge.hasSelection {
                 Button("Disconnect folder") { bridge.disconnect() }.accessibilityIdentifier("island.bridge.disconnect")
             }
-            if let url = bridge.directory { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+        }
+        if bridge.state == .connected, let folder = bridge.connectedFolder {
+            LabeledContent("Connected hook folder") {
+                Text(verbatim:folder.url.path(percentEncoded:false))
+                    .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                    .accessibilityIdentifier("island.bridge.directory")
+            }
+            Button("Show Hook Folder in Finder") { bridge.revealHookFolder(folder) }
+                .accessibilityIdentifier("island.bridge.reveal")
         }
         if bridge.selectionFailed { Text("Choose the private island folder created by the installer.").foregroundStyle(.secondary) }
         ForEach(BridgeAgent.allCases, id:\.self) { agent in

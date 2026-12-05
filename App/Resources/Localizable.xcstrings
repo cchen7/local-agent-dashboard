@@ -137,6 +137,40 @@
         }
       }
     },
+    "Connected hook folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected hook folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接的回调文件夹"
+          }
+        }
+      }
+    },
+    "Show Hook Folder in Finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Hook Folder in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Finder 中显示回调文件夹"
+          }
+        }
+      }
+    },
     "Choose hook folder…": {
       "extractionState": "manual",
       "localizations": {

@@ -1464,6 +1464,8 @@ Island settings control displays, expansion, readout, sounds
 and response timeout; Respond is off until eligible hooks exist and the user opts in.
 Show per-agent hook status, trust/error, config path and a **copy command**
 action. Read installer status from the spool and show last event/pending count.
+Show the verified hook folder when Connected. Recheck the selected bookmark
+and directory identity on the explicit Finder action.
 The App never runs an installer or silently edits any configuration.
 
 ### 19.2 Private hook exchange and failure behavior
