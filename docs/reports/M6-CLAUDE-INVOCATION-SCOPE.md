@@ -5,7 +5,8 @@ its own invocation of Claude Code CLI **2.1.337**. Other CLI invocations using
 exactly the same disposable user settings and workspace did not enter that
 permission command. The only write occurred after an explicit Allow in the
 signed **SyntheticQA** App. This experiment provides a candidate isolation
-mechanism for that launch path. The ordinary App and its installer do not
+mechanism for that launch path. The [separate caller identity test](M6-RESPOND-CLIENT-IDENTITY.md)
+verifies the live signed CLI at an explicitly scoped callback. The ordinary App and its installer do not
 register or accept permission decisions.
 
 ## Setup and controls

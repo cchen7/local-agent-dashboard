@@ -17,3 +17,10 @@ Observe the native prompt and absence of execution when there is no answer.
 Keep the endpoint unregistered in the ordinary App/installer: the identity
 check does not grant consent or establish a production enrollment. Preserve
 exact failure and timing evidence and obtain independent final-head review.
+
+## Evidence
+
+[The pinned caller report](../../reports/M6-RESPOND-CLIENT-IDENTITY.md) records
+the actual `exec` callback, same-profile sibling, shell/non-CLI negatives and
+stale start stamp. The SDK validation is offline; the signature and the sole
+no-decision hook witness do not create an enrollment or a response.
