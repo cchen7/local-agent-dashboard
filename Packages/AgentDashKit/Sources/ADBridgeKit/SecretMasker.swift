@@ -18,10 +18,16 @@ public enum SecretMasker {
     /// Return the original text if no known pattern matched. No files are read
     /// or changed. Callers should apply this to raw text before formatting it.
     public static func mask(_ text: String) -> String {
-        guard !text.isEmpty else { return text }
-        guard let tokens, let assignments, let privateKeyMarkers else { return placeholder }
+        applyingMask(to:text,ranges:maskingRanges(in:text))
+    }
+
+    // UTF-16 ranges, which may overlap. The diff preview uses them to mask
+    // a secret spanning source lines without renumbering the display rows.
+    package static func maskingRanges(in text: String) -> [NSRange] {
+        guard !text.isEmpty else { return [] }
         let utf16 = text as NSString
         let whole = NSRange(location: 0, length: utf16.length)
+        guard let tokens, let assignments, let privateKeyMarkers else { return [whole] }
         var matches = tokens.matches(in: text, range: whole).map(\.range)
 
         var valueEnd = 0
@@ -51,10 +57,15 @@ public enum SecretMasker {
             matches.append(NSRange(location: blockStart, length: whole.length - blockStart))
         }
 
-        guard !matches.isEmpty else { return text }
+        return matches
+    }
+
+    package static func applyingMask(to text: String, ranges: [NSRange]) -> String {
+        guard !ranges.isEmpty else { return text }
         // All detectors see the raw text. Merge their ranges before replacing
         // so an assignment containing a recognized token is masked only once.
-        matches.sort { $0.location < $1.location }
+        let matches = ranges.sorted { $0.location < $1.location }
+        let utf16 = text as NSString
         var output = ""
         var end = 0
         for match in matches {

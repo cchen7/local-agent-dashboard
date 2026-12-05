@@ -167,6 +167,23 @@ struct IslandPreferences: Codable, Equatable {
         lines.append(contentsOf:["", "## Plan QA final anchor"])
         return IslandPlan(lines.joined(separator:"\n"))
     }()
+    private static let qaApproval: IslandApprovalDetails? = {
+        switch ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_APPROVAL"] {
+        case "diff":
+            let lines = ["@@ -12,210 +20,210 @@", "-API_KEY=qa-diff-old", "+API_KEY=qa-diff-new"] +
+                (1...209).map { i in i == 197 ? " QA diff last visible row" : " QA context \(i)" }
+            return .unifiedDiff(lines.joined(separator:"\n"))
+        case "command":
+            return .command("QA_TOOL_TOKEN=qa-command-secret\nSECOND COMMAND LINE",
+                            directory:"/example/qa workspace")
+        case "mcp":
+            var fields: [String:Any] = ["authorization":"qa-mcp-secret"]
+            for i in 0..<45 { fields[String(format:"row%02d",i)] = "qa-value-\(i)" }
+            guard let data=try? JSONSerialization.data(withJSONObject:fields) else { return nil }
+            return .mcp(server:"Fixture MCP",tool:"Inspector QA",argumentsJSON:String(decoding:data,as:UTF8.self))
+        default: return nil
+        }
+    }()
     #endif
     init(model: DashboardModel) { self.model = model }
 
@@ -362,17 +379,20 @@ struct IslandPreferences: Codable, Equatable {
         let banner = monitor.banner != nil && !open && receipt == nil
         let qaLimit: CGSize?
         let planPreview: IslandPlan?
+        let approvalPreview: IslandApprovalDetails?
         #if AGENTDASH_SYNTHETIC_ONLY
         qaLimit = open ? Self.qaMonitorLimit : nil
         planPreview = open ? Self.qaPlan : nil
+        approvalPreview = open && planPreview == nil ? Self.qaApproval : nil
         #else
         qaLimit = nil
         planPreview = nil
+        approvalPreview = nil
         #endif
         let available = min(IslandFit.heightLimit(display:screen.frame,visible:screen.visibleFrame),qaLimit?.height ?? .infinity)
         let monitorWidth = min(planPreview == nil ? 660 : 700,qaLimit?.width ?? .infinity)
         let compact = IslandMonitorLayout.prefersCompact(displayHeight:screen.frame.height,heightBelowEars:available-top)
-        let openHeight = planPreview == nil
+        let openHeight = planPreview == nil && approvalPreview == nil
             ? top+IslandMonitorLayout.height(cardCount:max(monitor.live.count,jumpChoices.count),compact:compact)
             : 460
         let ideal = CGSize(width: open ? monitorWidth : receipt != nil ? 380 : banner ? 600 : 2*ear+gap,
@@ -380,7 +400,8 @@ struct IslandPreferences: Codable, Equatable {
                                         : receipt != nil ? top+30 : banner ? top+124 : top)
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
         let surface = IslandSurface(controller:self,screenID:id,gap:gap,top:top,
-                                    compact:compact,open:open,banner:banner,confirmation:receipt,planPreview:planPreview)
+                                    compact:compact,open:open,banner:banner,confirmation:receipt,
+                                    planPreview:planPreview,approvalPreview:approvalPreview)
         // AppKit selects the eligible Space independently for each display.
         let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary
