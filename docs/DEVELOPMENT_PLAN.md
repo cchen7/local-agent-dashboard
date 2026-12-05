@@ -91,6 +91,11 @@ supports it. Each independently acceptable work item gets its own branch and PR.
 | I3 · Respond | Per-agent opt-in permission, and verified question/plan flows for Claude. | EXP-I1/I2 on the exact version and surface, NFR-I2 and all §19.3 failure cases. Observe both the native prompt and absence of tool execution until the user answers. No evidence → no blocking hook. |
 | I4 · Polish | Precise Jump and ambiguity chooser, capture exclusion, local sounds/optional packs, localization and fit. | Demonstrate correct target with 10+ tabs, Ghostty ambiguity and denied-consent fallback. Verify an actual screen recording, native focus and the entire ISL-87 display matrix. Separate manual hardware gaps from passing simulated cases. |
 
+The [packaged event-to-visible report](reports/M6-PACKAGED-VISIBLE-LATENCY.md)
+measures NFR-I1 from the ordinary packaged lifecycle helper to a visible
+Monitor card at 29→30 running sessions. It separately records observed
+prompt-helper exits and keeps earlier NFR-I3 outliers in scope.
+
 The [packaged response latency report](reports/M6-PACKAGED-RESPOND-LATENCY.md)
 measures NFR-I2 for explicit Write, question and manual plan approval on the
 pinned CLI using the App's packaged helpers. The earlier
