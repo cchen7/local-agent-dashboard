@@ -1226,3 +1226,11 @@ removes the action; refreshing the old banner cannot give it a replacement
 target. Recheck that scope and the running instance before activating.
 This action activates the app only. A missing process leaves the error and
 the Dashboard action visible.
+
+## DEV-121 — Share terminal proof between Done and Failed banners (ISL-60)
+
+The confirmed Done banner uses the same earlier-start and current-scope
+checks as Failed. Changing from waiting for reply to completed for the same
+confirmed turn retains the target. A later prompt, different lifecycle, end
+or privacy decision invalidates it. The Done timer and its hover pause
+remain independent of app activation.

@@ -77,9 +77,9 @@ import AppKit
     func forget(_ session: SessionKey) { router.forget(session) }
     func forgetAll() { router.forgetAll() }
 
-    /// Failure banners only activate the recorded instance. They do not
+    /// Turn banners only activate the recorded instance. They do not
     /// enumerate or select its tabs even when precise Jump is available.
-    func activateFailedTerminal(_ terminal: IslandTerminalRecord, whileCurrent: @MainActor () -> Bool) async -> Bool {
+    func activateBannerTerminal(_ terminal: IslandTerminalRecord, whileCurrent: @MainActor () -> Bool) async -> Bool {
         let workspace = IslandRunningWorkspace()
         guard let bundle = terminal.bundleID, let process = terminal.process,
               let app = workspace.runningApp(bundleID:bundle,matching:process) else { return false }

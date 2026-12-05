@@ -33,7 +33,7 @@ func maskToolTargetBeforeJoiningTheToolName() {
     #expect(monitor.mode == .idle)
 }
 
-private struct FailedTurn {
+private struct BannerTurnFixture {
     let session = SessionKey(agent:.claudeCode,nativeID:"synthetic-failure-jump")
     let now = Date(timeIntervalSince1970:100)
     let terminal = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:"/example/work",tty:nil,
@@ -47,11 +47,13 @@ private struct FailedTurn {
         return state
     }
 
-    func snapshot(_ status: SessionStatus, allowed: Bool = true, withPrompt: Bool = true) -> IslandIndexSnapshot {
+    func snapshot(_ status: SessionStatus, allowed: Bool = true, withPrompt: Bool = true,
+                  turnEnded: Bool = false, confirmed: Bool = true) -> IslandIndexSnapshot {
         .init(rows:[.init(id:session,status:status,title:"Synthetic task",project:nil,prompt:"Synthetic prompt",tool:nil,
-                          lastReply:"Synthetic failure",started:nil,activity:100_900,
-                          promptTime:withPrompt ? 100_000 : nil,
-                          promptReference:withPrompt ? .init(sequence:1,eventID:5,key:"synthetic-prompt") : nil)],
+                          lastReply:status == .failed ? "Synthetic failure" : "Synthetic reply",started:nil,activity:100_900,
+                          promptTime:withPrompt ? 100_000 : nil,turnEnded:turnEnded,
+                          promptReference:withPrompt ? .init(sequence:1,eventID:5,key:"synthetic-prompt") : nil,
+                          statusConfirmed:confirmed)],
               eligibleConnections:allowed ? [session] : [])
     }
 }
@@ -59,7 +61,7 @@ private struct FailedTurn {
 @Test("ISL-61: a failed turn can jump only when the captured start predates the indexed prompt",
       arguments: [-1, 0, 1])
 func failureJumpRequiresAnEarlierTerminalStart(offset: Int) {
-    let fixture = FailedTurn()
+    let fixture = BannerTurnFixture()
     let connections = fixture.connections(startFromPrompt:offset)
     var monitor = IslandMonitor()
     monitor.useConnections(connections,registrations:fixture.registrations,exclusions:[],home:nil)
@@ -67,14 +69,14 @@ func failureJumpRequiresAnEarlierTerminalStart(offset: Int) {
     let failed = monitor.ingest(fixture.snapshot(.failed))
     #expect(!seeded && failed)
     #expect(monitor.banner?.reply == "Synthetic failure")
-    #expect(monitor.failureJump?.terminal == (offset < 0 ? fixture.terminal : nil))
+    #expect(monitor.bannerJump?.terminal == (offset < 0 ? fixture.terminal : nil))
     monitor.dismissBanner()
-    #expect(monitor.failureJump == nil)
+    #expect(monitor.bannerJump == nil)
 }
 
 @Test("ISL-61: without indexed prompt evidence or an eligible connection, display the failure without a jump")
 func failureJumpNeedsPromptAndPrivacyProof() {
-    let fixture = FailedTurn()
+    let fixture = BannerTurnFixture()
     for (allowed, withPrompt) in [(true, false),(false, true)] {
         var monitor = IslandMonitor()
         monitor.useConnections(fixture.connections(startFromPrompt:-10),registrations:fixture.registrations,
@@ -82,20 +84,20 @@ func failureJumpNeedsPromptAndPrivacyProof() {
         _ = monitor.ingest(fixture.snapshot(.running,allowed:allowed,withPrompt:withPrompt))
         let failed = monitor.ingest(fixture.snapshot(.failed,allowed:allowed,withPrompt:withPrompt))
         #expect(failed)
-        #expect(monitor.banner?.status == .failed && monitor.failureJump == nil)
+        #expect(monitor.banner?.status == .failed && monitor.bannerJump == nil)
     }
 }
 
 @Test("ISL-61: privacy revocation, an end or a same-process restart cannot rebind the old banner")
 func failureJumpRevocationIsPermanentForTheBanner() {
-    let fixture = FailedTurn()
+    let fixture = BannerTurnFixture()
     for boundary in [IslandConnectionEvent.Kind.end, .start, nil] {
         var monitor = IslandMonitor()
         var state = fixture.connections(startFromPrompt:-10)
         monitor.useConnections(state,registrations:fixture.registrations,exclusions:[],home:nil)
         _ = monitor.ingest(fixture.snapshot(.running))
         _ = monitor.ingest(fixture.snapshot(.failed))
-        #expect(monitor.failureJump?.terminal == fixture.terminal)
+        #expect(monitor.bannerJump?.terminal == fixture.terminal)
 
         if let boundary {
             let later = fixture.now.addingTimeInterval(2)
@@ -105,10 +107,62 @@ func failureJumpRevocationIsPermanentForTheBanner() {
         } else {
             monitor.useConnections(state,registrations:fixture.registrations,exclusions:["/example/work"],home:nil)
         }
-        #expect(monitor.failureJump == nil)
+        #expect(monitor.bannerJump == nil)
         monitor.useConnections(state,registrations:fixture.registrations,exclusions:[],home:nil)
         _ = monitor.ingest(fixture.snapshot(.failed))
-        #expect(monitor.failureJump == nil)
+        #expect(monitor.bannerJump == nil)
+    }
+}
+
+@Test("ISL-60: a confirmed waiting turn keeps its terminal when that same Done normalizes to completed")
+func doneBannerKeepsItsOriginalTargetThroughStatusRefresh() throws {
+    let fixture = BannerTurnFixture()
+    let connections = fixture.connections(startFromPrompt:-10)
+    var monitor = IslandMonitor()
+    monitor.useConnections(connections,registrations:fixture.registrations,exclusions:[],home:nil)
+    _ = monitor.ingest(fixture.snapshot(.running))
+    let done = monitor.ingest(fixture.snapshot(.waiting,turnEnded:true))
+    let target = try #require(monitor.bannerJump)
+    #expect(done && monitor.mode == .done && target.terminal == fixture.terminal)
+    let repeatDone = monitor.ingest(fixture.snapshot(.completed))
+    #expect(!repeatDone && monitor.bannerJump == target)
+    monitor.dismissBanner()
+    #expect(monitor.bannerJump == nil)
+}
+
+@Test("ISL-60: Observe or an unconfirmed completion cannot offer a historical jump")
+func doneBannerNeedsConfirmedConnectedEvidence() {
+    let fixture = BannerTurnFixture()
+    var observe = IslandMonitor()
+    _ = observe.ingest(fixture.snapshot(.running))
+    let done = observe.ingest(fixture.snapshot(.completed))
+    #expect(done && observe.banner?.reply == "Synthetic reply" && observe.bannerJump == nil)
+    var connected = IslandMonitor()
+    connected.useConnections(fixture.connections(startFromPrompt:-10),registrations:fixture.registrations,
+                             exclusions:[],home:nil)
+    _ = connected.ingest(fixture.snapshot(.running))
+    let unconfirmed = connected.ingest(fixture.snapshot(.completed,confirmed:false))
+    #expect(!unconfirmed && connected.banner == nil && connected.bannerJump == nil)
+    let confirmed = connected.ingest(fixture.snapshot(.completed))
+    #expect(confirmed && connected.bannerJump?.terminal == fixture.terminal)
+}
+
+@Test("ISL-60: a newer connected prompt or a replacement start invalidates the Done target")
+func doneBannerDoesNotInheritTheNextTurnTarget() {
+    let fixture = BannerTurnFixture()
+    for kind in [IslandConnectionEvent.Kind.prompt,.start,.end] {
+        var state = fixture.connections(startFromPrompt:-10)
+        var monitor = IslandMonitor()
+        monitor.useConnections(state,registrations:fixture.registrations,exclusions:[],home:nil)
+        _ = monitor.ingest(fixture.snapshot(.running))
+        _ = monitor.ingest(fixture.snapshot(.completed))
+        #expect(monitor.bannerJump != nil)
+        let later = fixture.now.addingTimeInterval(2)
+        state.apply([.init(fixture.session,at:later,kind:kind,terminal:kind == .start ? fixture.terminal : nil)],now:later)
+        monitor.useConnections(state,registrations:fixture.registrations,exclusions:[],home:nil)
+        #expect(monitor.bannerJump == nil)
+        _ = monitor.ingest(fixture.snapshot(.completed))
+        #expect(monitor.bannerJump == nil)
     }
 }
 
