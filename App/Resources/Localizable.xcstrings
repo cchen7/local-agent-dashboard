@@ -698,6 +698,23 @@
         }
       }
     },
+    "Compact ears show the session count.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compact ears show the session count."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紧凑侧翼显示会话数。"
+          }
+        }
+      }
+    },
     "Right side": {
       "extractionState": "manual",
       "localizations": {

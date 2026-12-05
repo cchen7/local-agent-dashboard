@@ -30,6 +30,7 @@ struct IslandSettingsPane: View {
                     set: { enabled in model.updateIsland { $0.hideCollapsedInFullScreen = enabled } }))
                     .accessibilityIdentifier("island.settings.hideCollapsedInFullScreen")
                 Toggle("Compact ears",isOn:binding(\.compactEars))
+                    .help("Compact ears show the session count.")
                 Picker("Right side",selection:binding(\.readout)) {
                     Text("Session count").tag(IslandReadout.count)
                     Text("Codex 5h used").tag(IslandReadout.codex)
@@ -354,18 +355,18 @@ struct IslandSurface: View {
     }
 
     private var ears: some View {
-        HStack(spacing:0) {
+        let preferences = controller.model.islandPreferences
+        let compactEars = preferences.compactEars && !open && !banner
+        return HStack(spacing:0) {
             HStack(spacing:4) {
-                if !controller.model.islandPreferences.compactEars || open {
-                    if monitor.mode == .working && !open {
-                        IslandSpinner().frame(width:9,height:9).accessibilityHidden(true)
-                    } else {
-                        Image(systemName: monitor.mode == .failed ? "exclamationmark.circle.fill" : monitor.mode == .done ? "checkmark.circle.fill" : "square.grid.2x2.fill")
-                            .font(.caption2).foregroundStyle(monitor.mode == .failed ? .red : .green)
-                    }
+                if monitor.mode == .working && !open {
+                    IslandSpinner().frame(width:9,height:9).accessibilityHidden(true)
+                } else {
+                    Image(systemName: monitor.mode == .failed ? "exclamationmark.circle.fill" : monitor.mode == .done ? "checkmark.circle.fill" : "square.grid.2x2.fill")
+                        .font(.caption2).foregroundStyle(monitor.mode == .failed ? .red : .green)
                 }
                 if open { Text("\(monitor.live.filter { $0.status == .running }.count) running").lineLimit(1) }
-                else {
+                else if !compactEars {
                     ForEach(AgentKind.allCases.filter { kind in monitor.live.contains { $0.id.agent == kind } }.prefix(4),id:\.self) { kind in
                         Circle().fill(kind.sessionColor).frame(width:5,height:5)
                     }
@@ -377,8 +378,8 @@ struct IslandSurface: View {
                     if let v = fiveHours { Text(verbatim:"Codex 5h " + (v.usedPercent/100).formatted(.percent.precision(.fractionLength(0)))) }
                     else { Text(controller.model.islandIntegration.state == .connected ? "Connected" : "Observe").foregroundStyle(.secondary) }
                 } else {
-                    switch controller.model.islandPreferences.readout {
-                    case .count: Text(verbatim:monitor.live.count.formatted())
+                    switch compactEars ? .count : preferences.readout {
+                    case .count: Text(verbatim:monitor.live.count.formatted()).lineLimit(1).minimumScaleFactor(0.65)
                     case .codex: Text(verbatim:fiveHours.map { ($0.usedPercent/100).formatted(.percent.precision(.fractionLength(0))) } ?? "—")
                     case .cost: Text(verbatim:todayCost ?? "—")
                     }

@@ -1285,3 +1285,11 @@ for superseded records, without waiting for an App reader. Drop entries
 only when the retained status or lifecycle boundaries in that batch already
 supersede them. Recovery still checks the entire journal; later callbacks
 continue compaction and the 24-hour pruning policy is unchanged.
+
+## DEV-127 — Keep the compact ears on the session count (ISL-88)
+
+The collapsed Compact view uses a single activity mark and the session
+count. It leaves the chosen Standard readout in preferences so switching
+back restores it. The Monitor and result banners still have their full
+presentation. Do not expand an ear in response to a longer alternate
+readout.
