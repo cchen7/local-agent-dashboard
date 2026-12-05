@@ -62,17 +62,21 @@ func approvalSoundDoesNotReplayWhenHeadReturns() {
     #expect(!audio.recordPresentation(UUID(),expires:expires,now:expires))
 }
 
-@Test("NFR-I6: sound history does not evict live entries when new arrivals fill it")
-func approvalSoundHistoryClearsExpiredEntriesOnly() {
+@Test("NFR-I6: capacity recovery does not replay a skipped live request")
+func approvalSoundHistoryRemembersOverflowUntilExpiry() {
     var audio = IslandApprovalSoundHistory()
     let now = Date(timeIntervalSince1970:100)
-    let soon = now.addingTimeInterval(15), later = now.addingTimeInterval(60)
-    let first = UUID()
-    #expect(audio.recordPresentation(first,expires:later,now:now))
+    let short = now.addingTimeInterval(15), long = now.addingTimeInterval(60)
+    let overflow = now.addingTimeInterval(30), overlap = now.addingTimeInterval(40)
+    let first = UUID(), skipped = UUID(), alsoSkipped = UUID()
+    #expect(audio.recordPresentation(first,expires:long,now:now))
     for _ in 1..<256 {
-        #expect(audio.recordPresentation(UUID(),expires:soon,now:now))
+        #expect(audio.recordPresentation(UUID(),expires:short,now:now))
     }
-    #expect(!audio.recordPresentation(UUID(),expires:later,now:now))
-    #expect(audio.recordPresentation(UUID(),expires:later,now:soon))
-    #expect(!audio.recordPresentation(first,expires:later,now:soon))
+    #expect(!audio.recordPresentation(skipped,expires:overflow,now:now))
+    #expect(!audio.recordPresentation(skipped,expires:overflow,now:short))
+    #expect(!audio.recordPresentation(alsoSkipped,expires:overlap,now:short))
+    #expect(!audio.recordPresentation(alsoSkipped,expires:overlap,now:overflow))
+    #expect(audio.recordPresentation(UUID(),expires:long,now:overlap))
+    #expect(!audio.recordPresentation(first,expires:long,now:overlap))
 }

@@ -57,6 +57,7 @@ public struct IslandApprovalQueue: Sendable {
 public struct IslandApprovalSoundHistory {
     private static let capacity = 256
     private var presented: [UUID:Date] = [:]
+    private var suppressedUntil = Date.distantPast
 
     public init() {}
 
@@ -64,8 +65,14 @@ public struct IslandApprovalSoundHistory {
     /// display is available. The next refresh is not a new arrival.
     public mutating func recordPresentation(_ id: UUID, expires: Date, now: Date = .now) -> Bool {
         presented = presented.filter { $0.value > now }
-        // Never evict a live entry to play another sound under heavy churn.
-        guard expires > now, presented[id] == nil, presented.count < Self.capacity else { return false }
+        guard expires > now, presented[id] == nil else { return false }
+        // If a presentation could not be recorded, silence unknown IDs until
+        // all skipped requests expire. A recovered slot alone cannot prove
+        // that an untracked request is being presented for the first time.
+        guard suppressedUntil <= now, presented.count < Self.capacity else {
+            suppressedUntil = max(suppressedUntil,expires)
+            return false
+        }
         presented[id] = expires
         return true
     }

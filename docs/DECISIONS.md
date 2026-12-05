@@ -1588,6 +1588,7 @@ until complete, trusted action data is available for the same request.
 The panel remembers the verified request IDs it has presented until they
 expire. A request displaced by a late older request can be presented again
 without another arrival sound. Mute and unavailable displays still consume
-the first opportunity. At capacity, keep the live entries and skip new sounds
-rather than replaying a known request. This changes neither queue order nor
-whether and how a request can receive a decision.
+the first opportunity. At capacity, keep the live entries and skip untracked
+sounds until the skipped requests expire. This avoids replaying an untracked
+request when space becomes available. Queue order and decision handling are
+unchanged.
