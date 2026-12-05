@@ -79,8 +79,9 @@ package struct RespondInvocationStore: Sendable {
         let config = ["hooks":["PermissionRequest":[["matcher":"Write","hooks":[
             ["type":"command","command":command,"timeout":RespondWriteLaunch.hookSeconds]
         ]]]]] as [String:Any]
-        try directory.put(JSONSerialization.data(withJSONObject:config,options:.sortedKeys),
-                          name:RespondWriteLaunch.settingsName(permit.session),
+        let data = try JSONSerialization.data(withJSONObject:config,options:.sortedKeys)
+        guard data.count <= RespondRetention.Area.settingsLimit else { throw BridgeFailure.tooLarge }
+        try directory.put(data,name:RespondWriteLaunch.settingsName(permit.session),
                           retention:.init(.invocations,launcher:permit.launcher))
     }
 

@@ -14,6 +14,24 @@ final class RespondRetention: Sendable {
             guard name.hasSuffix(suffix), let id = UUID(uuidString:String(name.dropLast(suffix.count))) else { return false }
             return name == id.uuidString + suffix
         }
+
+        func originalName(_ name: String) -> String? {
+            if ownsName(name) { return name }
+            let prefix = ".adb-retiring-"
+            guard name.hasPrefix(prefix) else { return nil }
+            let tail = name.dropFirst(prefix.count)
+            guard tail.count > 37, tail.dropFirst(36).first == "-",
+                  UUID(uuidString:String(tail.prefix(36))) != nil else { return nil }
+            let original = String(tail.dropFirst(37))
+            return ownsName(original) ? original : nil
+        }
+
+        func recordLimit(_ original: String) -> Int {
+            self == .invocations && original.hasSuffix(".settings.json") ? Self.settingsLimit : 4096
+        }
+
+        static let settingsLimit = 16 * 1024
+
     }
 
     struct Clock: Codable, Equatable, Sendable {
@@ -129,17 +147,16 @@ final class RespondRetention: Sendable {
                     scan.cursor = batch.finished ? nil : cursor
                     scans[area] = scan
 
-                    for name in batch.names where area.ownsName(name) {
+                    for name in batch.names {
+                        guard let original = area.originalName(name) else { continue }
                         do {
-                            guard let file = try scan.directory.read(name,limit:4096,readRetention:true),
-                                  Self.expired(file,name:name,area:area,parent:identity,now:now,clock:clock) else { continue }
+                            guard let file = try scan.directory.read(name,limit:area.recordLimit(original),readRetention:true),
+                                  Self.expired(file,name:original,area:area,parent:identity,now:now,clock:clock) else { continue }
                             // Share the short lock used by publishers and head decisions.
                             let queue = try root.lock(IslandPermissionMailbox.queueLockName)
                             defer { withExtendedLifetime(queue) {} }
-                            try revalidate()
-                            try root.checkPrivateChild(area.rawValue,held:scan.directory)
-                            try queue.check(in:root)
-                            try scan.directory.remove(name,previous:file,readRetention:true) {
+                            let held = ".adb-retiring-" + UUID().uuidString + "-" + original
+                            try scan.directory.retire(name,as:held,previous:file) {
                                 try revalidate()
                                 try root.checkPrivateChild(area.rawValue,held:scan.directory)
                                 try queue.check(in:root)

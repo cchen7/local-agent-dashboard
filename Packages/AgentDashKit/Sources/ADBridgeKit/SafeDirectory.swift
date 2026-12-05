@@ -226,15 +226,35 @@ package final class BridgeDirectory: @unchecked Sendable {
         }
     }
     package func remove(_ name: String, previous: File) throws {
-        try remove(name,previous:previous,readRetention:false)
+        guard let current = try read(name,limit:previous.data.count,privateMode:false),
+              previous.identity == current.identity, previous.mode == current.mode, previous.data == current.data
+        else { throw BridgeFailure.changed }
+        guard unlinkat(fd,name,0) == 0 else { throw BridgeFailure.io }
     }
-    func remove(_ name: String, previous: File, readRetention: Bool, revalidate: () throws -> Void = {}) throws {
-        guard let current = try read(name,limit:previous.data.count,privateMode:readRetention,readRetention:readRetention),
-              previous.identity == current.identity, previous.mode == current.mode, previous.data == current.data,
-              !readRetention || (current.retention != nil && previous.retention == current.retention
-                                  && previous.modified == current.modified) else { throw BridgeFailure.changed }
+
+    /// The public name can change between a read and an unlink. Move exactly
+    /// what was there to a fresh private name, then verify the moved object.
+    func retire(_ name: String, as held: String, previous: File, revalidate: () throws -> Void) throws {
+        try Self.name(name); try Self.name(held)
+        let flags = UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY)
+        func matches(_ name: String) throws -> Bool {
+            guard let file = try read(name,limit:previous.data.count,readRetention:true) else { return false }
+            return previous.identity == file.identity && previous.data == file.data && previous.modified == file.modified
+                && previous.retention != nil && previous.retention == file.retention
+        }
         try revalidate()
-        guard unlinkat(fd, name, 0) == 0 else { throw BridgeFailure.io }
+        guard try matches(name) else { throw BridgeFailure.changed }
+        try revalidate()
+        guard renameatx_np(fd,name,fd,held,flags) == 0 else { throw BridgeFailure.changed }
+        var removed = false
+        defer {
+            // Never replace a concurrent publication. In a collision keep both.
+            if !removed { _ = renameatx_np(fd,held,fd,name,flags) }
+        }
+        try revalidate()
+        guard try matches(held) else { throw BridgeFailure.changed }
+        guard unlinkat(fd,held,0) == 0 else { throw BridgeFailure.io }
+        removed = true
     }
 
     // One owner serializes cursor access and holds the pinned directory.

@@ -103,3 +103,50 @@ func respondRetentionRejectsBusyQueueAndDirectoryReplacement() throws {
     #expect(try replacement.read(name)?.data == data)
     #expect(try dir.read(name)?.data == data)
 }
+
+@Test("SEC-7: replacement during retirement survives, and interrupted owned retirement is retried")
+func respondRetentionPreservesConcurrentReplacement() throws {
+    let f = try RetentionFixture(), dir = try f.directory(.requests)
+    let name = UUID().uuidString + ".json", original = Data([10]), replacement = Data([11])
+    let held = ".adb-retiring-" + UUID().uuidString + "-" + name
+    try dir.put(original,name:name,retention:.init(.requests))
+    let snapshot = try #require(try dir.read(name,limit:4096,readRetention:true))
+    var checks = 0
+    #expect(throws: BridgeFailure.changed) {
+        try dir.retire(name,as:held,previous:snapshot) {
+            checks += 1
+            if checks == 2 { try dir.put(replacement,name:name,existing:snapshot) }
+        }
+    }
+    #expect(try dir.names() == [name])
+    #expect(try dir.read(name)?.data == replacement)
+
+    // Start another owned file so we can exercise the restore collision.
+    let collision = UUID().uuidString + ".json"
+    try dir.put(original,name:collision,retention:.init(.requests))
+    let previous = try #require(try dir.read(collision,limit:4096,readRetention:true))
+    let collisionHeld = ".adb-retiring-" + UUID().uuidString + "-" + collision
+    checks = 0
+    // Reproduce a writer opening the staged inode under an independently
+    // held descriptor before its final validation, and occupying the old name.
+    #expect(throws: BridgeFailure.changed) {
+        try dir.retire(collision,as:collisionHeld,previous:previous) {
+            checks += 1
+            if checks == 3 {
+                try dir.put(replacement,name:collision)
+                let file = try FileHandle(forWritingTo:f.path.appendingPathComponent("requests/" + collisionHeld))
+                try file.write(contentsOf:Data([99]))
+                try file.close()
+            }
+        }
+    }
+    #expect(try dir.read(name)?.data == replacement)
+    #expect(try dir.read(collision)?.data == replacement)
+    #expect(try dir.read(collisionHeld)?.data == Data([99]))
+    let recoverable = UUID().uuidString + ".json"
+    try dir.put(original,name:recoverable,retention:.init(.requests))
+    let interrupted = ".adb-retiring-" + UUID().uuidString + "-" + recoverable
+    #expect(renameatx_np(dir.fd,recoverable,dir.fd,interrupted,UInt32(RENAME_EXCL)) == 0)
+    #expect(f.prune() == 1)
+    #expect(Set(try dir.names()) == [name,collision,collisionHeld])
+}

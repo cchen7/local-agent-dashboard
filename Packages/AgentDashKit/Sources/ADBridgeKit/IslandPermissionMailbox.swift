@@ -184,6 +184,7 @@ package struct IslandPermissionMailbox: Sendable {
         let request = BridgePermissionRequest(v:kind.rawValue,id:UUID(),heartbeatOwner:owner,sessionID:sessionID,
                                               issued:now,expires:now.addingTimeInterval(Double(duration)),writePreview:writePreview)
         let data = try BridgeJSON.encode(request)
+        guard data.count <= 4096 else { throw BridgeFailure.tooLarge }
         try queueLock.check(in:root)
         try requests.put(data,name:request.name,retention:kind == .respondWrite ? .init(.requests) : nil)
         return Pending(request:request,deadline:instant + .seconds(duration),encoded:data,endpoint:endpoint)
