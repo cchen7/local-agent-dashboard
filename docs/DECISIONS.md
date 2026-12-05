@@ -1245,6 +1245,14 @@ confirmed turn retains the target. A later prompt, different lifecycle, end
 or privacy decision invalidates it. The Done timer and its hover pause
 remain independent of app activation.
 
+## DEV-123 — Limit the mute chord to the Island keyboard panel (ISL-63)
+
+Register ⇧⌘M only in the same keyboard-opened scope as Escape and Open
+Dashboard. Toggle the footer's existing sound preference on a complete
+press and release; muting stops Island audio without changing other
+event settings or system volume. Register no shortcut in a hovered or
+pointer-opened panel.
+
 ## DEV-124 — Show the live hook directory, open only after revalidation (ISL-73)
 
 Connected Settings displays the directory currently opened by its reader.

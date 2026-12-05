@@ -953,6 +953,23 @@
         }
       }
     },
+    "Toggle Island sounds (⇧⌘M)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle Island sounds (⇧⌘M)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换灵动岛声音（⇧⌘M）"
+          }
+        }
+      }
+    },
     "Play island sounds": {
       "extractionState": "manual",
       "localizations": {
