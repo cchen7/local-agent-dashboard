@@ -47,3 +47,44 @@ func islandApprovalQueueMasksEncodedHeaders() throws {
     #expect(project.contains("Authorization") && project.contains("••••••") && !project.contains("qa-queue-project"))
     #expect(tool.contains("Set-Cookie") && tool.contains("••••••") && !tool.contains("qa-queue-tool"))
 }
+
+@Test("ISL-20: late earlier requests do not replay the displaced request's sound")
+func approvalSoundDoesNotReplayWhenHeadReturns() {
+    var audio = IslandApprovalSoundHistory()
+    let now = Date(timeIntervalSince1970:100)
+    let expires = now.addingTimeInterval(60)
+    let later = UUID(), earlier = UUID(), next = UUID()
+    let sounds = [
+        audio.recordPresentation(later,expires:expires,now:now),
+        audio.recordPresentation(earlier,expires:expires,now:now.addingTimeInterval(1)),
+        audio.recordPresentation(later,expires:expires,now:now.addingTimeInterval(2)),
+        audio.recordPresentation(next,expires:expires,now:now.addingTimeInterval(3)),
+        audio.recordPresentation(earlier,expires:expires,now:now.addingTimeInterval(4)),
+        audio.recordPresentation(UUID(),expires:expires,now:expires),
+    ]
+    #expect(sounds == [true,true,false,true,false,false])
+}
+
+@Test("NFR-I6: capacity recovery does not replay a skipped live request")
+func approvalSoundHistoryRemembersOverflowUntilExpiry() {
+    var audio = IslandApprovalSoundHistory()
+    let now = Date(timeIntervalSince1970:100)
+    let short = now.addingTimeInterval(15), long = now.addingTimeInterval(60)
+    let overflow = now.addingTimeInterval(30), overlap = now.addingTimeInterval(40)
+    let first = UUID(), skipped = UUID(), alsoSkipped = UUID()
+    let filled = audio.recordPresentation(first,expires:long,now:now)
+    #expect(filled)
+    for _ in 1..<256 {
+        let added = audio.recordPresentation(UUID(),expires:short,now:now)
+        #expect(added)
+    }
+    let sounds = [
+        audio.recordPresentation(skipped,expires:overflow,now:now),
+        audio.recordPresentation(skipped,expires:overflow,now:short),
+        audio.recordPresentation(alsoSkipped,expires:overlap,now:short),
+        audio.recordPresentation(alsoSkipped,expires:overlap,now:overflow),
+        audio.recordPresentation(UUID(),expires:long,now:overlap),
+        audio.recordPresentation(first,expires:long,now:overlap),
+    ]
+    #expect(sounds == [false,false,false,false,true,false])
+}

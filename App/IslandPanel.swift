@@ -157,6 +157,7 @@ struct IslandWriteDenialEditor: Equatable {
     private let tones = IslandTones()
     private let outsideClicks = IslandOutsideClicks()
     @ObservationIgnored private var lastPresentedQualification: UUID?
+    @ObservationIgnored private var approvalSounds = IslandApprovalSoundHistory()
     @ObservationIgnored private var codexNoticeOpenedPanel = false
     @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
     @ObservationIgnored private var approvalSource: IslandPermissionQualification.Request?
@@ -342,8 +343,8 @@ struct IslandWriteDenialEditor: Equatable {
                                exclusions:model.sessionExclusions,home:model.projectPathHome)
         if !p.enabled { expanded = nil; keyboardOrigin = nil; hoverTask?.cancel(); expiry?.cancel() }
         keys.toggle(1, key: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), enable: p.enabled && p.shortcut)
-        // A collapsed request remains pending. Subsequent refreshes of its
-        // same UUID do not reopen it or play its arrival sound again.
+        // A collapsed request stays pending. Refreshing the same head does
+        // not reopen it; if it later returns to the head, its sound stays used.
         let approval = next == nil ? nil : integration.qualificationApprovals.first
         if approvalSource != approval {
             approvalSource = approval
@@ -362,9 +363,13 @@ struct IslandWriteDenialEditor: Equatable {
             close()
             return
         }
-        if arrival, let approval, let screen = screens.first {
-            let tone: IslandSoundEvent = approval.isQuestion ? .question : approval.isPlan ? .planReady : .approval
-            if p.sound, p.volume > 0 { tones.play(tone,prefs:p,imported:model.islandSounds.pack?.audio(for:tone)) }
+        if arrival, let approval {
+            let shouldSound = approvalSounds.recordPresentation(approval.id,expires:approval.expires)
+            guard let screen = screens.first else { render(); return }
+            if shouldSound, p.sound, p.volume > 0 {
+                let tone: IslandSoundEvent = approval.isQuestion ? .question : approval.isPlan ? .planReady : .approval
+                tones.play(tone,prefs:p,imported:model.islandSounds.pack?.audio(for:tone))
+            }
             if !approval.isCodexShellNotice || expanded == nil {
                 open(Self.number(screen), codexNotice:approval.isCodexShellNotice)
             } else {
