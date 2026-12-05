@@ -286,7 +286,9 @@ public enum IslandBridgeFeed {
         return .init(key, at:event.timestamp, kind:kind, terminal:event.terminal.map {
             .init(bundleID:$0.bundleID,directory:$0.cwd,tty:$0.tty,
                   process:$0.process.map { .init(pid:$0.pid,startedAtMicros:$0.startedAtMicros) },
-                  iTermSessionGUID:$0.iTermSessionGUID)
+                  iTermSessionGUID:$0.iTermSessionGUID,ptyGeneration:$0.ptyGeneration.map {
+                      .init(fileSystemDevice:$0.fileSystemDevice,terminalDevice:$0.terminalDevice,inode:$0.inode)
+                  })
         }, recordID:event.id)
     }
 }

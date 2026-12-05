@@ -24,6 +24,12 @@ import AppKit
         return app
     }
 
+    func livePTYGeneration(for path: String) -> IslandPTYGeneration? {
+        BridgePTYGeneration.readOwnedNode(path).map {
+            .init(fileSystemDevice:$0.fileSystemDevice,terminalDevice:$0.terminalDevice,inode:$0.inode)
+        }
+    }
+
     func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp? {
         guard let app = running(bundleID,matching:process) else { return nil }
         // AppKit doesn't always supply launchDate for a separately started

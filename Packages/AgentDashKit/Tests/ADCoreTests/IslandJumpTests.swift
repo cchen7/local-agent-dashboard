@@ -88,12 +88,15 @@ func iTermRequiresBothTheExactTTYAndStableGUID() throws {
     var current: IslandJumpApp? = app()
     var earlier: IslandJumpApp?
     var activated = 0, reads = 0, vanishOnSecondRead = false
+    var liveTTY: [String:IslandPTYGeneration] = [:]
+    var beforeActivationReturns: (() -> Void)?
+    func livePTYGeneration(for path: String) -> IslandPTYGeneration? { liveTTY[path] }
     func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp? {
         reads += 1
         if vanishOnSecondRead && reads >= 2 { return nil }
         return [current,earlier].compactMap { $0 }.first { $0.bundleID == bundleID && $0.process == process }
     }
-    func activate(_ app: IslandJumpApp) async -> Bool { activated += 1; return true }
+    func activate(_ app: IslandJumpApp) async -> Bool { activated += 1; beforeActivationReturns?(); return true }
 }
 
 @Test @MainActor func anotherRunningInstanceDoesNotObscureTheRecordedProcess() async {
@@ -250,4 +253,87 @@ func iTermRequiresBothTheExactTTYAndStableGUID() throws {
     ws.current = app("org.example.Terminal")
     #expect(await router.jump(hint(a,"org.example.Terminal"), preciseOptIn: true) == .activated)
     #expect(driver.enumerations == 1 && driver.focused.isEmpty)
+}
+
+@Test("ISL-52: a live exact Apple Terminal TTY can qualify, but two matching names cannot")
+@MainActor func terminalJumpRequiresLiveUnambiguousPTY() async {
+    let terminal = IslandJumpTerminal.terminal
+    let tty = "/dev/ttys009"
+    let recorded = IslandPTYGeneration(fileSystemDevice:27,terminalDevice:9,inode:106)
+    let query = IslandJumpHint(session:a,bundleID:terminal.rawValue,tty:tty,process:original,ptyGeneration:recorded)
+    let space = FakeWorkspace(), driver = FakeDriver()
+    space.current = app(terminal.rawValue)
+    space.liveTTY[tty] = recorded
+    let match = candidate("tab",tty)
+    driver.rows = [candidate("not-the-same","/dev/ttys09"),match]
+    #expect(IslandJumpMatcher.match(query,terminal:terminal,among:[match]) == .none)
+    #expect(IslandJumpMatcher.match(query,terminal:terminal,among:[match],livePTYGeneration:recorded) == .unique(match))
+    let router = IslandJumpRouter(workspace:space,precise:driver)
+
+    #expect(await router.jump(query,preciseOptIn:false) == .activated)
+    #expect(driver.enumerations == 0)
+    #expect(await router.jump(query,preciseOptIn:true) == .focused(match))
+    driver.rows.append(candidate("another",tty))
+    #expect(await router.jump(query,preciseOptIn:true) == .activated)
+    #expect(driver.focused == [match.id])
+}
+
+@Test("ISL-52: same-name PTY replacement cannot authorize dispatch or a precise receipt")
+@MainActor func terminalJumpDoesNotTrustARecycledPTY() async {
+    let terminal = IslandJumpTerminal.terminal
+    let tty = "/dev/ttys009"
+    let older = IslandPTYGeneration(fileSystemDevice:27,terminalDevice:9,inode:100)
+    let newer = IslandPTYGeneration(fileSystemDevice:27,terminalDevice:9,inode:101)
+    let query = IslandJumpHint(session:a,bundleID:terminal.rawValue,tty:tty,process:original,ptyGeneration:older)
+    let space = FakeWorkspace(), driver = FakeDriver()
+    space.current = app(terminal.rawValue)
+    driver.rows = [candidate("tab-now-using-this-name",tty)]
+    let router = IslandJumpRouter(workspace:space,precise:driver)
+
+    space.liveTTY[tty] = newer
+    #expect(IslandJumpMatcher.match(query,terminal:terminal,among:driver.rows,livePTYGeneration:newer) == .none)
+    #expect(await router.jump(query,preciseOptIn:true) == .activated)
+    #expect(driver.consentChecks == 0 && driver.enumerations == 0 && driver.focused.isEmpty)
+
+    space.liveTTY[tty] = older
+    driver.beforeEnumeratingReturns = { space.liveTTY[tty] = newer }
+    #expect(await router.jump(query,preciseOptIn:true) == .activated)
+    #expect(driver.focused.isEmpty)
+    driver.beforeEnumeratingReturns = nil
+
+    space.liveTTY[tty] = older
+    driver.beforeDispatch = { space.liveTTY[tty] = newer }
+    #expect(await router.jump(query,preciseOptIn:true) == .activated)
+    #expect(driver.focused.isEmpty)
+    driver.beforeDispatch = nil
+
+    space.liveTTY[tty] = older
+    space.beforeActivationReturns = { space.liveTTY[tty] = newer }
+    #expect(await router.jump(query,preciseOptIn:true) == .activated)
+    #expect(driver.focused == ["tab-now-using-this-name"])
+}
+
+@Test("ISL-52: dispatch revalidates after a synchronous foreground notice")
+@MainActor func terminalJumpRevalidatesAfterForegroundNotice() async {
+    let tty = "/dev/ttys009"
+    let prior = IslandPTYGeneration(fileSystemDevice:27,terminalDevice:9,inode:100)
+    let reused = IslandPTYGeneration(fileSystemDevice:27,terminalDevice:9,inode:101)
+    let terminal = IslandJumpTerminal.terminal
+    let query = IslandJumpHint(session:a,bundleID:terminal.rawValue,tty:tty,process:original,ptyGeneration:prior)
+    let space = FakeWorkspace(), driver = FakeDriver()
+    space.current = app(terminal.rawValue)
+    space.liveTTY[tty] = prior
+    driver.rows = [candidate("target",tty)]
+    let router = IslandJumpRouter(workspace:space,precise:driver)
+
+    #expect(await router.jump(query,preciseOptIn:true,willChangeForeground:{ _ in
+        space.liveTTY[tty] = reused
+    }) == .activated)
+    #expect(driver.focused.isEmpty && space.activated == 1)
+
+    space.liveTTY[tty] = prior
+    var current = true
+    #expect(await router.jump(query,preciseOptIn:true,willChangeForeground:{ _ in current = false },
+                              isCurrent:{ current }) == .unavailable)
+    #expect(driver.focused.isEmpty && space.activated == 1)
 }
