@@ -57,6 +57,10 @@ public enum IslandPermissionQualification {
         public var isWriteFixture: Bool { source.kind == .writeFixture }
         public var isRespondWrite: Bool { source.kind == .respondWrite }
         public var canAllowOnce: Bool { source.writePreview?.truncated != true }
+        public var localReminder: IslandApprovalReminder.Pending? {
+            guard isRespondWrite || isRespondQuestion || isRespondPlan else { return nil }
+            return .init(id:id,expires:expires)
+        }
 
         public func acceptsWriteDenialReason(_ text: String) -> Bool {
             isRespondWrite && RespondWriteDenial.protectedReason(text) != nil

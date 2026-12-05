@@ -1571,3 +1571,13 @@ discards its draft.
 Return is kept inside the editor. The panel and mailbox recheck the active
 request and the bridge sends the protected reason only for a valid explicit
 denial. No new hook or response format is needed.
+
+## DEV-147 — Use only the verified live queue for hidden-Island reminders
+
+The opt-in local alert has fixed text and no approval action. It uses
+availability on the active display and Space, not an accessibility or
+screen-capture grant. Old arrivals are not replayed after a display change
+or after enabling the setting. The app checks macOS alert authorization
+before delivery and requests it only from the user's enable action. Observe
+has no qualified explicit approval producer for notifications. The alert
+does not start an approval reader or defer the terminal's native prompt.

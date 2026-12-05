@@ -312,6 +312,13 @@ at most 1,024 UTF-8 bytes before and after masking. The pinned Claude CLI
 receives the protected reason in the `PermissionRequest` denial's `message`;
 a response with no reason retains the standard denial message.
 
+Local approval reminders read only the outstanding request identity and
+expiry from the verified Respond queue. No notification fields are derived
+from the agent's text or arguments. Inference recognizes the
+`approval_requested` index signal, but no shipping adapter currently
+emits one with verified live provenance for notifications; neither this
+index status nor ambiguous waiting is a notification source.
+
 ### EXP-I5 · Bundled backend discovery
 
 The installed `com.openai.codex` desktop bundle, version 26.1120.50957,

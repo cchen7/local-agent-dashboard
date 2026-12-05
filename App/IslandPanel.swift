@@ -274,6 +274,15 @@ struct IslandWriteDenialEditor: Equatable {
         model.islandIntegration.changed = { [weak self] in self?.configure() }
         keys.action = { [weak self] id in self?.key(id) }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(approvalVisibilityChanged(_:)),
+                                               name:NSApplication.didHideNotification,object:NSApp)
+        NotificationCenter.default.addObserver(self,selector:#selector(approvalVisibilityChanged(_:)),
+                                               name:NSApplication.didUnhideNotification,object:NSApp)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(approvalVisibilityChanged(_:)),
+                                                           name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        model.islandApprovalNotifications.panelIsVisible = { [weak self] in
+            self?.hasVisiblePanel ?? true
+        }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged(_:)),
                 name: NSWorkspace.didActivateApplicationNotification, object: nil)
         questionKeyMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
@@ -466,7 +475,29 @@ struct IslandWriteDenialEditor: Equatable {
         }
         outsideClicks.observe(expanded.flatMap { panels[$0] }) { [weak self] in self?.close() }
         refreshPanelKeyboard()
+        refreshApprovalNotifications()
         syncUsage()
+    }
+
+    private var hasVisiblePanel: Bool {
+        !NSApp.isHidden && panels.values.contains { $0.isVisible && $0.isOnActiveSpace }
+    }
+
+    @objc private func approvalVisibilityChanged(_ notification: Notification) {
+        refreshApprovalNotifications()
+    }
+
+    private func refreshApprovalNotifications() {
+        let bridge = model.islandIntegration
+        guard bridge.respondEnabled, bridge.state == .connected, model.islandPreferences.enabled,
+              !model.changingPrivacy, !model.clearingIndex else {
+            model.islandApprovalNotifications.observe([])
+            return
+        }
+        let pending = bridge.qualificationApprovals
+            .filter { $0.id != bridge.qualificationInFlight }
+            .compactMap(\.localReminder)
+        model.islandApprovalNotifications.observe(pending)
     }
 
     private func refreshPanelKeyboard() {
