@@ -216,8 +216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.islandApprovalNotifications.stop()
         Task {
             async let settings: Void = model.finishResumeWrites()
+            async let notifications: Void = model.islandApprovalNotifications.finishForTermination()
             await model.islandIntegration.finishForTermination()
             await settings
+            await notifications
             replyToTermination(sender)
         }
         Task { try? await Task.sleep(for: .seconds(2)); replyToTermination(sender) }

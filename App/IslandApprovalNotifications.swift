@@ -1,4 +1,5 @@
 import ADIsland
+import Darwin
 import Foundation
 import Observation
 import UserNotifications
@@ -16,6 +17,7 @@ import UserNotifications
     @ObservationIgnored private var policy = IslandApprovalReminder()
     @ObservationIgnored private var notice: Notice?
     @ObservationIgnored private var delivery: Task<Void,Never>?
+    @ObservationIgnored private var submissions: [String:Task<Void,Never>] = [:]
     @ObservationIgnored private var expiry: Task<Void,Never>?
     @ObservationIgnored private var permissionCheck: Task<Void,Never>?
     @ObservationIgnored private var stopped = false
@@ -25,7 +27,7 @@ import UserNotifications
 
     private struct Notice: Equatable {
         let request: IslandApprovalReminder.Pending
-        let identifier = "island-approval." + UUID().uuidString
+        let identifier = "island-approval.\(getpid())." + UUID().uuidString
     }
 
     init(prefix: String?) {
@@ -36,6 +38,7 @@ import UserNotifications
 
     func installDelegate() {
         center.delegate = self
+        Task { await removeAbandonedNotices() }
         #if AGENTDASH_SYNTHETIC_ONLY
         if Self.reportsSyntheticNotices {
             Task {
@@ -122,11 +125,14 @@ import UserNotifications
         guard let next else { return }
         let item = Notice(request:next)
         notice = item
-        delivery = Task { [weak self] in
+        let submission = Task { [weak self] in
+            defer { self?.submissions[item.identifier] = nil }
             // Give an ordered AppKit panel a turn to settle on its Space.
             do { try await Task.sleep(for:.milliseconds(150)) } catch { return }
             await self?.deliver(item)
         }
+        submissions[item.identifier] = submission
+        delivery = submission
         expiry = Task { [weak self] in
             do { try await Task.sleep(for:.seconds(max(0,next.expires.timeIntervalSinceNow))) } catch { return }
             guard let self, self.notice == item else { return }
@@ -191,6 +197,30 @@ import UserNotifications
         stopped = true
         permissionCheck?.cancel()
         withdraw()
+    }
+
+    func finishForTermination() async {
+        // A canceled task may already have handed a request to the system.
+        // Keep its completion alive so deliver can remove a late addition.
+        let outstanding = Array(submissions.values)
+        for task in outstanding { await task.value }
+    }
+
+    /// Quit has a bounded wait, and a process can crash. At the next launch
+    /// clean up only alerts minted here by a process that no longer exists.
+    private func removeAbandonedNotices() async {
+        let pending = await center.pendingNotificationRequests().map(\.identifier)
+        let delivered = await center.deliveredNotifications().map(\.request.identifier)
+        let abandoned = Set(pending + delivered).filter { identifier in
+            let parts = identifier.split(separator:".",omittingEmptySubsequences:false)
+            guard parts.count == 3, parts[0] == "island-approval",
+                  let owner = Int32(parts[1]), owner > 1, owner != getpid(),
+                  let id = UUID(uuidString:String(parts[2])), id.uuidString == parts[2] else { return false }
+            return kill(owner,0) == -1 && errno == ESRCH
+        }
+        guard !abandoned.isEmpty else { return }
+        center.removePendingNotificationRequests(withIdentifiers:Array(abandoned))
+        center.removeDeliveredNotifications(withIdentifiers:Array(abandoned))
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

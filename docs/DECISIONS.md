@@ -1581,3 +1581,6 @@ or after enabling the setting. The app checks macOS alert authorization
 before delivery and requests it only from the user's enable action. Observe
 has no qualified explicit approval producer for notifications. The alert
 does not start an approval reader or defer the terminal's native prompt.
+Normal quit waits for submissions within the app's quit deadline, retracting
+even a late add. Startup checks this feature's own alert identifiers and
+removes those whose issuing process has exited.
