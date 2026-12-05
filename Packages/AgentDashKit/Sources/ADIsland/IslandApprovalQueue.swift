@@ -52,3 +52,21 @@ public struct IslandApprovalQueue: Sendable {
         waiting = ordered.dropFirst().prefix(9).map(\.summary)
     }
 }
+
+/// One sound opportunity per live request, even if it leaves and re-enters the head.
+public struct IslandApprovalSoundHistory {
+    private static let capacity = 256
+    private var presented: [UUID:Date] = [:]
+
+    public init() {}
+
+    /// Call on the first display attempt, even if the sound is muted or no
+    /// display is available. The next refresh is not a new arrival.
+    public mutating func recordPresentation(_ id: UUID, expires: Date, now: Date = .now) -> Bool {
+        presented = presented.filter { $0.value > now }
+        // Never evict a live entry to play another sound under heavy churn.
+        guard expires > now, presented[id] == nil, presented.count < Self.capacity else { return false }
+        presented[id] = expires
+        return true
+    }
+}

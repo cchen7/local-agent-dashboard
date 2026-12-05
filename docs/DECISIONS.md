@@ -1582,3 +1582,12 @@ reader. Neither authorizing a different operation nor storing its command
 is necessary to remind the user. The callback returns without sending a
 verdict; the App can only show a short hint. Keep full Codex Respond open
 until complete, trusted action data is available for the same request.
+
+## DEV-149 — Remember approval arrival sounds independently of queue order
+
+The panel remembers the verified request IDs it has presented until they
+expire. A request displaced by a late older request can be presented again
+without another arrival sound. Mute and unavailable displays still consume
+the first opportunity. At capacity, keep the live entries and skip new sounds
+rather than replaying a known request. This changes neither queue order nor
+whether and how a request can receive a decision.

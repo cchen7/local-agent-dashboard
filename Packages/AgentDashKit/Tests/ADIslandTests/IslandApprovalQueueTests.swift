@@ -47,3 +47,32 @@ func islandApprovalQueueMasksEncodedHeaders() throws {
     #expect(project.contains("Authorization") && project.contains("••••••") && !project.contains("qa-queue-project"))
     #expect(tool.contains("Set-Cookie") && tool.contains("••••••") && !tool.contains("qa-queue-tool"))
 }
+
+@Test("ISL-20: late earlier requests do not replay the displaced request's sound")
+func approvalSoundDoesNotReplayWhenHeadReturns() {
+    var audio = IslandApprovalSoundHistory()
+    let now = Date(timeIntervalSince1970:100)
+    let expires = now.addingTimeInterval(60)
+    let later = UUID(), earlier = UUID(), next = UUID()
+    #expect(audio.recordPresentation(later,expires:expires,now:now))
+    #expect(audio.recordPresentation(earlier,expires:expires,now:now.addingTimeInterval(1)))
+    #expect(!audio.recordPresentation(later,expires:expires,now:now.addingTimeInterval(2)))
+    #expect(audio.recordPresentation(next,expires:expires,now:now.addingTimeInterval(3)))
+    #expect(!audio.recordPresentation(earlier,expires:expires,now:now.addingTimeInterval(4)))
+    #expect(!audio.recordPresentation(UUID(),expires:expires,now:expires))
+}
+
+@Test("NFR-I6: sound history does not evict live entries when new arrivals fill it")
+func approvalSoundHistoryClearsExpiredEntriesOnly() {
+    var audio = IslandApprovalSoundHistory()
+    let now = Date(timeIntervalSince1970:100)
+    let soon = now.addingTimeInterval(15), later = now.addingTimeInterval(60)
+    let first = UUID()
+    #expect(audio.recordPresentation(first,expires:later,now:now))
+    for _ in 1..<256 {
+        #expect(audio.recordPresentation(UUID(),expires:soon,now:now))
+    }
+    #expect(!audio.recordPresentation(UUID(),expires:later,now:now))
+    #expect(audio.recordPresentation(UUID(),expires:later,now:soon))
+    #expect(!audio.recordPresentation(first,expires:later,now:soon))
+}
