@@ -1,0 +1,99 @@
+import Darwin
+import Foundation
+
+/// Private launch authorization, distinct from client identity and from an
+/// explicit answer. The current qualification caller is a separate test tool.
+package struct RespondInvocationStore: Sendable {
+    private static let subdirectory = "respond-invocations"
+    private static let limit = 4096
+    private static let second: UInt64 = 1_000_000_000
+    private static let maximumLifetime = 600
+    private let path: String
+    private let root, directory: BridgeDirectory
+
+    package struct Permit: Codable, Equatable, Sendable {
+        fileprivate let v: Int
+        package let id: UUID
+        fileprivate let cliVersion: String
+        package let launcher: BridgeProcessIdentity
+        package let session: UUID
+        fileprivate let issued: UInt64
+        package let expires: UInt64
+
+        package var fileName: String { id.uuidString + ".json" }
+
+        fileprivate func active(at time: UInt64) -> Bool {
+            v == 1 && cliVersion == RespondClientIdentity.claudeVersion && launcher.valid
+                && issued > 0 && issued <= time && time < expires
+                && expires - issued <= UInt64(RespondInvocationStore.maximumLifetime)*RespondInvocationStore.second
+        }
+    }
+
+    package struct Grant: Equatable, Sendable {
+        package let permit: Permit
+        fileprivate let directoryIdentity, fileIdentity: BridgeSpoolIdentity
+        fileprivate let originalBytes: Data
+    }
+
+    package init(root url: URL, preparing: Bool = false) throws {
+        let root = try BridgeDirectory.anchor(url,privateMode:true)
+        path = url.path
+        self.root = root
+        directory = try root.child(Self.subdirectory,create:preparing,privateMode:true)
+        try checkDirectory()
+    }
+
+    private func checkDirectory() throws {
+        try root.checkPath(path)
+        try root.checkPrivateChild(Self.subdirectory,held:directory)
+    }
+
+    private static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) }
+
+    /// Called by explicit preparation, while its parent is still the shell
+    /// that will exec the requested image. This does not start any process.
+    package func prepare(executable: URL, session: UUID, lifetimeSeconds: Int) throws -> Permit {
+        guard (1...Self.maximumLifetime).contains(lifetimeSeconds),
+              let launcher = BridgeProcessIdentity.running(getppid()),
+              RespondClientIdentity.matchesExecutable(executable),
+              launcher.pid == getppid(), BridgeProcessIdentity.running(launcher.pid) == launcher
+        else { throw BridgeFailure.unowned }
+        let issued = Self.now()
+        let (expires, overflow) = issued.addingReportingOverflow(UInt64(lifetimeSeconds)*Self.second)
+        guard issued > 0, !overflow else { throw BridgeFailure.badConfiguration }
+        let permit = Permit(v:1,id:UUID(),cliVersion:RespondClientIdentity.claudeVersion,
+                            launcher:launcher,session:session,issued:issued,expires:expires)
+        try checkDirectory()
+        try directory.put(BridgeJSON.encode(permit),name:permit.fileName)
+        return permit
+    }
+
+    private func fileName(_ id: UUID) -> String { id.uuidString + ".json" }
+
+    /// A valid signature alone cannot authorize a different invocation.
+    package func authorize(id: UUID, sessionID: String) throws -> Grant? {
+        try checkDirectory()
+        let name = fileName(id)
+        guard let file = try directory.read(name,limit:Self.limit),
+              let permit = try? BridgeJSON.decode(Permit.self,file.data), permit.id == id,
+              permit.active(at:Self.now()), permit.launcher.pid == getppid(),
+              sessionID.utf8.elementsEqual(permit.session.uuidString.lowercased().utf8),
+              RespondClientIdentity.directCaller() == permit.launcher
+        else { return nil }
+        // Signature validation can take time. Recheck the still-live original
+        // private record after that validation, without refreshing its lifetime.
+        try checkDirectory()
+        let directoryIdentity = try directory.identity()
+        guard let latest = try directory.read(name,limit:Self.limit),
+              latest.identity == file.identity, latest.data == file.data,
+              permit.active(at:Self.now()), permit.launcher.pid == getppid(),
+              BridgeProcessIdentity.running(permit.launcher.pid) == permit.launcher else { return nil }
+        return .init(permit:permit,directoryIdentity:directoryIdentity,fileIdentity:file.identity,originalBytes:file.data)
+    }
+
+    /// Validate again before publishing a later decision, against the same
+    /// record that was accepted, not a new record with the same name.
+    package func stillAuthorized(_ grant: Grant, sessionID: String) throws -> Bool {
+        try authorize(id:grant.permit.id,sessionID:sessionID) == grant
+    }
+}

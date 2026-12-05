@@ -147,6 +147,7 @@ package final class BridgeDirectory: @unchecked Sendable {
         package let mode: mode_t
         package let modified: Date
         package let inode: ino_t
+        package let identity: BridgeSpoolIdentity
     }
     package func read(_ name: String, limit: Int = 256 * 1024, privateMode: Bool = true) throws -> File? {
         try Self.name(name)
@@ -171,7 +172,9 @@ package final class BridgeDirectory: @unchecked Sendable {
         }
         return File(data: data, mode: info.st_mode & 0o777,
                     modified: Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec)),
-                    inode: info.st_ino)
+                    inode: info.st_ino,
+                    identity: .init(device:Int64(info.st_dev),inode:UInt64(info.st_ino),
+                                    born:Int64(info.st_birthtimespec.tv_sec),nanos:Int64(info.st_birthtimespec.tv_nsec)))
     }
 
     package func put(_ data: Data, name: String, existing: File? = nil, mode: mode_t = 0o600) throws {
