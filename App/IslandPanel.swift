@@ -281,8 +281,7 @@ struct IslandPreferences: Codable, Equatable {
         if let expanded, !ids.contains(expanded) { self.expanded = nil; keyboardOrigin = nil }
         if let intent = jumpIntent, !isCurrent(intent) { cancelJump() }
         for id in Array(panels.keys) where !ids.contains(id) || (monitor.mode == .idle && expanded != id) {
-            panels.removeValue(forKey: id)?.orderOut(nil)
-            if hoverID == id { hoverID = nil; hoverTask?.cancel() }
+            removePanel(id)
         }
         for screen in active where monitor.mode != .idle || expanded == Self.number(screen) {
             position(screen)
@@ -301,6 +300,19 @@ struct IslandPreferences: Codable, Equatable {
         keys.toggle(3,key:UInt32(kVK_ANSI_D),modifiers:UInt32(cmdKey),enable:enabled)
         keys.toggle(IslandHotKeys.muteID,key:UInt32(kVK_ANSI_M),modifiers:UInt32(shiftKey | cmdKey),enable:enabled)
     }
+
+    @discardableResult private func removePanel(_ id: UInt32) -> Bool {
+        guard let old = panels.removeValue(forKey: id) else { return false }
+        (old.contentView as? TrackedIslandView)?.pointer = nil
+        let hovered = hoverID == id
+        if hovered {
+            hoverID = nil; hoverTask?.cancel(); hoverTask = nil
+            if monitor.banner != nil { scheduleExpiry() }
+        }
+        old.orderOut(nil)
+        return hovered
+    }
+
     private func position(_ screen: NSScreen) {
         let id = Self.number(screen), open = expanded == id
         let left = screen.auxiliaryTopLeftArea, right = screen.auxiliaryTopRightArea
@@ -322,16 +334,14 @@ struct IslandPreferences: Codable, Equatable {
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenNone
         let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, mode]
         let panel: OverlayPanel
+        var replacedHoveredPanel = false
         if let old = panels[id], old.collectionBehavior == behavior {
             panel = old
             if let host = old.contentView as? TrackedIslandView { host.rootView = surface }
         } else {
             // Changing the flags of an ordered window does not always
             // remove it from the Space it already joined.
-            if let old = panels[id] {
-                (old.contentView as? TrackedIslandView)?.pointer = nil
-                old.orderOut(nil)
-            }
+            replacedHoveredPanel = removePanel(id)
             panel = OverlayPanel(contentRect: fit.frame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
             panel.identifier = .init("island.panel"); panel.setAccessibilityIdentifier("island.panel")
             panel.title = String(localized: "Island"); panel.isReleasedWhenClosed = false
@@ -349,6 +359,20 @@ struct IslandPreferences: Codable, Equatable {
         panel.sharingType = model.islandPreferences.allowCapture ? .readOnly : .none
         panel.place(fit,on:screen)
         if !panel.isVisible { panel.orderFrontRegardless() }
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
+            FileHandle.standardOutput.write(Data(
+                "synthetic-island: panel \(id) number \(panel.windowNumber) flags \(panel.collectionBehavior.rawValue) active \(panel.isOnActiveSpace)\n".utf8))
+        }
+        #endif
+        if replacedHoveredPanel && open && panel.isOnActiveSpace && panel.frame.contains(NSEvent.mouseLocation) {
+            // An expanded replacement can receive mouse exit without a new
+            // arrival when its tracking area is created under the pointer.
+            hoverID = id
+            if let deadline = expiryAt {
+                remaining = max(.zero, ContinuousClock.now.duration(to:deadline)); expiryAt = nil; expiry?.cancel()
+            }
+        }
     }
     func open(_ id: UInt32, keyboard: Bool = false) {
         hoverTask?.cancel()
@@ -506,6 +530,7 @@ struct IslandPreferences: Codable, Equatable {
         }
     }
     private func pointer(_ inside: Bool, id: UInt32) {
+        guard let panel = panels[id] else { return }
         if !inside && hoverID != id { return }
         hoverTask?.cancel(); hoverID = inside ? id : nil
         if inside {
@@ -517,11 +542,12 @@ struct IslandPreferences: Codable, Equatable {
             if monitor.banner != nil { scheduleExpiry() }
             guard expanded == id else { return }
         }
-        hoverTask = Task { [weak self] in
+        hoverTask = Task { [weak self, weak panel] in
             try? await Task.sleep(for: .milliseconds(inside ? 300 : 400))
-            guard let self,!Task.isCancelled,self.model.islandPreferences.enabled else { return }
+            guard let self, let panel, !Task.isCancelled, self.panels[id] === panel,
+                  self.model.islandPreferences.enabled else { return }
             if inside {
-                guard self.panels[id]?.isOnActiveSpace == true else { return }
+                guard panel.isOnActiveSpace else { return }
                 self.open(id)
             } else {
                 self.close()
