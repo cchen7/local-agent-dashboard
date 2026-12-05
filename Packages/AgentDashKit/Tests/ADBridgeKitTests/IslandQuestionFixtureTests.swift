@@ -1,4 +1,5 @@
 @testable import ADBridgeKit
+import Foundation
 import Testing
 
 private let nativeSelections: [IslandQuestionFixture.Selection] = [
@@ -17,9 +18,14 @@ func fixtureQuestionAnswerMatchesNativeTranscript() {
 }
 
 @Test("ISL-30: the fixture rejects partial answers and mismatched question or selection")
-func fixtureQuestionAnswerRejectsAmbiguousInput() {
+func fixtureQuestionAnswerRejectsAmbiguousInput() throws {
     let questions = IslandQuestionFixture.questions
     #expect(IslandQuestionFixture.answers(nativeSelections, for: Array(questions.reversed())) == nil)
+    let encoded = String(decoding:try JSONEncoder().encode(questions),as:UTF8.self)
+    let differentBytes = encoded.replacingOccurrences(of:"Keep the fixture concise.",with:"Keep the fixture concise.")
+    let lookalike = try JSONDecoder().decode([IslandQuestionFixture.Question].self,from:Data(differentBytes.utf8))
+    #expect(lookalike == questions) // Swift canonical equality alone is insufficient here.
+    #expect(IslandQuestionFixture.answers(nativeSelections,for:lookalike) == nil)
     #expect(IslandQuestionFixture.answers(Array(nativeSelections.dropLast()), for: questions) == nil)
     for (index, choice) in [
         (0, IslandQuestionFixture.Selection(optionIndexes: [0, 1])),

@@ -257,8 +257,10 @@ struct IslandSurface: View {
                 if open, let questionDraft {
                     #if AGENTDASH_SYNTHETIC_ONLY
                     ears().foregroundStyle(.white).frame(height:top)
+                    let question = qualificationPresentation.flatMap { $0.request.isQuestionFixture ? $0 : nil }
                     IslandQuestionPreview(controller:controller,screen:screenID,draft:questionDraft,
-                                          available:geometry.size.height-top)
+                                          available:geometry.size.height-top,presentation:question)
+                        .id(question?.epoch)
                     #endif
                 } else if open, let planPreview {
                     ears().foregroundStyle(.white).frame(height:top)
@@ -841,6 +843,7 @@ struct IslandQuestionPreview: View {
     let screen: UInt32
     let draft: IslandQuestionDraft
     let available: CGFloat
+    let presentation: IslandQualificationPresentation?
     @State private var other = ""
     private static let header: CGFloat = 56
     private static let row: CGFloat = 44
@@ -851,12 +854,22 @@ struct IslandQuestionPreview: View {
 
     private var editing: Bool { controller.questionEditor == screen }
     private var fitsChoices: Bool { Self.fitsChoices(height:available) }
+    private var waitingForWrite: Bool {
+        guard let presentation else { return false }
+        return controller.model.islandIntegration.qualificationInFlight == presentation.request.id
+    }
+    private var canSend: Bool { fitsChoices && !waitingForWrite && IslandPermissionQualification.canSend(draft) }
+
+    private func edit(_ action: () -> Void) {
+        if controller.isCurrentQuestionView(presentation), !waitingForWrite { action() }
+    }
 
     var body: some View {
         VStack(spacing:0) {
             VStack(alignment:.leading,spacing:4) {
                 HStack {
-                    Text("Question preview").accessibilityIdentifier("island.question.heading")
+                    Text(presentation == nil ? LocalizedStringKey("Question preview") : "Test question")
+                        .accessibilityIdentifier("island.question.heading")
                     Spacer(minLength:6)
                     Text("\(draft.step+1) of \(draft.questions.count)").monospacedDigit()
                         .accessibilityIdentifier("island.question.step")
@@ -865,7 +878,9 @@ struct IslandQuestionPreview: View {
                     .accessibilityIdentifier("island.question.prompt")
             }.padding(.horizontal,14).frame(height:Self.header)
 
-            if draft.ready {
+            if draft.ready, presentation != nil {
+                reviewAnswers
+            } else if draft.ready {
                 Text("Answers ready in this preview.").font(.caption).padding(.horizontal,14)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
                     .accessibilityIdentifier("island.question.ready")
@@ -876,7 +891,7 @@ struct IslandQuestionPreview: View {
             } else if editing {
                 VStack(alignment:.leading,spacing:8) {
                     IslandOtherAnswerField(text:$other) { text in
-                        controller.saveQuestionOther(text,on:screen)
+                        edit { controller.saveQuestionOther(text,on:screen) }
                     }.frame(height:24)
                     if !other.isEmpty && !IslandQuestionDraft.acceptsOther(other) {
                         Text("Enter a nonempty answer under 4 KB.").font(.caption).foregroundStyle(.secondary)
@@ -888,13 +903,15 @@ struct IslandQuestionPreview: View {
                         ForEach(draft.question.options.indices,id:\.self) { index in option(index) }
                         HStack(spacing:10) {
                             Button {
-                                other = draft.answer.other ?? ""
-                                controller.beginQuestionText(on:screen)
+                                edit {
+                                    other = draft.answer.other ?? ""
+                                    controller.beginQuestionText(on:screen)
+                                }
                             } label: {
                                 Text(draft.answer.other == nil ? "Other…" : "Edit other answer")
                             }.accessibilityIdentifier("island.question.other.open")
                             if draft.answer.other != nil {
-                                Button("Remove other answer",action:controller.removeQuestionOther)
+                                Button("Remove other answer") { edit(controller.removeQuestionOther) }
                                     .accessibilityIdentifier("island.question.other.remove")
                             }
                         }.font(.caption).padding(.vertical,4)
@@ -904,23 +921,31 @@ struct IslandQuestionPreview: View {
             }
 
             HStack(spacing:12) {
-                Button("Collapse",action:controller.close).accessibilityIdentifier("island.question.close")
+                Button("Collapse") { edit(controller.close) }.accessibilityIdentifier("island.question.close")
+                if let presentation {
+                    Button("Answer in terminal") { controller.releaseQuestion(presentation) }
+                        .disabled(waitingForWrite).accessibilityIdentifier("island.question.terminal")
+                }
                 Spacer(minLength:4)
                 if draft.ready {
-                    Button("Edit answers",action:controller.previousQuestion)
-                        .accessibilityIdentifier("island.question.previous")
+                    Button("Edit answers") { edit(controller.previousQuestion) }
+                        .disabled(waitingForWrite).accessibilityIdentifier("island.question.previous")
+                    if let presentation {
+                        Button("Send answers") { controller.sendQuestion(presentation,draft:draft) }
+                            .disabled(!canSend).accessibilityIdentifier("island.question.send")
+                    }
                 } else if editing {
-                    Button("Cancel") { controller.finishQuestionText(on:screen) }
+                    Button("Cancel") { edit { controller.finishQuestionText(on:screen) } }
                         .accessibilityIdentifier("island.question.other.cancel")
                     Button("Use answer",action:save).disabled(!IslandQuestionDraft.acceptsOther(other))
                         .accessibilityIdentifier("island.question.other.use")
                 } else if fitsChoices {
                     if draft.step > 0 {
-                        Button("Previous",action:controller.previousQuestion)
+                        Button("Previous") { edit(controller.previousQuestion) }
                             .accessibilityIdentifier("island.question.previous")
                     }
                     Button {
-                        controller.advanceQuestion()
+                        edit(controller.advanceQuestion)
                     } label: {
                         Text(draft.step+1 == draft.questions.count ? "Prepare answers" : "Next")
                     }.disabled(!draft.canAdvance).accessibilityIdentifier("island.question.next")
@@ -932,9 +957,27 @@ struct IslandQuestionPreview: View {
         }.accessibilityElement(children:.contain).accessibilityIdentifier("island.question.preview")
     }
 
+    private var reviewAnswers: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:8) {
+                ForEach(draft.questions.indices,id:\.self) { index in
+                    let question = draft.questions[index], answer = draft.answers[index]
+                    let labels = answer.options.sorted().map { question.options[$0].title }
+                    VStack(alignment:.leading,spacing:2) {
+                        Text(verbatim:question.prompt).fontWeight(.semibold)
+                        Text(verbatim:(labels + [answer.other].compactMap { $0 }).joined(separator:", "))
+                    }
+                }
+                if !IslandPermissionQualification.canSend(draft) {
+                    Text("Only the fixed test answer can be sent.").foregroundStyle(.secondary)
+                }
+            }.font(.caption).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+        }.accessibilityIdentifier("island.question.review")
+    }
+
     private func save() {
         guard editing else { return }
-        controller.saveQuestionOther(other,on:screen)
+        edit { controller.saveQuestionOther(other,on:screen) }
     }
 
     private func option(_ index: Int) -> some View {
@@ -943,7 +986,7 @@ struct IslandQuestionPreview: View {
         let icon = draft.question.multiple ? (selected ? "checkmark.square.fill" : "square")
             : (selected ? "largecircle.fill.circle" : "circle")
         return Button {
-            controller.chooseQuestionOption(index)
+            edit { controller.chooseQuestionOption(index) }
         } label: {
             HStack(spacing:8) {
                 Image(systemName:icon).accessibilityHidden(true)

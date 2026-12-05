@@ -18,11 +18,41 @@ public enum IslandPermissionQualification {
         public var id: UUID { source.id }
         public var issued: Date { source.issued }
         public var expires: Date { source.expires }
+        public var isQuestionFixture: Bool { source.kind == .questionFixture }
     }
+
+    public static let questionDraft: IslandQuestionDraft? = {
+        let source = IslandQuestionFixture.questions
+        let questions = source.compactMap { item -> IslandQuestionDraft.Question? in
+            let options = item.options.compactMap { IslandQuestionDraft.Option(title:$0.label,detail:$0.description) }
+            guard options.count == item.options.count else { return nil }
+            return .init(prompt:item.question,options:options,multiple:item.multiSelect)
+        }
+        guard questions.count == source.count else { return nil }
+        return IslandQuestionDraft(questions)
+    }()
+
+    private static func selections(_ draft: IslandQuestionDraft) -> [IslandQuestionFixture.Selection]? {
+        guard draft.ready, draft.questions == questionDraft?.questions else { return nil }
+        let selections = draft.answers.map {
+            IslandQuestionFixture.Selection(optionIndexes:$0.options.sorted(),other:$0.other)
+        }
+        return IslandQuestionFixture.answers(selections,for:IslandQuestionFixture.questions) != nil ? selections : nil
+    }
+
+    public static func canSend(_ draft: IslandQuestionDraft) -> Bool { selections(draft) != nil }
+
     public enum Choice: Sendable {
         case allowOnce, deny, release
-        fileprivate var decision: BridgePermissionDecision {
-            switch self { case .allowOnce: .allowOnce; case .deny: .deny(nil); case .release: .release }
+        case answerQuestion(IslandQuestionDraft)
+
+        fileprivate var decision: BridgePermissionDecision? {
+            switch self {
+            case .allowOnce: .allowOnce
+            case .deny: .deny(nil)
+            case .release: .release
+            case .answerQuestion(let draft): IslandPermissionQualification.selections(draft).map(BridgePermissionDecision.answerQuestion)
+            }
         }
     }
     public struct Intent: Sendable {
@@ -138,7 +168,8 @@ public enum IslandBridgeFeed {
                         try Task.checkCancellation()
                         let written: Bool
                         do {
-                            try reader.answerPermission(intent.request.source,decision:intent.choice.decision)
+                            guard let decision = intent.choice.decision else { throw BridgeFailure.badConfiguration }
+                            try reader.answerPermission(intent.request.source,decision:decision)
                             written = true
                         } catch { written = false }
                         await qualification.completed(intent.request.id,written)

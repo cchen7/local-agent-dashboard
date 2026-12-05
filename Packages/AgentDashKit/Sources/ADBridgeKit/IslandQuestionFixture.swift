@@ -1,3 +1,5 @@
+import Foundation
+
 /// The test helper and signed SyntheticQA panel agree on exactly one
 /// disposable questionnaire. This is not a decoder for real user questions.
 package enum IslandQuestionFixture {
@@ -37,15 +39,23 @@ package enum IslandQuestionFixture {
     ]
     package static let other = "Fixed synthetic free text"
 
+    private static let encodedQuestions = encode(questions)
+
+    private static func encode(_ input: [Question]) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try? encoder.encode(input)
+    }
+
     // Bind positions to the original input, not masked or clipped display strings.
     package static func answers(_ selections: [Selection], for input: [Question]) -> [String: String]? {
-        guard input == questions, selections.count == input.count else { return nil }
+        guard let encodedQuestions, encode(input) == encodedQuestions, selections.count == input.count else { return nil }
         var result: [String: String] = [:]
         for (index, question) in input.enumerated() {
             let selection = selections[index]
             let options = selection.optionIndexes
             if let text = selection.other {
-                guard index == questions.count - 1, options.isEmpty, text == other else { return nil }
+                guard index == questions.count - 1, options.isEmpty, text.utf8.elementsEqual(other.utf8) else { return nil }
                 result[question.question] = text
                 continue
             }

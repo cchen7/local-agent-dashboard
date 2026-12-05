@@ -31,3 +31,10 @@ an explicit invocation-scoped hook answer. The tested multi-select string was
 A separate empty hook stayed at the native questionnaire with no result for
 2.023 s. This fixes the expected fixture mapping; it does not qualify sending
 from the signed App yet.
+
+## Signed test design
+
+The question request uses a distinct mailbox version from the existing Write
+fixture. Send is separate from preparing the review and is bound to the exact
+visible presentation and draft. Keep the fixture hook opt-in through the CLI
+invocation; preserve the ordinary executable refusal and frozen entitlements.

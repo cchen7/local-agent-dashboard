@@ -31,14 +31,15 @@ import Foundation
                 try prepare(home:heldHome)
             case "reader" where args.count == 2:
                 try runReader(home:home,spool:spool,dir:dir)
-            case "hook" where args.count == 4:
+            case "hook" where args.count == 4, "questionHook" where args.count == 4:
                 guard let island = Int(args[2]), let client = Int(args[3]) else { throw BridgeFailure.badConfiguration }
-                try runHook(spool:spool,fixture:fixture,dir:dir,island:island,client:client)
+                try runHook(spool:spool,fixture:fixture,dir:dir,island:island,client:client,
+                            kind: args[0] == "questionHook" ? .questionFixture : .writeFixture)
             default: throw BridgeFailure.unsupported
             }
         } catch {
             // The test callback follows the verified no-output release path.
-            if args.first != "hook" {
+            if args.first != "hook", args.first != "questionHook" {
                 FileHandle.standardError.write(Data("permission fixture setup/reader failed\n".utf8))
                 exit(2)
             }
@@ -87,7 +88,8 @@ import Foundation
         }
     }
 
-    private static func runHook(spool: URL, fixture: URL, dir: BridgeDirectory, island: Int, client: Int) throws {
+    private static func runHook(spool: URL, fixture: URL, dir: BridgeDirectory, island: Int, client: Int,
+                                kind: BridgePermissionKind) throws {
         let env=ProcessInfo.processInfo.environment
         guard env["GROK_SESSION_ID"] == nil, env["GROK_HOOK_EVENT"] == nil else { return }
         // A bounded read: do not wait indefinitely on a caller with no EOF.
@@ -107,27 +109,44 @@ import Foundation
         guard let object=try JSONSerialization.jsonObject(with:input) as? [String:Any],
               object["hook_event_name"] as? String == "PermissionRequest",
               object["permission_mode"] as? String == "default",
-              object["tool_name"] as? String == "Write",
               let session=object["session_id"] as? String,
               let expected=try dir.read("session-id",limit:64), String(data:expected.data,encoding:.utf8)==session,
-              let tool=object["tool_input"] as? [String:Any],
-              tool["file_path"] as? String == fixture.appendingPathComponent("synthetic-exp-marker.txt").path,
-              tool["content"] as? String == "AGENTDASH_EXP_I2_FIXED_MARKER"
+              let tool=object["tool_input"] as? [String:Any]
         else { return }
+        switch kind {
+        case .writeFixture:
+            guard object["tool_name"] as? String == "Write",
+                  tool["file_path"] as? String == fixture.appendingPathComponent("synthetic-exp-marker.txt").path,
+                  tool["content"] as? String == "AGENTDASH_EXP_I2_FIXED_MARKER" else { return }
+        case .questionFixture:
+            guard object["tool_name"] as? String == "AskUserQuestion" else { return }
+            let knownQuestions = try JSONSerialization.jsonObject(with:JSONEncoder().encode(IslandQuestionFixture.questions))
+            // Compare the entire original input, including types and order.
+            // A decoded subset would accept extra fields or ambiguous shapes.
+            guard try JSONSerialization.data(withJSONObject:tool,options:.sortedKeys) ==
+                JSONSerialization.data(withJSONObject:["questions":knownQuestions],options:.sortedKeys)
+            else { return }
+        }
         try dir.put(Data([1]),name:"hook-validated")
         let box=try IslandPermissionMailbox(directory:spool)
-        guard let pending=try box.open(sessionID:session,islandSeconds:island,hookSeconds:client) else { return }
+        guard let pending=try box.open(sessionID:session,islandSeconds:island,hookSeconds:client,kind:kind) else { return }
         defer { try? box.discard(pending) }
         while true {
             switch box.poll(pending) {
             case .released: return
             case .waiting: Thread.sleep(forTimeInterval:0.03)
             case .decided(let decision):
-                let body: [String:String]
-                switch decision {
-                case .allowOnce: body=["behavior":"allow"]
-                case .deny(let reason): body=["behavior":"deny","message":reason ?? "Denied in fixture"]
-                case .release: return
+                let body: [String:Any]
+                switch (kind,decision) {
+                case (.writeFixture,.allowOnce): body=["behavior":"allow"]
+                case (.writeFixture,.deny(let reason)): body=["behavior":"deny","message":reason ?? "Denied in fixture"]
+                case (.questionFixture,.answerQuestion(let selections)):
+                    guard let answers = IslandQuestionFixture.answers(selections,for:IslandQuestionFixture.questions)
+                    else { return }
+                    var updated = tool
+                    updated["answers"] = answers
+                    body=["behavior":"allow","updatedInput":updated]
+                default: return
                 }
                 let wire: [String:Any] = ["hookSpecificOutput":["hookEventName":"PermissionRequest","decision":body]]
                 FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:wire,options:.sortedKeys))
