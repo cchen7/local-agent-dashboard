@@ -122,7 +122,7 @@ struct SessionActionFooter: View {
         }
     }
 
-    private static func copy(_ command: String) -> Bool {
+    static func copy(_ command: String) -> Bool {
         let synthetic = isSyntheticLaunch
         let pasteboard = synthetic ? NSPasteboard.withUniqueName() : .general
         defer { if synthetic { pasteboard.releaseGlobally() } }

@@ -1,0 +1,373 @@
+import ADCore
+import ADIsland
+import ADStore
+import AppKit
+import AVFAudio
+import Carbon.HIToolbox
+import SwiftUI
+
+enum IslandDisplay: String, CaseIterable, Codable { case main, builtIn, external, all }
+enum IslandReadout: String, CaseIterable, Codable { case count, codex, cost }
+struct IslandPreferences: Codable, Equatable {
+    #if AGENTDASH_SYNTHETIC_ONLY
+    var enabled = ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND"] == "1"
+    #else
+    var enabled = true
+    #endif
+    var displays = IslandDisplay.main
+    var readout = IslandReadout.count
+    var hover = true, shortcut = true, compactEars = false, allowCapture = false
+    var sound = true, doneSound = true, failedSound = true, startSound = false
+    var volume = 0.45
+}
+
+@MainActor private final class OverlayPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    /// AppKit ordinarily constrains the top of an NSPanel to the visible frame,
+    /// below the menu bar. Only this panel's validated IslandFit may occupy that strip.
+    private struct Placement {
+        let display: UInt32
+        let bounds, visible, target: CGRect
+    }
+    private var placement: Placement?
+    #if AGENTDASH_SYNTHETIC_ONLY
+    private var reportedSystemConstraint = false
+    #endif
+
+    func place(_ fit: IslandFit, on screen: NSScreen) {
+        let bounds = screen.frame, visible = screen.visibleFrame, target = fit.frame
+        guard bounds.contains(target), target.maxY == bounds.maxY,
+              target.minY >= visible.minY + 12, target.minX >= visible.minX,
+              target.maxX <= visible.maxX else {
+            placement = nil
+            setFrame(super.constrainFrameRect(target, to: screen), display: true)
+            return
+        }
+        placement = .init(display: IslandPanelController.number(screen), bounds: bounds, visible: visible, target: target)
+        if frame != target { setFrame(target, display: true) }
+    }
+
+    override func constrainFrameRect(_ proposed: NSRect, to screen: NSScreen?) -> NSRect {
+        guard let p = placement,
+              let destination = screen ?? NSScreen.screens.first(where: { IslandPanelController.number($0) == p.display }),
+              IslandPanelController.number(destination) == p.display, destination.frame == p.bounds,
+              destination.visibleFrame == p.visible, abs(proposed.width-p.target.width) <= 1,
+              abs(proposed.height-p.target.height) <= 1, abs(proposed.midX-p.target.midX) <= 1,
+              abs(proposed.maxY-p.target.maxY) <= 1 || abs(proposed.maxY-p.visible.maxY) <= 1 else {
+            return super.constrainFrameRect(proposed, to: screen)
+        }
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if !reportedSystemConstraint, ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1",
+           abs(proposed.maxY-p.target.maxY) <= 1 {
+            let ordinary = super.constrainFrameRect(proposed, to: destination)
+            if ordinary.maxY < p.target.maxY - 1 {
+                reportedSystemConstraint = true
+                FileHandle.standardOutput.write(Data("synthetic-island: AppKit proposed menu-bar clearance for the validated top frame\n".utf8))
+            }
+        }
+        #endif
+        return p.target
+    }
+}
+
+@MainActor private final class TrackedIslandView: NSHostingView<IslandSurface> {
+    var pointer: ((Bool) -> Void)?
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); pointer?(true) }
+    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); pointer?(false) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@MainActor @Observable final class IslandPanelController: NSObject {
+    let model: DashboardModel
+    private(set) var monitor = IslandMonitor()
+    private(set) var usage: MenuUsageSnapshot?
+    private(set) var expanded: UInt32?
+    private(set) var keyboardOrigin: pid_t?
+    @ObservationIgnored private var panels: [UInt32: OverlayPanel] = [:]
+    @ObservationIgnored private var observing: Task<Void, Never>?
+    @ObservationIgnored private var usageTask: Task<Void, Never>?
+    @ObservationIgnored private var hoverTask: Task<Void, Never>?
+    @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private var hoverID: UInt32?
+    @ObservationIgnored private var expiryAt: ContinuousClock.Instant?
+    @ObservationIgnored private var remaining: Duration = .seconds(6)
+    @ObservationIgnored private var store: AgentStore?
+    private let keys = IslandHotKeys()
+    private let tones = IslandTones()
+    #if AGENTDASH_SYNTHETIC_ONLY
+    @ObservationIgnored private var reportedInitialSnapshot = false
+    #endif
+    init(model: DashboardModel) { self.model = model }
+
+    func start() {
+        model.islandPreferencesChanged = { [weak self] in self?.configure() }
+        keys.action = { [weak self] id in self?.key(id) }
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged),
+                name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        configure()
+    }
+
+    private func configure() {
+        let p = model.islandPreferences
+        let next = p.enabled && !model.changingPrivacy && !model.clearingIndex ? model.store : nil
+        if next !== store {
+            observing?.cancel(); usageTask?.cancel(); usageTask = nil; usage = nil
+            expiry?.cancel(); hoverTask?.cancel(); hoverID = nil; expanded = nil
+            monitor = IslandMonitor(); store = next
+            if let next {
+                observing = Task { [weak self] in
+                    do {
+                        for try await rows in next.islandUpdates() {
+                            guard let self, !Task.isCancelled else { return }
+                            let hadSnapshot = self.monitor.seeded
+                            let prior = Set(self.monitor.live.map(\.id))
+                            let isEvent = self.monitor.ingest(rows)
+                            #if AGENTDASH_SYNTHETIC_ONLY
+                            if !self.reportedInitialSnapshot, ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
+                                self.reportedInitialSnapshot = true
+                                FileHandle.standardOutput.write(Data("synthetic-island: observer ready (live count: \(self.monitor.live.count))\n".utf8))
+                            }
+                            #endif
+                            if isEvent, let event = self.monitor.banner {
+                                self.tones.play(event.status == .failed ? .failed : .done, prefs: self.model.islandPreferences)
+                                self.remaining = .seconds(6); self.scheduleExpiry()
+                            } else if hadSnapshot, self.monitor.live.contains(where: { !prior.contains($0.id) }) {
+                                self.tones.play(.started, prefs: self.model.islandPreferences)
+                            }
+                            self.render()
+                        }
+                    } catch {
+                        guard let self, !Task.isCancelled else { return }
+                        self.monitor = IslandMonitor(); self.render()
+                    }
+                }
+            }
+        }
+        if !p.enabled { expanded = nil; keyboardOrigin = nil; hoverTask?.cancel(); expiry?.cancel() }
+        keys.toggle(1, key: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), enable: p.enabled && p.shortcut)
+        render()
+    }
+
+    private func syncUsage() {
+        guard model.islandPreferences.enabled, let store,
+              expanded != nil || (monitor.mode != .idle && model.islandPreferences.readout != .count) else {
+            usageTask?.cancel(); usageTask = nil; usage = nil; return
+        }
+        if usageTask != nil { return }
+        usageTask = Task { [weak self] in
+            await UsageRefresh.follow(store.menuUsageChanges(), refresh: { [weak self] in
+                guard let self, self.store === store, !Task.isCancelled else { return nil }
+                let base = self.usage?.chart
+                let now = UsageRefresh.now
+                let result = try? await Task.detached(priority: .utility) {
+                    try store.menuUsage(now: now, timeZone: .current, reusing: base)
+                }.value
+                guard !Task.isCancelled, self.store === store else { return nil }
+                self.usage = result
+                return result?.nextChangeAt
+            }, unavailable: { [weak self] in self?.usage = nil })
+        }
+    }
+
+    @objc private func screensChanged() { render() }
+    @objc private func activeAppChanged() {
+        if let keyboardOrigin, keyboardOrigin != NSWorkspace.shared.frontmostApplication?.processIdentifier { close() }
+    }
+    private var screens: [NSScreen] {
+        let all = NSScreen.screens
+        switch model.islandPreferences.displays {
+        case .main: return Array(all.prefix(1))
+        case .builtIn: return all.filter { CGDisplayIsBuiltin(Self.number($0)) != 0 }
+        case .external: return all.filter { CGDisplayIsBuiltin(Self.number($0)) == 0 }
+        case .all: return all
+        }
+    }
+    static func number(_ screen: NSScreen) -> UInt32 {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+    private func render() {
+        let active = model.islandPreferences.enabled ? screens : []
+        let ids = Set(active.map(Self.number))
+        if let expanded, !ids.contains(expanded) { self.expanded = nil; keyboardOrigin = nil }
+        for id in Array(panels.keys) where !ids.contains(id) || (monitor.mode == .idle && expanded != id) {
+            panels.removeValue(forKey: id)?.orderOut(nil)
+            if hoverID == id { hoverID = nil; hoverTask?.cancel() }
+        }
+        for screen in active where monitor.mode != .idle || expanded == Self.number(screen) {
+            position(screen)
+        }
+        // Merely hovering (or clicking the island to inspect it) must not
+        // reinterpret Escape or Command-D typed into the foreground terminal.
+        let keyboard = expanded != nil && keyboardOrigin != nil &&
+                       keyboardOrigin == NSWorkspace.shared.frontmostApplication?.processIdentifier
+        keys.toggle(2,key: UInt32(kVK_Escape),modifiers: 0,enable: keyboard)
+        keys.toggle(3,key: UInt32(kVK_ANSI_D),modifiers: UInt32(cmdKey),enable: keyboard)
+        syncUsage()
+    }
+    private func position(_ screen: NSScreen) {
+        let id = Self.number(screen), open = expanded == id
+        let left = screen.auxiliaryTopLeftArea, right = screen.auxiliaryTopRightArea
+        let notch = left.flatMap { l in right.map { r in (l.maxX, r.minX) } }
+        let gap = notch.map { max(0,$0.1-$0.0) } ?? 0
+        let center = notch.map { ($0.0+$0.1)/2 } ?? screen.frame.midX
+        let ear: CGFloat = model.islandPreferences.compactEars ? 36 : 112
+        let top = max(24,screen.safeAreaInsets.top)
+        let banner = monitor.banner != nil && !open
+        let available = min(screen.frame.height * 0.8, screen.frame.maxY-screen.visibleFrame.minY-12)
+        let compact = screen.frame.height < 760 || available < 330
+        let ideal = CGSize(width: open ? 660 : banner ? 600 : 2*ear+gap,
+                           height: open ? top+IslandMonitorLayout.height(cardCount:monitor.live.count,compact:compact) : banner ? top+124 : top)
+        let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
+        let surface = IslandSurface(controller: self, screenID: id, gap: gap, top: top, compact: fit.compact, open: open, banner: banner)
+        let panel: OverlayPanel
+        if let old = panels[id] {
+            panel = old
+            if let host = old.contentView as? TrackedIslandView { host.rootView = surface }
+        } else {
+            panel = OverlayPanel(contentRect: fit.frame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
+            panel.identifier = .init("island.panel"); panel.setAccessibilityIdentifier("island.panel")
+            panel.title = String(localized: "Island"); panel.isReleasedWhenClosed = false
+            panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.stationary,.ignoresCycle]
+            panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
+            // Enabling floating behavior resets the level below the menu bar.
+            panel.level = .statusBar
+            panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
+            panel.becomesKeyOnlyIfNeeded = true; panel.isMovable = false
+            let host = TrackedIslandView(rootView: surface)
+            host.sizingOptions = []; host.pointer = { [weak self] inside in self?.pointer(inside, id: id) }
+            panel.contentView = host; panels[id] = panel
+        }
+        // Best-effort macOS window sharing setting, not proof of a recorder's behavior.
+        panel.sharingType = model.islandPreferences.allowCapture ? .readOnly : .none
+        panel.place(fit,on:screen)
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+    func open(_ id: UInt32, keyboard: Bool = false) {
+        hoverTask?.cancel()
+        keyboardOrigin = keyboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        expanded = id; render()
+    }
+    func close() { hoverTask?.cancel(); expanded = nil; keyboardOrigin = nil; render() }
+    func dashboard(_ id: SessionKey? = nil) {
+        if let id { model.openProjectSession(id) }
+        close(); model.openIslandDashboard?()
+    }
+    func settings() { close(); model.openIslandSettings?() }
+    private func key(_ id: UInt32) {
+        switch id {
+        case 1:
+            if expanded != nil { close(); return }
+            let screen = screens.first { NSMouseInRect(NSEvent.mouseLocation,$0.frame,false) } ?? screens.first
+            if let screen { open(Self.number(screen), keyboard:true) }
+        case 2,3:
+            guard let owner = keyboardOrigin, owner == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+                close(); return
+            }
+            if id == 2 { close() } else { dashboard() }
+        default: break
+        }
+    }
+    private func pointer(_ inside: Bool, id: UInt32) {
+        if !inside && hoverID != id { return }
+        hoverTask?.cancel(); hoverID = inside ? id : nil
+        if inside {
+            if let deadline = expiryAt {
+                remaining = max(.zero, ContinuousClock.now.duration(to:deadline)); expiryAt = nil; expiry?.cancel()
+            }
+            guard model.islandPreferences.hover, expanded != id, monitor.banner == nil else { return }
+        } else {
+            if monitor.banner != nil { scheduleExpiry() }
+            guard expanded == id else { return }
+        }
+        hoverTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(inside ? 300 : 400))
+            guard let self,!Task.isCancelled,self.model.islandPreferences.enabled else { return }
+            if inside { self.open(id) } else { self.close() }
+        }
+    }
+    private func scheduleExpiry() {
+        expiry?.cancel(); expiryAt = nil
+        guard hoverID == nil else { return }
+        let delay = remaining; expiryAt = .now + delay
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self,!Task.isCancelled else { return }
+            self.expiryAt = nil; self.monitor.dismissBanner(); self.render()
+        }
+    }
+}
+
+@MainActor private final class IslandHotKeys {
+    var action: ((UInt32)->Void)?
+    private var handler: EventHandlerRef?
+    private var refs: [UInt32:EventHotKeyRef] = [:]
+    private static let signature: OSType = 0x4144494c // ADIL
+    func toggle(_ id: UInt32, key: UInt32, modifiers: UInt32, enable: Bool) {
+        guard enable else { if let r = refs.removeValue(forKey:id) { UnregisterEventHotKey(r) }; return }
+        guard refs[id] == nil else { return }
+        if handler == nil {
+            var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),eventKind: UInt32(kEventHotKeyPressed))
+            let status = InstallEventHandler(GetApplicationEventTarget(),{ _, event, context in
+                guard let event,let context else { return OSStatus(eventNotHandledErr) }
+                var key = EventHotKeyID()
+                guard GetEventParameter(event,EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),nil,
+                                        MemoryLayout<EventHotKeyID>.size,nil,&key) == noErr, key.signature == 0x4144494c else { return OSStatus(eventNotHandledErr) }
+                let id = key.id
+                MainActor.assumeIsolated { Unmanaged<IslandHotKeys>.fromOpaque(context).takeUnretainedValue().action?(id) }
+                return noErr
+            },1,&event,Unmanaged.passUnretained(self).toOpaque(),&handler)
+            guard status == noErr else { return }
+        }
+        var ref: EventHotKeyRef?
+        if RegisterEventHotKey(key,modifiers,EventHotKeyID(signature:Self.signature,id:id),GetApplicationEventTarget(),0,&ref) == noErr {
+            refs[id] = ref
+        }
+    }
+}
+
+@MainActor private final class IslandTones {
+    enum Event { case done,failed,started }
+    private var playback: (AVAudioEngine,AVAudioPlayerNode)?
+    private var cleanup: Task<Void,Never>?
+    func play(_ event: Event, prefs: IslandPreferences) {
+        guard prefs.sound,prefs.volume > 0, (event == .done ? prefs.doneSound : event == .failed ? prefs.failedSound : prefs.startSound) else { return }
+        cleanup?.cancel(); playback?.0.stop(); playback = nil
+        let rate = 22_050.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1),
+              let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:4410), let samples = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = buffer.frameCapacity
+        let notes: [Double] = event == .done ? [523.25,783.99] : event == .failed ? [392,246.94] : [440,523.25]
+        for n in 0..<Int(buffer.frameLength) {
+            let t = Double(n)/rate
+            let envelope = min(1,t*120) * min(1,(0.2-t)*35)
+            let wave = sin(2 * .pi * notes[n<2205 ? 0 : 1] * t) >= 0 ? 1.0 : -1.0
+            samples[n] = Float(wave*envelope*0.06*prefs.volume)
+        }
+        let engine = AVAudioEngine(), node = AVAudioPlayerNode()
+        engine.attach(node)
+        do {
+            try engine.connectNode(node,to:engine.mainMixerNode,format:format)
+            try engine.start()
+            node.scheduleBuffer(buffer)
+            try node.playAudio()
+        } catch { engine.stop(); return }
+        playback = (engine,node)
+        cleanup = Task { [weak self] in
+            try? await Task.sleep(for:.milliseconds(300))
+            guard let self,!Task.isCancelled else { return }
+            self.playback?.0.stop(); self.playback = nil
+        }
+    }
+}

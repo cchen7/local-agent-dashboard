@@ -4,7 +4,7 @@ import ADCore
 import ADIngest
 import ADInsights
 
-enum SettingsPage: Hashable { case general, sources, thresholds, storage, privacy, pricing, about }
+enum SettingsPage: Hashable { case general, sources, thresholds, storage, privacy, pricing, island, about }
 
 struct SettingsView: View {
     @Bindable var model: DashboardModel
@@ -59,6 +59,10 @@ struct SettingsView: View {
             AboutSettingsPane(isSelected: model.settingsPage == .about)
                 .tabItem { Label("About", systemImage: "info.circle") }
                 .tag(SettingsPage.about)
+
+            IslandSettingsPane(model: model)
+                .tabItem { Label("Island", systemImage: "capsule") }
+                .tag(SettingsPage.island)
         }
         .frame(width: 680, height: 480)
     }

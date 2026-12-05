@@ -98,6 +98,7 @@ public struct UsageReport: Equatable, Sendable {
 
 public struct UsageHeadroom: Equatable, Identifiable, Sendable {
     public let window: RateLimitSnapshot.Window
+    public let windowMinutes: Int64?
     public let usedPercent: Double
     public let resetAt: Int64?
     public var id: String { window.rawValue }
