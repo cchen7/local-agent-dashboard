@@ -109,6 +109,19 @@ package final class BridgeDirectory: @unchecked Sendable {
         try result.validate(owner: ownership, privateMode: privateMode)
         return result
     }
+
+    package func checkPrivateChild(_ name: String, held: BridgeDirectory) throws {
+        try Self.name(name)
+        let expected = try held.identity()
+        var current = stat()
+        guard fstatat(fd,name,&current,AT_SYMLINK_NOFOLLOW) == 0,
+              current.st_mode & S_IFMT == S_IFDIR, current.st_mode & 0o777 == 0o700,
+              current.st_uid == getuid(),
+              Int64(current.st_dev) == expected.device, UInt64(current.st_ino) == expected.inode,
+              Int64(current.st_birthtimespec.tv_sec) == expected.born,
+              Int64(current.st_birthtimespec.tv_nsec) == expected.nanos else { throw BridgeFailure.changed }
+    }
+
     package struct File {
         package let data: Data
         package let mode: mode_t

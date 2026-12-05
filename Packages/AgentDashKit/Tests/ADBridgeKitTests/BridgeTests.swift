@@ -91,11 +91,86 @@ private func spoolFixture(_ root: URL) throws -> IslandSpool {
     }
     return IslandSpool(directory:root)
 }
-private func event(_ native: String, at time: Date, cwd: String = "/demo") throws -> BridgeEvent {
+private func event(_ native: String, at time: Date, cwd: String = "/demo", installation: UUID = fixtureInstallation) throws -> BridgeEvent {
     let object = ["session_id":"session-A","hook_event_name":native,"cwd":cwd,"prompt":"fictional secret free text"]
-    return try #require(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:native,input:JSONSerialization.data(withJSONObject:object),
+    return try #require(try BridgeInput.event(agent:.claude,installationID:installation,callback:native,input:JSONSerialization.data(withJSONObject:object),
                                                environment:["TERM_PROGRAM":"iTerm.app"],tty:"/dev/ttys016",now:time))
 }
+private func registeredSpoolFixture(_ path: URL, installation: UUID) throws -> IslandSpool {
+    try FileManager.default.createDirectory(at:path,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    let spool = try spoolFixture(path)
+    try fixtureRegister(installation,in:path)
+    return spool
+}
+private func fixtureRegister(_ installation: UUID, in path: URL) throws {
+    let status = BridgeInstallStatus(v:1,updatedAt:.now,agents:BridgeAgent.allCases.map { agent in
+        .init(agent:agent,state:agent == .claude ? .installed : .notInstalled,
+              configPath:agent.configPath,installationID:agent == .claude ? installation : nil)
+    })
+    let dir = try BridgeDirectory.anchor(path,privateMode:true)
+    try dir.put(BridgeJSON.encode(status),name:"installer-status.json",existing:dir.read("installer-status.json"))
+}
+
+@Test("BR-2: a registered callback cannot write into a replacement spool")
+func bridgeRegisteredWriterRejectsReplacedRoot() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let path = root.appendingPathComponent("island")
+    let replacement = root.appendingPathComponent("replacement")
+    let previous = root.appendingPathComponent("previous")
+    let spool = try registeredSpoolFixture(path,installation:fixtureInstallation)
+    let foreignID = UUID()
+    _ = try registeredSpoolFixture(replacement,installation:foreignID)
+    let outgoing = try event("SessionStart",at:.now)
+
+    let staged = try spool.registeredWriter()
+    try FileManager.default.moveItem(at:path,to:previous)
+    try FileManager.default.moveItem(at:replacement,to:path)
+    #expect(throws: BridgeFailure.changed) { try staged.record(outgoing) }
+    #expect(try spool.consumeEvents().events.isEmpty)
+    #expect(try spool.sessionSnapshot().isEmpty)
+    #expect(try spool.installerStatus()?.installations[.claude] == foreignID)
+    #expect(try IslandSpool(directory:previous).consumeEvents().events.isEmpty)
+    let current = try event("SessionStart",at:.now,installation:foreignID)
+    try spool.registeredWriter().record(current)
+    #expect(try spool.consumeEvents().events.map(\.id) == [current.id])
+}
+
+@Test("BR-2: a registered writer refuses a replaced queue or recovery directory",
+      arguments: ["events","sessions"])
+func bridgeRegisteredWriterRejectsReplacedChild(_ name: String) throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let path = root.appendingPathComponent("island")
+    let spool = try registeredSpoolFixture(path,installation:fixtureInstallation)
+    let staged = try spool.registeredWriter()
+    let child = path.appendingPathComponent(name), previous = root.appendingPathComponent("previous")
+    try FileManager.default.moveItem(at:child,to:previous)
+    try FileManager.default.createDirectory(at:child,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    let outgoing = try event("SessionStart",at:.now)
+
+    #expect(throws: BridgeFailure.changed) { try staged.record(outgoing) }
+    #expect(try spool.consumeEvents().events.isEmpty)
+    #expect(try spool.sessionSnapshot().isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath:previous.path).isEmpty)
+}
+
+@Test("BR-2: a staged writer checks the current registration before publishing")
+func bridgeRegisteredWriterRechecksRegistration() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let path = root.appendingPathComponent("island")
+    let spool = try registeredSpoolFixture(path,installation:fixtureInstallation)
+    let staged = try spool.registeredWriter()
+    let latest = UUID()
+    try fixtureRegister(latest,in:path)
+    try staged.record(event("SessionStart",at:.now))
+    #expect(try spool.consumeEvents().events.isEmpty)
+    #expect(try spool.sessionSnapshot().isEmpty)
+
+    let current = try event("SessionStart",at:.now,installation:latest)
+    try spool.registeredWriter().record(current)
+    #expect(try spool.consumeEvents().events.map(\.id) == [current.id])
+    #expect(try spool.sessionSnapshot().map(\.id) == [current.id])
+}
+
 @Test func ownerOnlyEventQueueAndSessionIdentitySurviveDrainAndRestart() throws {
     let root = try temp(); defer {try? FileManager.default.removeItem(at:root)}
     let spool = try spoolFixture(root), now=Date.now

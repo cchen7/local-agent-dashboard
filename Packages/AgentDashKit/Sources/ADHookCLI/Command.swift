@@ -31,6 +31,5 @@ func notify(home: URL, arguments args: [String]) throws {
                                             callback:args[3],input:bytes,environment:env,tty:tty,parent:getppid()) else { return }
     let dir = home.appendingPathComponent(".agent-dashboard/island")
     let spool = IslandSpool(directory:dir)
-    guard try spool.installerStatus()?.installations[agent] == installation else { return }
-    try spool.record(event)
+    try spool.registeredWriter().record(event)
 }
