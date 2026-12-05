@@ -202,6 +202,11 @@ outliers, which were not instrumented. The initial result remains a
 failure of the observed 50 ms bound. This evidence does not measure live
 client wait time, App display latency or any blocking Respond hook.
 
+The [alternating packaged comparison](M6-PACKAGED-BRIDGE-EXIT.md) repeats this
+workload on the older package and on the current notarized package. It
+measures launch, input, wait and collection separately, and records the
+new four-worker outliers without attributing the two original overruns.
+
 ## Storage failure and recovery with the packaged bridge
 
 The ordinary arm64 Developer ID package built from reviewed main
