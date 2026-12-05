@@ -74,14 +74,16 @@ package final class BridgeDirectory: @unchecked Sendable {
     /// of the already existing lease without creating or replacing it.
     package func hasActiveLock(_ name: String) throws -> Bool {
         try Self.name(name)
-        let file = openat(fd,name,O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK,0)
+        let file = openat(fd,name,O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK,0)
         guard file >= 0 else {
             if errno == ENOENT { return false }
             throw BridgeFailure.unsafeFile
         }
         let observed = Lock(file,name)
         try observed.check(in:self)
-        if flock(file,LOCK_EX | LOCK_NB) == 0 { return false }
+        // Two observers must not make one another look like a reader.
+        // A shared probe conflicts only with the reader's exclusive lock.
+        if flock(file,LOCK_SH | LOCK_NB) == 0 { return false }
         guard errno == EWOULDBLOCK else { throw BridgeFailure.changed }
         try observed.check(in:self)
         return true

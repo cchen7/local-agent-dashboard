@@ -1,4 +1,5 @@
 import ADBridgeKit
+import Darwin
 import Foundation
 import Testing
 
@@ -117,6 +118,13 @@ func permissionMailboxRejectsAHeartbeatWithoutItsLease() throws {
     let nextReader = try f.readerSpool.acquireReader()
     let newHeartbeat = try #require(try root.read("heartbeat"))
     try root.put(previousHeartbeat,name:"heartbeat",existing:newHeartbeat)
+    // A concurrent shared observer of the dead owner's inode is not
+    // evidence of an exclusive reader, even while the heartbeat is fresh.
+    let lease = "permission-reader-" + request.heartbeatOwner.uuidString + ".lock"
+    let observer = openat(root.fd,lease,O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    try #require(observer >= 0)
+    defer { close(observer) }
+    try #require(flock(observer,LOCK_SH | LOCK_NB) == 0)
     #expect(f.box.poll(pending) == .released)
     #expect(try f.responseDir().read(request.id.uuidString + ".json") != nil)
     #expect(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35) == nil)
