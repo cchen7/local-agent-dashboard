@@ -30,3 +30,7 @@ and does not offer a precise opt-in until a qualified driver is supplied.
 Dismiss or invalidate a pending request when its panel, connection scope,
 recorded terminal, privacy snapshot, or opt-in changes. A canceled or stale
 result cannot open choices, focus another candidate, or remember a choice.
+The driver must recheck the request at dispatch, after asynchronous
+preparation. For a panel opened by shortcut, accept a foreground handoff
+only once dispatch has started and only to the same verified process;
+other app switches dismiss the panel and invalidate the request.

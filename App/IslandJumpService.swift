@@ -82,8 +82,10 @@ import AppKit
 
     func jump(_ hint: IslandJumpHint, preciseOptIn: Bool = false,
               choosing choice: IslandJumpChoice? = nil,
+              willChangeForeground: @MainActor (IslandJumpApp) -> Void,
               isCurrent: @MainActor () -> Bool) async -> IslandJumpOutcome {
-        await router.jump(hint,preciseOptIn:preciseOptIn,choosing:choice,isCurrent:isCurrent)
+        await router.jump(hint,preciseOptIn:preciseOptIn,choosing:choice,
+                          willChangeForeground:willChangeForeground,isCurrent:isCurrent)
     }
     func forget(_ session: SessionKey) { router.forget(session) }
     func forgetAll() { router.forgetAll() }
@@ -96,10 +98,14 @@ import AppKit
     }
 
     static func isFrontmost(_ terminal: IslandTerminalRecord) -> Bool {
-        guard let expected = terminal.process, let app = NSWorkspace.shared.frontmostApplication,
-              app.bundleIdentifier == terminal.bundleID,
-              let evidence = BridgeProcessIdentity.running(app.processIdentifier) else { return false }
-        return expected.startedAtMicros == evidence.startedAtMicros && expected.pid == evidence.pid
+        matches(NSWorkspace.shared.frontmostApplication,bundleID:terminal.bundleID,process:terminal.process)
+    }
+
+    static func matches(_ app: NSRunningApplication?, bundleID: String?, process: IslandProcessIdentity?) -> Bool {
+        guard let app, let process, let bundleID, !app.isTerminated,
+              app.processIdentifier == process.pid, app.bundleIdentifier == bundleID,
+              let evidence = BridgeProcessIdentity.running(process.pid) else { return false }
+        return evidence.startedAtMicros == process.startedAtMicros && evidence.pid == process.pid
     }
 
     /// Chooser and toast strings are presentation, never source selectors. Mask
@@ -138,9 +144,10 @@ import AppKit
         ]
     }
     func focus(_ candidate: IslandJumpCandidate, chosen: Bool, for hint: IslandJumpHint, in app: IslandJumpApp,
-               terminal: IslandJumpTerminal) async throws -> Bool {
+               terminal: IslandJumpTerminal, willFocus: @MainActor () -> Bool) async throws -> Bool {
         guard chosen, verifiedAndConsented(app,terminal:terminal), hint.process == identity,
-              candidate.id == "fixture-one" || candidate.id == "fixture-two" else { return false }
+              candidate.id == "fixture-one" || candidate.id == "fixture-two",
+              willFocus() else { return false }
         IslandJumpService.trace(candidate.id == "fixture-two" ? "fixture chose second surface" : "fixture chose first surface")
         return true
     }

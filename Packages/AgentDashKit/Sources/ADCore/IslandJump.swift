@@ -125,8 +125,11 @@ public enum IslandJumpMatcher {
 @MainActor public protocol IslandPreciseJumpDriver: AnyObject {
     func verifiedAndConsented(_ app: IslandJumpApp, terminal: IslandJumpTerminal) -> Bool
     func candidates(_ app: IslandJumpApp, terminal: IslandJumpTerminal) async throws -> [IslandJumpCandidate]
+    /// Call `willFocus` on the main actor after all preparation, immediately
+    /// before dispatch. A false result forbids dispatch. There must be no
+    /// suspension or executor hop between a true result and the send.
     func focus(_ candidate: IslandJumpCandidate, chosen: Bool, for hint: IslandJumpHint, in app: IslandJumpApp,
-               terminal: IslandJumpTerminal) async throws -> Bool
+               terminal: IslandJumpTerminal, willFocus: @MainActor () -> Bool) async throws -> Bool
 }
 
 public struct IslandJumpChoice: Identifiable, Equatable, Sendable {
@@ -155,14 +158,19 @@ public enum IslandJumpOutcome: Equatable, Sendable {
 
     public func jump(_ hint: IslandJumpHint, preciseOptIn: Bool,
                      choosing selection: IslandJumpChoice? = nil,
+                     willChangeForeground: @MainActor (IslandJumpApp) -> Void = { _ in },
                      isCurrent: @MainActor () -> Bool = { true }) async -> IslandJumpOutcome {
         func stillCurrent() -> Bool { !Task.isCancelled && isCurrent() }
         guard stillCurrent(), let bundleID = hint.bundleID, !bundleID.isEmpty, let process = hint.process,
               let app = workspace.runningApp(bundleID:bundleID,matching:process), app.bundleID == bundleID,
               app.pid == process.pid, app.process == process else { return .unavailable }
+        func willAct() -> Bool {
+            guard stillCurrent(), workspace.runningApp(bundleID:bundleID,matching:process) == app else { return false }
+            willChangeForeground(app)
+            return true
+        }
         func activate() async -> IslandJumpOutcome {
-            guard stillCurrent(), workspace.runningApp(bundleID:bundleID,matching:process) == app,
-                  await workspace.activate(app), stillCurrent() else { return .unavailable }
+            guard willAct(), await workspace.activate(app), stillCurrent() else { return .unavailable }
             return .activated
         }
         if let selection, selection.hint != hint || selection.app != app { return await activate() }
@@ -194,9 +202,9 @@ public enum IslandJumpOutcome: Equatable, Sendable {
                 target = match; chosen = true
             }
             guard stillCurrent(), precise.verifiedAndConsented(app, terminal: terminal),
-                  try await precise.focus(target, chosen: chosen, for: hint, in: app, terminal: terminal) else { return await activate() }
-            guard stillCurrent(), workspace.runningApp(bundleID:bundleID,matching:process) == app,
-                  await workspace.activate(app), stillCurrent() else { return .unavailable }
+                  try await precise.focus(target, chosen: chosen, for: hint, in: app, terminal: terminal,
+                                          willFocus: willAct) else { return await activate() }
+            guard await activate() == .activated else { return .unavailable }
             if proposed != nil {
                 if choices.count >= 512 && choices[hint.session] == nil { choices.removeAll() }
                 choices[hint.session] = (hint, app, target.id)

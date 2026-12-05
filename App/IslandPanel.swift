@@ -109,6 +109,8 @@ struct IslandPreferences: Codable, Equatable {
     @ObservationIgnored private var jumpIntent: JumpIntent?
     @ObservationIgnored private var jumpID: UUID?
     @ObservationIgnored private var jumpTask: Task<Void,Never>?
+    @ObservationIgnored private var expectedJumpForeground: IslandJumpApp?
+    @ObservationIgnored private var leftKeyboardOrigin = false
     @ObservationIgnored private var observedConnections: [SessionKey:IslandConnectionScope] = [:]
     private(set) var keyboardOrigin: pid_t?
     @ObservationIgnored private var panels: [UInt32: OverlayPanel] = [:]
@@ -132,7 +134,7 @@ struct IslandPreferences: Codable, Equatable {
         model.islandIntegration.changed = { [weak self] in self?.configure() }
         keys.action = { [weak self] id in self?.key(id) }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged(_:)),
                 name: NSWorkspace.didActivateApplicationNotification, object: nil)
         configure()
     }
@@ -218,8 +220,25 @@ struct IslandPreferences: Codable, Equatable {
     }
 
     @objc private func screensChanged() { render() }
-    @objc private func activeAppChanged() {
-        if let keyboardOrigin, keyboardOrigin != NSWorkspace.shared.frontmostApplication?.processIdentifier { close() }
+    @objc private func activeAppChanged(_ notification: Notification) {
+        guard let keyboardOrigin else { return }
+        let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard permitsJumpForeground(activated) else { close(); return }
+        if !leftKeyboardOrigin && activated?.processIdentifier != keyboardOrigin {
+            // Drop keyboard shortcuts while the verified target comes forward,
+            // but keep the request alive until the router has confirmed focus.
+            leftKeyboardOrigin = true
+            IslandJumpService.trace("keyboard Jump foreground handoff")
+            render()
+        }
+    }
+
+    private func permitsJumpForeground(_ app: NSRunningApplication?) -> Bool {
+        guard let keyboardOrigin else { return true }
+        if !leftKeyboardOrigin && app?.processIdentifier == keyboardOrigin { return true }
+        guard let expectedJumpForeground else { return false }
+        return IslandJumpService.matches(app,bundleID:expectedJumpForeground.bundleID,
+                                         process:expectedJumpForeground.process)
     }
     private var screens: [NSScreen] {
         let all = NSScreen.screens
@@ -247,7 +266,7 @@ struct IslandPreferences: Codable, Equatable {
         }
         // Merely hovering (or clicking the island to inspect it) must not
         // reinterpret Escape or Command-D typed into the foreground terminal.
-        let keyboard = expanded != nil && keyboardOrigin != nil &&
+        let keyboard = expanded != nil && keyboardOrigin != nil && !leftKeyboardOrigin &&
                        keyboardOrigin == NSWorkspace.shared.frontmostApplication?.processIdentifier
         keys.toggle(2,key: UInt32(kVK_Escape),modifiers: 0,enable: keyboard)
         keys.toggle(3,key: UInt32(kVK_ANSI_D),modifiers: UInt32(cmdKey),enable: keyboard)
@@ -295,6 +314,7 @@ struct IslandPreferences: Codable, Equatable {
     func open(_ id: UInt32, keyboard: Bool = false) {
         hoverTask?.cancel()
         if expanded != id { cancelJump() }
+        leftKeyboardOrigin = false
         keyboardOrigin = keyboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         expanded = id; render()
     }
@@ -335,13 +355,19 @@ struct IslandPreferences: Codable, Equatable {
 
     func cancelJump() {
         jumpTask?.cancel()
-        jumpTask = nil; jumpID = nil; jumpIntent = nil; jumpChoices = []
+        jumpTask = nil; jumpID = nil; jumpIntent = nil; jumpChoices = []; expectedJumpForeground = nil
+        if leftKeyboardOrigin {
+            // A failed or invalidated jump after a foreground handoff must
+            // not leave a keyboard panel attached to the old application.
+            hoverTask?.cancel(); expanded = nil; keyboardOrigin = nil; leftKeyboardOrigin = false
+        }
     }
 
     private func isCurrent(_ intent: JumpIntent) -> Bool {
         let bridge = model.islandIntegration
         let id = intent.hint.session
         return expanded == intent.screen && model.islandPreferences.enabled && bridge.state == .connected
+            && permitsJumpForeground(NSWorkspace.shared.frontmostApplication)
             && observedConnections[id] == intent.scope
             && (!intent.precise || model.islandPreferences.preciseGhosttyJump == true)
             && bridge.connections.terminal(for:id,now:.now) == intent.terminal
@@ -355,9 +381,11 @@ struct IslandPreferences: Codable, Equatable {
         jumpTask = Task { [weak self] in
             guard let self else { return }
             let current: @MainActor @Sendable () -> Bool = { self.jumpID == id && self.isCurrent(intent) }
-            let result = await self.jump.jump(intent.hint,preciseOptIn:intent.precise,choosing:choice,isCurrent:current)
+            let result = await self.jump.jump(intent.hint,preciseOptIn:intent.precise,choosing:choice,
+                                              willChangeForeground:{ self.expectedJumpForeground = $0 },
+                                              isCurrent:current)
             guard current(), !Task.isCancelled else {
-                if self.jumpID == id { self.cancelJump() }
+                if self.jumpID == id { self.cancelJump(); self.render() }
                 return
             }
             self.jumpTask = nil
@@ -366,6 +394,7 @@ struct IslandPreferences: Codable, Equatable {
             case .unavailable:
                 self.cancelJump()
                 self.jumpUnavailable = true
+                self.render()
             case .choose(let choices):
                 self.jumpChoices = choices
                 self.render()
@@ -379,7 +408,8 @@ struct IslandPreferences: Codable, Equatable {
             let screen = screens.first { NSMouseInRect(NSEvent.mouseLocation,$0.frame,false) } ?? screens.first
             if let screen { open(Self.number(screen), keyboard:true) }
         case 2,3:
-            guard let owner = keyboardOrigin, owner == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            guard let owner = keyboardOrigin, !leftKeyboardOrigin,
+                  owner == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
                 close(); return
             }
             if id == 2 { close() } else { dashboard() }

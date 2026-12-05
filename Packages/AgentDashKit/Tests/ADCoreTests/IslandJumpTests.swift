@@ -75,6 +75,7 @@ private func app(_ id: String = ghost, time: TimeInterval = 1, pid: Int32 = 10, 
     var rows = [candidate("A"),candidate("B", split: 2)]
     var enumerations = 0, focused: [String] = []
     var beforeEnumeratingReturns: (() -> Void)?
+    var beforeDispatch: (() async -> Void)?
     var beforeFocusReturns: (() -> Void)?
     func verifiedAndConsented(_ app: IslandJumpApp, terminal: IslandJumpTerminal) -> Bool { granted }
     func candidates(_ app: IslandJumpApp, terminal: IslandJumpTerminal) async throws -> [IslandJumpCandidate] {
@@ -84,8 +85,9 @@ private func app(_ id: String = ghost, time: TimeInterval = 1, pid: Int32 = 10, 
         return rows
     }
     func focus(_ candidate: IslandJumpCandidate, chosen: Bool, for hint: IslandJumpHint, in app: IslandJumpApp,
-               terminal: IslandJumpTerminal) async throws -> Bool {
-        if failure { return false }
+               terminal: IslandJumpTerminal, willFocus: @MainActor () -> Bool) async throws -> Bool {
+        await beforeDispatch?()
+        guard !failure, willFocus() else { return false }
         focused.append(candidate.id)
         beforeFocusReturns?()
         return true
@@ -103,6 +105,41 @@ private func app(_ id: String = ghost, time: TimeInterval = 1, pid: Int32 = 10, 
     driver.rows = [candidate("another")]
     #expect(await router.jump(hint(),preciseOptIn:false,isCurrent:{ current }) == .unavailable)
     #expect(driver.enumerations == 1 && space.activated == 0)
+}
+
+@Test @MainActor func closingOrCancellingDuringFocusPreparationPreventsDispatch() async throws {
+    for cancelTask in [false, true] {
+        let space = FakeWorkspace(), driver = FakeDriver(), query = hint()
+        let router = IslandJumpRouter(workspace:space,precise:driver)
+        var foregroundRequests: [IslandJumpApp] = []
+        guard case let .choose(options) = await router.jump(query,preciseOptIn:true,
+                 willChangeForeground:{ foregroundRequests.append($0) }) else {
+            Issue.record("missing chooser"); return
+        }
+        let selected = try #require(options.first)
+        let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+        let (release, resume) = AsyncStream.makeStream(of: Void.self)
+        driver.beforeDispatch = {
+            markEntered.yield()
+            for await _ in release { break }
+        }
+        var current = true
+        let jump = Task {
+            await router.jump(query,preciseOptIn:true,choosing:selected,
+                 willChangeForeground:{ foregroundRequests.append($0) },isCurrent:{ current })
+        }
+        for await _ in entered { break }
+        #expect(foregroundRequests.isEmpty)
+        if cancelTask { jump.cancel() } else { current = false }
+        resume.yield()
+        resume.finish(); markEntered.finish()
+        #expect(await jump.value == .unavailable)
+        #expect(driver.focused.isEmpty && space.activated == 0 && foregroundRequests.isEmpty)
+        driver.beforeDispatch = nil
+        guard case .choose = await router.jump(query,preciseOptIn:true) else {
+            Issue.record("an invalidated request remembered its target"); return
+        }
+    }
 }
 
 @Test @MainActor func aFocusReplyAfterInvalidationCannotActivateOrRememberTheChoice() async throws {
