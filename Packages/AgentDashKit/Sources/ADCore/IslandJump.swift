@@ -9,6 +9,16 @@ public struct IslandProcessIdentity: Equatable, Sendable {
     }
 }
 
+/// Filesystem generation of an owned PTY, independent of its reusable name.
+public struct IslandPTYGeneration: Equatable, Sendable {
+    public let fileSystemDevice, terminalDevice: UInt32
+    public let inode: UInt64
+
+    public init(fileSystemDevice: UInt32, terminalDevice: UInt32, inode: UInt64) {
+        self.fileSystemDevice = fileSystemDevice; self.terminalDevice = terminalDevice; self.inode = inode
+    }
+}
+
 /// SessionStart hints. A session PID or a terminal name is not an application identity.
 public struct IslandJumpHint: Equatable, Sendable {
     public let session: SessionKey
@@ -18,14 +28,16 @@ public struct IslandJumpHint: Equatable, Sendable {
     public let terminalTitle: String?
     public let process: IslandProcessIdentity?
     public let iTermSessionGUID: UUID?
+    public let ptyGeneration: IslandPTYGeneration?
 
     public init(session: SessionKey, bundleID: String?, tty: String? = nil,
                 cwd: String? = nil, terminalTitle: String? = nil, process: IslandProcessIdentity? = nil,
-                iTermSessionGUID: UUID? = nil) {
+                iTermSessionGUID: UUID? = nil, ptyGeneration: IslandPTYGeneration? = nil) {
         self.session = session; self.bundleID = bundleID; self.tty = tty
         self.cwd = cwd; self.terminalTitle = terminalTitle
         self.process = process
         self.iTermSessionGUID = iTermSessionGUID
+        self.ptyGeneration = ptyGeneration
     }
 }
 
@@ -92,9 +104,10 @@ public enum IslandJumpMatcher {
         guard hint.bundleID == terminal.rawValue else { return false }
         switch terminal {
         case .terminal:
-            // A TTY name can be reassigned to an unrelated tab. There is
-            // no qualified Apple Terminal lifetime binding yet.
-            return false
+            guard let tty = hint.tty, (10...32).contains(tty.utf8.count), tty.hasPrefix("/dev/ttys"),
+                  tty.utf8.dropFirst(9).allSatisfy({ (48...57).contains($0) || (97...122).contains($0) })
+            else { return false }
+            return hint.ptyGeneration != nil
         case .iTerm:
             guard hint.iTermSessionGUID != nil, let tty = hint.tty,
                   tty.hasPrefix("/dev/tty"), tty.utf8.count <= 32 else { return false }
@@ -108,13 +121,17 @@ public enum IslandJumpMatcher {
     }
 
     public static func match(_ hint: IslandJumpHint, terminal: IslandJumpTerminal,
-                             among candidates: [IslandJumpCandidate]) -> IslandJumpMatch {
+                             among candidates: [IslandJumpCandidate],
+                             livePTYGeneration: IslandPTYGeneration? = nil) -> IslandJumpMatch {
         guard canMatch(hint,terminal:terminal),
               Set(candidates.map(\.id)).count == candidates.count,
               candidates.allSatisfy({ !$0.id.isEmpty }) else { return .none }
         switch terminal {
         case .terminal:
-            return .none
+            guard let livePTYGeneration, livePTYGeneration == hint.ptyGeneration else { return .none }
+            let matches = candidates.filter { exact($0.tty,hint.tty) }
+            guard matches.count == 1, let match = matches.first else { return .none }
+            return .unique(match)
         case .iTerm:
             guard let guid = hint.iTermSessionGUID else { return .none }
             let ids = candidates.compactMap { UUID(uuidString:$0.id) }
@@ -141,11 +158,17 @@ public enum IslandJumpMatcher {
 @MainActor public protocol IslandJumpWorkspace: AnyObject {
     func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp?
     func activate(_ app: IslandJumpApp) async -> Bool
+    func livePTYGeneration(for path: String) -> IslandPTYGeneration?
+}
+
+public extension IslandJumpWorkspace {
+    func livePTYGeneration(for path: String) -> IslandPTYGeneration? { nil }
 }
 
 /// Deliberately absent in shipping builds until signed EXP-I4/I6 acceptance.
 /// Implementations must recheck the running process/consent and address a
-/// stable selection (or a current TTY), rather than acting on a saved ordinal.
+/// stable selection, rather than acting on a saved ordinal. Apple Terminal
+/// implementations must prove the live matching TTY as part of readback.
 @MainActor public protocol IslandPreciseJumpDriver: AnyObject {
     func verifiedAndConsented(_ app: IslandJumpApp, terminal: IslandJumpTerminal) -> Bool
     func candidates(_ app: IslandJumpApp, terminal: IslandJumpTerminal) async throws -> [IslandJumpCandidate]
@@ -188,8 +211,9 @@ public enum IslandJumpOutcome: Equatable, Sendable {
         guard stillCurrent(), let bundleID = hint.bundleID, !bundleID.isEmpty, let process = hint.process,
               let app = workspace.runningApp(bundleID:bundleID,matching:process), app.bundleID == bundleID,
               app.pid == process.pid, app.process == process else { return .unavailable }
-        func willAct() -> Bool {
-            guard stillCurrent(), workspace.runningApp(bundleID:bundleID,matching:process) == app else { return false }
+        func willAct(validating targetIsCurrent: () -> Bool = { true }) -> Bool {
+            guard stillCurrent(), workspace.runningApp(bundleID:bundleID,matching:process) == app,
+                  targetIsCurrent() else { return false }
             willChangeForeground(app)
             return true
         }
@@ -200,18 +224,27 @@ public enum IslandJumpOutcome: Equatable, Sendable {
         if let selection, selection.hint != hint || selection.app != app { return await activate() }
         let proposed = selection?.id
         guard preciseOptIn, let terminal = IslandJumpTerminal(rawValue: bundleID), let precise,
-              IslandJumpMatcher.canMatch(hint,terminal:terminal),
-              precise.verifiedAndConsented(app, terminal: terminal) else { return await activate() }
+              IslandJumpMatcher.canMatch(hint,terminal:terminal) else { return await activate() }
         if terminal == .ghostty {
             let components = app.version.split(separator: ".")
             guard components.count >= 2, let major = Int(components[0]), let minor = Int(components[1]),
                   major > 1 || (major == 1 && minor >= 3) else { return await activate() }
         }
+        // The native receiver reports a TTY name, not a lifetime token.
+        // Verify it before addressing the receiver and as close as possible
+        // to and after the action; this is not an atomic native handoff.
+        func terminalPTYStillMatches() -> Bool {
+            guard terminal == .terminal else { return true }
+            guard let name = hint.tty, let original = hint.ptyGeneration else { return false }
+            return workspace.livePTYGeneration(for:name) == original
+        }
+        guard terminalPTYStillMatches(), precise.verifiedAndConsented(app,terminal:terminal) else { return await activate() }
         do {
             let rows = try await precise.candidates(app, terminal: terminal)
             guard stillCurrent(), workspace.runningApp(bundleID:bundleID,matching:process) == app else { return .unavailable }
+            let observed = terminal == .terminal ? hint.tty.flatMap(workspace.livePTYGeneration(for:)) : nil
             let target: IslandJumpCandidate, chosen: Bool
-            switch IslandJumpMatcher.match(hint, terminal: terminal, among: rows) {
+            switch IslandJumpMatcher.match(hint,terminal:terminal,among:rows,livePTYGeneration:observed) {
             case .none: return await activate()
             case .unique(let item):
                 // The displayed chooser may have gone stale: never substitute a
@@ -228,8 +261,10 @@ public enum IslandJumpOutcome: Equatable, Sendable {
             }
             guard stillCurrent(), precise.verifiedAndConsented(app, terminal: terminal),
                   try await precise.focus(target, chosen: chosen, for: hint, in: app, terminal: terminal,
-                                          willFocus: willAct) else { return await activate() }
+                                          willFocus: { willAct(validating:terminalPTYStillMatches) })
+            else { return await activate() }
             guard await activate() == .activated else { return .unavailable }
+            guard terminalPTYStillMatches() else { return .activated }
             if proposed != nil {
                 if choices.count >= 512 && choices[hint.session] == nil { choices.removeAll() }
                 choices[hint.session] = (hint, app, target.id)

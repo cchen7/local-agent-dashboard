@@ -22,9 +22,10 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
     public let terminalSessionID, iTermSessionID, tmuxPane: String?
     public let insideTmux: Bool?
     public let process: BridgeProcessIdentity?
+    public let ptyGeneration: BridgePTYGeneration?
     enum CodingKeys: String, CodingKey {
         case bundleID = "bundle_id", cwd, tty, terminalSessionID = "terminal_session_id", iTermSessionID = "iterm_session_id",
-             tmuxPane = "tmux_pane", insideTmux = "inside_tmux", process
+             tmuxPane = "tmux_pane", insideTmux = "inside_tmux", process, ptyGeneration = "pty_generation"
     }
     static let known: Set<String> = [
         "com.apple.Terminal","com.googlecode.iterm2","com.mitchellh.ghostty",
@@ -44,17 +45,28 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
               raw.dropFirst(8).utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) }) else { return nil }
         return raw
     }
-    static func capture(environment: [String:String], cwd: String?, tty: String?, from parent: Int32?) -> Self? {
+    static func capture(agent: BridgeAgent, environment: [String:String], cwd: String?, tty: String?,
+                        from parent: Int32?) -> Self? {
         let programs = ["Apple_Terminal":"com.apple.Terminal","iTerm.app":"com.googlecode.iterm2",
                         "ghostty":"com.mitchellh.ghostty","vscode":"com.microsoft.VSCode"]
         let explicit = environment["__CFBundleIdentifier"]
         guard let bundle = explicit ?? programs[environment["TERM_PROGRAM"] ?? ""], known.contains(bundle) else { return nil }
-        return .init(bundleID: bundle, cwd: cleanPath(cwd), tty: cleanTTY(tty),
+        let process = parent.flatMap { BridgeProcessIdentity.ancestor(from:$0,bundleID:bundle) }
+        let insideTmux = environment["TMUX"] != nil || environment["TMUX_PANE"] != nil
+        let livePTY: (path: String, generation: BridgePTYGeneration)?
+        if bundle == "com.apple.Terminal", let parent, parent == getppid(), let process, !insideTmux {
+            if let current = BridgePTYGeneration.captureCurrent(claimedTTY:tty) { livePTY = current }
+            else if tty == nil, agent == .claude,
+                    let controlled = BridgePTYGeneration.captureDetachedClaude(),
+                    BridgeProcessIdentity.ancestor(from:parent,bundleID:bundle) == process {
+                livePTY = controlled
+            } else { livePTY = nil }
+        } else { livePTY = nil }
+        return .init(bundleID: bundle, cwd: cleanPath(cwd), tty: livePTY?.path ?? cleanTTY(tty),
                      terminalSessionID: cleanToken(environment["TERM_SESSION_ID"]),
                      iTermSessionID: cleanToken(environment["ITERM_SESSION_ID"]),
                      tmuxPane: cleanPane(environment["TMUX_PANE"]),
-                     insideTmux: environment["TMUX"] != nil || environment["TMUX_PANE"] != nil,
-                     process: parent.flatMap { BridgeProcessIdentity.ancestor(from:$0,bundleID:bundle) })
+                     insideTmux:insideTmux,process:process,ptyGeneration:livePTY?.generation)
     }
     private static func cleanToken(_ s: String?) -> String? {
         guard let s, !s.isEmpty, s.utf8.count <= 128, SecretMasker.mask(s) == s,
@@ -83,7 +95,11 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
     }
     var valid: Bool { Self.known.contains(bundleID) && Self.cleanPath(cwd) == cwd && Self.cleanTTY(tty) == tty
         && Self.cleanToken(terminalSessionID) == terminalSessionID && Self.cleanToken(iTermSessionID) == iTermSessionID
-        && Self.cleanPane(tmuxPane) == tmuxPane && (process?.valid ?? true) }
+        && Self.cleanPane(tmuxPane) == tmuxPane && (process?.valid ?? true)
+        && (ptyGeneration == nil || (ptyGeneration?.valid == true && bundleID == "com.apple.Terminal"
+            && process != nil && tty?.hasPrefix("/dev/ttys") == true && (tty?.utf8.count ?? 0) > 9
+            && insideTmux == false && tmuxPane == nil)) }
+
 }
 public struct BridgeEvent: Identifiable, Codable, Equatable, Sendable {
     public let v: Int
@@ -167,6 +183,6 @@ public enum BridgeInput {
         let action: BridgeEventKind = [.sessionStart,.promptSubmit,.sessionEnd][index]
         return .init(v: 1, kind: "event", id: UUID(), agent: agent, installationID: installationID, event: action, sessionID: sid,
                      timestamp: now, terminal: action == .sessionStart
-                        ? .capture(environment:environment,cwd:p["cwd"] as? String,tty:tty,from:parent) : nil)
+                        ? .capture(agent:agent,environment:environment,cwd:p["cwd"] as? String,tty:tty,from:parent) : nil)
     }
 }

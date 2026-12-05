@@ -874,7 +874,7 @@ struct IslandQualificationPresentation: Equatable {
             return
         }
         let hint = IslandJumpHint(session:current.id,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process,
-                                  iTermSessionGUID:terminal.iTermSessionGUID)
+                                  iTermSessionGUID:terminal.iTermSessionGUID,ptyGeneration:terminal.ptyGeneration)
         let precise = bundle == IslandJumpTerminal.ghostty.rawValue && jump.offersPreciseGhostty
             && model.islandPreferences.preciseGhosttyJump == true
         performJump(.init(screen:screen,scope:scope,terminal:terminal,hint:hint,precise:precise))

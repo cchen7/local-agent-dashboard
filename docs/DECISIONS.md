@@ -1526,3 +1526,13 @@ callback; its callback carries no authoritative Auto capability. The signed
 ordinary helper sends only the manual session mode or explicit feedback.
 Other approval modes remain in the terminal, where the CLI applies its own
 settings and policies. Existing Write and question launches are separate.
+
+## DEV-143 — Apple Terminal TTY names require a live PTY generation
+
+Bind the observed node identity to the SessionStart record for the verified
+Apple Terminal process. Require it to agree with the live node when matching,
+before selection dispatch and before reporting precise success. If identity
+is missing, confused by multiple matches or has changed, use app-level
+activation. This is a staged identity check, not an atomic native handoff or
+a grant of Automation; Apple Terminal still needs an isolated real-tab test
+and product consent before the App can send selection events.

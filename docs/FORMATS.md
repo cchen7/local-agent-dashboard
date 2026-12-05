@@ -363,3 +363,17 @@ An explicit manual approval returns the original tool_input and one session
 mode update to default. Feedback is an explicit deny with the user's text,
 which keeps Plan mode; a terminal reply emits no decision. Neither plan
 review nor either decision writes the source file or shared agent config.
+
+### Apple Terminal SessionStart PTY identity (ISL-52)
+
+The optional PTY generation in the v1 terminal hint carries the devfs
+filesystem device, terminal device and node inode, read as metadata without
+opening the endpoint. It is accepted only with an Apple Terminal process
+identity, an exact PTY path and no tmux. A matching name and device number
+alone do not distinguish a closed endpoint from a newly allocated one.
+
+The pinned Claude Code 2.1.337 SessionStart hook runs detached even when the
+CLI itself has a controlling PTY. When the current helper cannot establish that
+identity from its own terminal, it can read the controlling device of the
+verified immediate pinned CLI caller. It never uses an earlier shell's
+terminal or a terminal name supplied by the payload.

@@ -24,11 +24,12 @@ public struct IslandTerminalRecord: Equatable, Sendable {
     public let bundleID, directory, tty: String?
     public let process: IslandProcessIdentity?
     public let iTermSessionGUID: UUID?
+    public let ptyGeneration: IslandPTYGeneration?
     public init(bundleID: String?, directory: String?, tty: String?, process: IslandProcessIdentity? = nil,
-                iTermSessionGUID: UUID? = nil) {
+                iTermSessionGUID: UUID? = nil, ptyGeneration: IslandPTYGeneration? = nil) {
         self.bundleID = bundleID; self.directory = directory; self.tty = tty
         self.process = process
-        self.iTermSessionGUID = iTermSessionGUID
+        self.iTermSessionGUID = iTermSessionGUID; self.ptyGeneration = ptyGeneration
     }
 }
 
