@@ -1423,8 +1423,12 @@ Write, a separate editor accepts one line of plain text up to 1 KB and sends
 it only on explicit denial. Mask recognized secrets before the reason enters
 the private spool. Offer Allow for this session
 only for a verified matching permission scope. A request opens directly, sounds
-once, and remains pending if the view collapses. Returning to the head after an
-earlier request leaves the queue does not replay the sound. Default timeout 60 s (choices
+once, and remains pending if the view collapses. Its deciding controls
+accept only input that began after they were visible for the user's
+double-click interval (0.5–1.5 s); a new head, a reopened panel, or a choice
+that replaces another in place re-arms, while Answer in terminal is immediate.
+Returning to the head after an earlier request leaves the queue does not
+replay the sound. Default timeout 60 s (choices
 30/60/120); cap it at the agent hook deadline minus 5 s and at the launch
 permit's expiry. Changing the setting affects only newly copied Claude launch
 commands. Commands copied before this setting was available keep 60 s.
