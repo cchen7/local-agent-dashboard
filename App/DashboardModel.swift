@@ -55,6 +55,7 @@ final class DashboardModel {
     private(set) var showsMenuBarThroughput: Bool
     private(set) var islandPreferences: IslandPreferences
     let islandIntegration: IslandIntegration
+    let islandSounds: IslandSoundPacks
     @ObservationIgnored var islandPreferencesChanged: (() -> Void)?
     @ObservationIgnored var openIslandDashboard: (() -> Void)?
     @ObservationIgnored var openIslandSettings: (() -> Void)?
@@ -78,6 +79,7 @@ final class DashboardModel {
         #endif
         presentationPrefix = prefix
         islandIntegration = IslandIntegration(prefix:prefix)
+        islandSounds = IslandSoundPacks(presentationPrefix:prefix)
         islandPreferences = prefix.flatMap { UserDefaults.standard.data(forKey: $0 + "island.preferences") }
             .flatMap { try? JSONDecoder().decode(IslandPreferences.self, from: $0) } ?? IslandPreferences()
         clockFormat = prefix.flatMap { UserDefaults.standard.string(forKey: $0 + "clockFormat") }
