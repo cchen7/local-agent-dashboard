@@ -56,11 +56,13 @@ public extension AgentStore {
     /// Running and waiting rows match the menu's source/archive filters, without its six-row
     /// preview limit. Terminal rows only track transitions after subscription; historical
     /// completions must not wake the island at launch. No raw source files or usage ledger.
-    func islandUpdates() -> some AsyncSequence<[IndexedIslandSession], any Error> & Sendable {
+    func islandUpdates(including connected: Set<SessionKey> = []) -> some AsyncSequence<[IndexedIslandSession], any Error> & Sendable {
         // Retain IDs, never past content. When a live row disappears, inspect its actual
         // terminal state in the same snapshot even if its last event is hours old. A
         // bounded tail keeps a hovered banner responsive to exclusions and deletion.
         let tracked = Mutex<[Int64]>([])
+        let connectionData = (try? JSONEncoder().encode(Array(connected))) ?? Data("[]".utf8)
+        let attached = String(decoding: connectionData, as: UTF8.self)
         return ValueObservation.tracking { db in
             let previous = tracked.withLock { $0.map(String.init).joined(separator:",") }
             let result = try Row.fetchAll(db, sql: """
@@ -89,10 +91,11 @@ public extension AgentStore {
                 LEFT JOIN events e ON e.id=s.activity_call_event_id AND e.session_id=s.id AND e.kind='tool_call'
                 WHERE s.source_deleted_at IS NULL AND f.role IS NOT 'prompt_history'
                   AND s.id IN (SELECT id FROM sessions WHERE status IN ('running','waiting')
-                               UNION ALL SELECT value FROM json_each(?))
-                  AND s.status IN ('running','waiting','failed','completed')
+                               UNION ALL SELECT value FROM json_each(?)
+                               UNION ALL SELECT c.id FROM json_each(?) j JOIN sessions c
+                                 ON c.agent=json_extract(j.value,'$.agent') AND c.native_id=json_extract(j.value,'$.nativeID'))
                 ORDER BY (s.status='running') DESC, s.last_event_at DESC, s.id DESC
-                """, arguments: ["[" + previous + "]"])
+                """, arguments: ["[" + previous + "]", attached])
             let live = result.filter { ["running","waiting"].contains($0["status"] as String) }
             let terminal = result.filter { ["failed","completed"].contains($0["status"] as String) }
             tracked.withLock { $0 = live.map { $0["id"] } + terminal.prefix(10).map { $0["id"] } }

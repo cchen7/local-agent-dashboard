@@ -93,6 +93,25 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertIn("1.2.840.113635.100.6.1.13", requirement)
             self.assertIn(f'certificate leaf[subject.OU] = "{TEAM}"', requirement)
 
+    def test_island_release_rejects_missing_or_extra_helpers_before_running_code(self):
+        app = self.root / release.APP_NAME
+        folder = app / "Contents" / "Helpers"
+        folder.mkdir(parents=True)
+        with patch.object(release, "checked_command") as checks:
+            for n in ["adb-hook", "unexpected"]:
+                (folder / n).touch()
+                with self.assertRaisesRegex(release.Rejected, "exactly the two"):
+                    release.verify_island_helpers(app, TEAM)
+            checks.assert_not_called()
+
+    def test_helper_requirement_does_not_accept_the_enclosing_app_or_another_team(self):
+        req = release.code_requirement(TEAM, release.APP_ID + ".adb-hook")
+        self.assertIn('identifier "' + release.APP_ID + '.adb-hook"', req)
+        self.assertIn(f'certificate leaf[subject.OU] = "{TEAM}"', req)
+        self.assertIn("1.2.840.113635.100.6.1.13", req)
+        with self.assertRaises(release.Rejected):
+            release.code_requirement(TEAM, "unrelated.helper")
+
     def test_distribution_assessment_requires_explicit_flag(self):
         with patch.object(release, "verify") as verify:
             with patch("sys.stderr"), self.assertRaises(SystemExit) as failure:

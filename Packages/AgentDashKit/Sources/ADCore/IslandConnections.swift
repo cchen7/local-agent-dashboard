@@ -1,0 +1,105 @@
+import Foundation
+
+/// Facts learned from a validated local non-blocking hook; never a permission request.
+public struct IslandConnectionEvent: Sendable {
+    public enum Kind: Int, Sendable { case start, prompt, end }
+    public let session: SessionKey
+    public let at: Date
+    public let kind: Kind
+    public let terminal: IslandTerminalRecord?
+    public let recordID: UUID
+    public init(_ session: SessionKey, at: Date, kind: Kind, terminal: IslandTerminalRecord? = nil, recordID: UUID = UUID()) {
+        self.session = session; self.at = at; self.kind = kind; self.terminal = terminal
+        self.recordID = recordID
+    }
+
+    fileprivate func follows(_ previous: Self) -> Bool {
+        if at != previous.at { return at > previous.at }
+        if kind != previous.kind { return kind.rawValue > previous.kind.rawValue }
+        return recordID.uuidString > previous.recordID.uuidString
+    }
+}
+
+public struct IslandTerminalRecord: Equatable, Sendable {
+    public let bundleID, directory, tty: String?
+    public init(bundleID: String?, directory: String?, tty: String?) {
+        self.bundleID = bundleID; self.directory = directory; self.tty = tty
+    }
+}
+
+public struct ConnectedIslandSession: Identifiable, Equatable, Sendable {
+    public let id: SessionKey
+    public var at: Date
+    public var terminal: IslandTerminalRecord?
+    public var prompted: Bool
+}
+
+public struct IslandConnections: Sendable {
+    private static let lifetime: TimeInterval = 86_400
+    private struct History: Sendable {
+        var latest: IslandConnectionEvent
+        var boundary: IslandConnectionEvent?
+        var ambiguousStart = false
+
+        func terminal(since cutoff: Date) -> IslandTerminalRecord? {
+            guard !ambiguousStart, let boundary, boundary.kind == .start, boundary.at >= cutoff else { return nil }
+            return boundary.terminal
+        }
+    }
+    private var histories: [SessionKey: History] = [:]
+    public private(set) var active: [SessionKey: ConnectedIslandSession] = [:]
+    public init() {}
+    public func endedAt(_ id: SessionKey) -> Date? { histories[id].flatMap { $0.latest.kind == .end ? $0.latest.at : nil } }
+    public func terminal(for id: SessionKey, now: Date) -> IslandTerminalRecord? {
+        histories[id]?.terminal(since:now.addingTimeInterval(-Self.lifetime))
+    }
+
+    /// Drive one refresh when state would expire even with no new files.
+    public var nextExpiry: Date? {
+        histories.values.lazy.map { history in
+            let boundary = history.boundary
+            let hintAt = (!history.ambiguousStart && boundary?.kind == .start && boundary?.terminal != nil) ? boundary?.at : nil
+            return hintAt ?? history.latest.at
+        }.min()?.addingTimeInterval(Self.lifetime)
+    }
+    public mutating func keepAgents(_ agents: Set<AgentKind>) {
+        histories = histories.filter { agents.contains($0.key.agent) }
+        active = active.filter { agents.contains($0.key.agent) }
+    }
+
+    /// Activity and the most recent start/end are independent. A late boundary
+    /// can change the terminal without rewinding a newer prompt. A terminal in
+    /// a v1 prompt may have been copied before that boundary was seen.
+    public mutating func apply(_ events: [IslandConnectionEvent], now: Date) {
+        let cutoff = now.addingTimeInterval(-Self.lifetime)
+        let latestAllowed = now.addingTimeInterval(5)
+        for event in events where event.at >= cutoff && event.at <= latestAllowed {
+            let key = event.session
+            var history = histories[key] ?? History(latest:event, boundary:nil)
+            if event.follows(history.latest) { history.latest = event }
+            if event.kind != .prompt {
+                if let boundary = history.boundary,
+                   event.kind == .start, boundary.kind == .start, event.at == boundary.at {
+                    // The wire timestamp has millisecond precision. Different
+                    // IDs do not tell us which of two starts actually came last.
+                    if event.recordID != boundary.recordID { history.ambiguousStart = true }
+                } else if history.boundary.map({ event.follows($0) }) ?? true {
+                    history.boundary = event
+                    history.ambiguousStart = false
+                }
+            }
+            histories[key] = history
+        }
+        for (key, history) in histories {
+            let latest = history.latest
+            guard latest.at >= cutoff else {
+                histories.removeValue(forKey:key)
+                active.removeValue(forKey:key)
+                continue
+            }
+            if let boundary = history.boundary, boundary.at < cutoff { histories[key]?.boundary = nil }
+            guard latest.kind != .end else { active.removeValue(forKey:key); continue }
+            active[key] = .init(id:key, at:latest.at, terminal:history.terminal(since:cutoff), prompted:latest.kind == .prompt)
+        }
+    }
+}

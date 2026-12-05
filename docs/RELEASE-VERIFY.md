@@ -20,6 +20,16 @@ signing, add the approved commit to the bundle plist:
   "$staged_app/Contents/Info.plist"
 ```
 
+For M6, build with the distribution signing identity so both executables in
+`Contents/Helpers` have the same Developer ID Application team as the App.
+If the distribution copy was built ad hoc, sign each helper first with
+Hardened Runtime, no entitlements, and its identifier
+`com.chenxin.AgentDashboard.adb-hook` or `com.chenxin.AgentDashboard.adb-hooks`.
+Then sign the enclosing App. Pass **`--island-helpers`** to
+`Tools/check-release-package` on every M6 ZIP: absent helpers, an incorrect
+team or identifier, missing runtime, unexpected entitlements and non-system
+dynamic dependencies must all fail. Historical 0.1.x ZIPs had no helpers.
+
 Sign with the authorized Developer ID **Application** identity and hardened
 runtime. Submit and staple only as a separately authorized release action.
 Preserve the staple when packaging the final ZIP; record the digest

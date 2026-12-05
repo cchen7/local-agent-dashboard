@@ -20,6 +20,8 @@
 		AD6100000000000000000002 = { isa = PBXBuildFile; fileRef = AD6100000000000000000001; };
 		AD6000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntheticRepricing.swift; sourceTree = "<group>"; };
 		AD7000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPanel.swift; sourceTree = "<group>"; };
+		AD7200000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandIntegration.swift; sourceTree = "<group>"; };
+		AD7200000000000000000002 = { isa = PBXBuildFile; fileRef = AD7200000000000000000001; };
 		AD7000000000000000000002 = { isa = PBXBuildFile; fileRef = AD7000000000000000000001; };
 		AD7000000000000000000003 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandViews.swift; sourceTree = "<group>"; };
 		AD7000000000000000000004 = { isa = PBXBuildFile; fileRef = AD7000000000000000000003; };
@@ -36,6 +38,8 @@
 		AD5400000000000000000002 = { isa = PBXBuildFile; fileRef = AD5400000000000000000001; };
 		AD5300000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutSettings.swift; sourceTree = "<group>"; };
 		AD5300000000000000000002 = { isa = PBXBuildFile; fileRef = AD5300000000000000000001; };
+		AD7100000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandJumpService.swift; sourceTree = "<group>"; };
+		AD7100000000000000000002 = { isa = PBXBuildFile; fileRef = AD7100000000000000000001; };
 		AD4300000000000000000001 = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LaunchAtLogin.swift"; sourceTree = "<group>";
 		};
@@ -189,6 +193,7 @@
 				AD5900000000000000000001,
 				AD6000000000000000000001,
 				AD7000000000000000000001, AD7000000000000000000003,
+				AD7200000000000000000001,
 				AD6100000000000000000001,
 				AD6400000000000000000001,
 				AD6F00000000000000000001,
@@ -199,6 +204,7 @@
 				03AF56BE2C9FDF9DEFBDE818, AD5300000000000000000001, AD5400000000000000000001,
 				AD4A00000000000000000007,
 				AD4300000000000000000001,
+				AD7100000000000000000001,
 				AD4900000000000000000005,
 				7BF0346EAFE21A43227B2108,
 				AD4B00000000000000000001,
@@ -234,6 +240,28 @@
 		BC4A71180870F7945155FBB0 = {
 			isa = XCLocalSwiftPackageReference; relativePath = Packages/AgentDashKit;
 		};
+		AD7200000000000000000007 = {
+			isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = ();
+			name = "Build signed standalone Island helpers"; shellPath = /bin/sh;
+			inputPaths = (
+				"$(SRCROOT)/Tools/island/build-helpers.sh",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/BridgeInstaller.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/BridgeProtocol.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/HookConfig.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/IslandSpool.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/SafeDirectory.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/SecretMasker.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHookCLI",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHookCLI/Command.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHookCLI/main.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/Command.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/main.swift",
+			);
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/adb-hook", "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/adb-hooks");
+			runOnlyForDeploymentPostprocessing = 0; shellScript = "/bin/sh \"$SRCROOT/Tools/island/build-helpers.sh\"";
+		};
 		ED3DC570B697046E1D6DC405 = {
 			isa = XCSwiftPackageProductDependency; package = BC4A71180870F7945155FBB0; productName = AgentDashKit;
 		};
@@ -250,6 +278,7 @@
 				AD5900000000000000000002,
 				AD6000000000000000000002,
 				AD7000000000000000000002, AD7000000000000000000004,
+				AD7200000000000000000002,
 				AD6100000000000000000002,
 				AD6400000000000000000002,
 				AD6F00000000000000000002,
@@ -260,6 +289,7 @@
 				D2740EFD5804A93FE8C32426, AD5300000000000000000002, AD5400000000000000000002,
 				AD4A00000000000000000008,
 				AD4300000000000000000002,
+				AD7100000000000000000002,
 				AD4900000000000000000006,
 				DB58144FCB6BA78D6866E33F,
 				AD4B00000000000000000002,
@@ -309,6 +339,7 @@
 				AFF87A50730392B6633ACECE,
 				7A4C2DC8FCA657188648E999,
 				F9187E824FE171A6F0EFAE28,
+				AD7200000000000000000007,
 			);
 			buildRules = (); dependencies = (
 			);

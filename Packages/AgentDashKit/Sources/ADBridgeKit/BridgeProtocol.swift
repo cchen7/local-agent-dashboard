@@ -1,0 +1,140 @@
+import Darwin
+import Foundation
+
+public enum BridgeAgent: String, CaseIterable, Codable, Sendable {
+    case claude, copilot
+    public var configPath: String {
+        switch self { case .claude: "~/.claude/settings.json"; case .copilot: "~/.copilot/hooks/agent-dashboard.json" }
+    }
+    package var callbacks: [String] {
+        switch self { case .claude: ["SessionStart","UserPromptSubmit","SessionEnd"]
+        case .copilot: ["sessionStart","userPromptSubmitted","sessionEnd"] }
+    }
+}
+
+public enum BridgeEventKind: String, Codable, Sendable {
+    case sessionStart = "session_start", promptSubmit = "prompt_submit", sessionEnd = "session_end"
+}
+public struct BridgeTerminal: Codable, Equatable, Sendable {
+    public let bundleID: String
+    public let cwd: String?
+    public let tty: String?
+    public let terminalSessionID, iTermSessionID, tmuxPane: String?
+    public let insideTmux: Bool?
+    enum CodingKeys: String, CodingKey {
+        case bundleID = "bundle_id", cwd, tty, terminalSessionID = "terminal_session_id", iTermSessionID = "iterm_session_id",
+             tmuxPane = "tmux_pane", insideTmux = "inside_tmux"
+    }
+    static let known: Set<String> = [
+        "com.apple.Terminal","com.googlecode.iterm2","com.mitchellh.ghostty",
+        "com.microsoft.VSCode","com.microsoft.VSCodeInsiders","com.openai.codex","com.github.githubapp",
+        "org.alacritty","io.alacritty","org.wezfurlong.wezterm","dev.warp.Warp-Stable","net.kovidgoyal.kitty"
+    ]
+    static func cleanPath(_ raw: String?) -> String? {
+        guard let raw, raw.hasPrefix("/"), raw.utf8.count <= 2048,
+              !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              !raw.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }),
+              SecretMasker.mask(raw) == raw else { return nil }
+        return raw
+    }
+    static func cleanTTY(_ raw: String?) -> String? {
+        guard let raw, raw.hasPrefix("/dev/tty"), raw.count <= 32,
+              !raw.dropFirst(8).isEmpty,
+              raw.dropFirst(8).utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) }) else { return nil }
+        return raw
+    }
+    static func capture(environment: [String:String], cwd: String?, tty: String?) -> Self? {
+        let programs = ["Apple_Terminal":"com.apple.Terminal","iTerm.app":"com.googlecode.iterm2",
+                        "ghostty":"com.mitchellh.ghostty","vscode":"com.microsoft.VSCode"]
+        let explicit = environment["__CFBundleIdentifier"]
+        guard let bundle = explicit ?? programs[environment["TERM_PROGRAM"] ?? ""], known.contains(bundle) else { return nil }
+        return .init(bundleID: bundle, cwd: cleanPath(cwd), tty: cleanTTY(tty),
+                     terminalSessionID: cleanToken(environment["TERM_SESSION_ID"]),
+                     iTermSessionID: cleanToken(environment["ITERM_SESSION_ID"]),
+                     tmuxPane: cleanPane(environment["TMUX_PANE"]), insideTmux: environment["TMUX"] != nil)
+    }
+    private static func cleanToken(_ s: String?) -> String? {
+        guard let s, !s.isEmpty, s.utf8.count <= 128, SecretMasker.mask(s) == s,
+              s.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45,46,58,95].contains($0) })
+        else { return nil }
+        return s
+    }
+    private static func cleanPane(_ s: String?) -> String? {
+        guard let s, s.first == "%", (2...12).contains(s.utf8.count),
+              s.utf8.dropFirst().allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return s
+    }
+    var valid: Bool { Self.known.contains(bundleID) && Self.cleanPath(cwd) == cwd && Self.cleanTTY(tty) == tty
+        && Self.cleanToken(terminalSessionID) == terminalSessionID && Self.cleanToken(iTermSessionID) == iTermSessionID
+        && Self.cleanPane(tmuxPane) == tmuxPane }
+}
+public struct BridgeEvent: Identifiable, Codable, Equatable, Sendable {
+    public let v: Int
+    public let kind: String
+    public let id: UUID
+    public let agent: BridgeAgent
+    public let event: BridgeEventKind
+    public let sessionID: String
+    public let timestamp: Date
+    public let terminal: BridgeTerminal?
+    enum CodingKeys: String, CodingKey { case v,kind,id,agent,event,sessionID = "session_id",timestamp = "ts",terminal }
+    static func validID(_ s: String) -> Bool {
+        !s.isEmpty && s.utf8.count <= 128 && s != "." && s != ".." && s.utf8.allSatisfy {
+            (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45,46,95].contains($0)
+        } && SecretMasker.mask(s) == s
+    }
+    var valid: Bool { v == 1 && kind == "event" && Self.validID(sessionID) && (terminal?.valid ?? true)
+        && (0..<253_402_300_800).contains(timestamp.timeIntervalSince1970) }
+}
+public struct BridgeBatch: Sendable {
+    public let events: [BridgeEvent]
+    public let rejected, unknownVersion: Int
+    public let hasMore: Bool
+}
+public enum BridgeInstallState: String, Codable, Sendable { case installed, notInstalled, error }
+public struct BridgeInstallRow: Codable, Sendable {
+    public let agent: BridgeAgent
+    public let state: BridgeInstallState
+    public let configPath: String
+    package init(agent: BridgeAgent, state: BridgeInstallState, configPath: String) { self.agent = agent; self.state = state; self.configPath = configPath }
+}
+public struct BridgeInstallStatus: Codable, Sendable {
+    public let v: Int
+    public let updatedAt: Date
+    public let agents: [BridgeInstallRow]
+    package init(v: Int, updatedAt: Date, agents: [BridgeInstallRow]) { self.v = v; self.updatedAt = updatedAt; self.agents = agents }
+}
+package enum BridgeJSON {
+    package static func encode<T: Encodable>(_ value: T) throws -> Data {
+        let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        e.dateEncodingStrategy = .custom { date, encoder in
+            var c = encoder.singleValueContainer()
+            try c.encode(date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)))
+        }
+        return try e.encode(value)
+    }
+    package static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        let d = JSONDecoder(); d.dateDecodingStrategy = .custom { decoder in
+            let c = try decoder.singleValueContainer(); let value = try c.decode(String.self)
+            if let date = try? Date(value, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)) { return date }
+            return try Date(value, strategy: .iso8601)
+        }
+        return try d.decode(type, from: data)
+    }
+}
+
+/// Only observed lifecycle hooks are parsed. No tool arguments, prompts,
+/// transcript paths, free text or decisions are written to disk.
+public enum BridgeInput {
+    public static func event(agent: BridgeAgent, callback: String, input: Data,
+                             environment: [String:String], tty: String? = nil, now: Date = .now) throws -> BridgeEvent? {
+        if agent == .claude, environment["GROK_SESSION_ID"] != nil || environment["GROK_HOOK_EVENT"] != nil { return nil }
+        guard let index = agent.callbacks.firstIndex(of: callback) else { throw BridgeFailure.unsupported }
+        guard input.count <= 256 * 1024, let p = try JSONSerialization.jsonObject(with: input) as? [String:Any],
+              let sid = p[agent == .claude ? "session_id" : "sessionId"] as? String, BridgeEvent.validID(sid),
+              agent != .claude || (p["hook_event_name"] as? String) == callback else { throw BridgeFailure.badConfiguration }
+        let action: BridgeEventKind = [.sessionStart,.promptSubmit,.sessionEnd][index]
+        return .init(v: 1, kind: "event", id: UUID(), agent: agent, event: action, sessionID: sid,
+                     timestamp: now, terminal: action == .sessionStart ? .capture(environment: environment, cwd: p["cwd"] as? String, tty: tty) : nil)
+    }
+}

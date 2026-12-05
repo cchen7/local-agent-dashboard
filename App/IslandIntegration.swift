@@ -1,0 +1,143 @@
+import ADBridgeKit
+import ADCore
+import ADIsland
+import AppKit
+import Foundation
+import Observation
+
+@MainActor @Observable final class IslandIntegration {
+    enum State { case observe, connecting, connected, unavailable }
+    private(set) var state = State.observe
+    private(set) var selectionFailed = false
+    private(set) var hasSelection = false
+    private(set) var statuses: [BridgeAgent:BridgeInstallState] = [:]
+    private(set) var connections = IslandConnections()
+    private(set) var lastEvent: Date?
+    private(set) var installerReport: Date?
+    private(set) var rejected = 0
+    private(set) var unknownVersion = 0
+    private(set) var directory: URL?
+    @ObservationIgnored var changed: (() -> Void)?
+    private struct Grant: Codable { let bookmark: Data; let identity: BridgeSpoolIdentity }
+    @ObservationIgnored private var grant: Grant?
+    @ObservationIgnored private var worker: Task<Void,Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var host: URL?
+    @ObservationIgnored private var active = false
+    @ObservationIgnored private var shuttingDown = false
+    private let preference: String?
+
+    init(prefix: String?) {
+        preference = prefix.map { $0 + "island.spoolGrant" }
+        if let preference, let bytes = UserDefaults.standard.data(forKey:preference) {
+            grant = try? JSONDecoder().decode(Grant.self,from:bytes); hasSelection = grant != nil
+        }
+    }
+    func configure(hostPath: String?, active: Bool) {
+        guard !shuttingDown else { return }
+        let host: URL?
+        #if AGENTDASH_SYNTHETIC_ONLY
+        host = ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_ID"].flatMap(UUID.init(uuidString:))
+            .map { URL(fileURLWithPath:"/private/tmp/AgentDashboard-IslandQA-" + $0.uuidString + "/home", isDirectory:true) }
+        #else
+        host = hostPath.map { URL(fileURLWithPath:$0,isDirectory:true) }
+        #endif
+        guard host != self.host || active != self.active else { return }
+        self.host = host; self.active = active; restart()
+    }
+    func choose() {
+        guard let host else { selectionFailed = true; return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false; panel.resolvesAliases = false; panel.showsHiddenFiles = true
+        // Let Open confirm the expected folder directly. The resulting URL
+        // still needs a scoped grant and must pass the spool's identity checks.
+        panel.directoryURL = host.appendingPathComponent(".agent-dashboard/island",isDirectory:true)
+        panel.message = String(localized:"Choose the island folder created by the hooks installer.")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            guard url.startAccessingSecurityScopedResource() else { throw BridgeFailure.unsafeFile }
+            defer { url.stopAccessingSecurityScopedResource() }
+            let spool = try IslandSpool(selectedDirectory:url,hostHome:host)
+            let new = try Grant(bookmark:url.bookmarkData(options:.withSecurityScope,
+                                                          includingResourceValuesForKeys:nil,relativeTo:nil),
+                                identity:spool.selectedIdentity())
+            if let preference { UserDefaults.standard.set(try JSONEncoder().encode(new),forKey:preference) }
+            grant = new; hasSelection = true; selectionFailed = false; restart()
+        } catch { selectionFailed = true }
+    }
+    func disconnect() {
+        if let preference { UserDefaults.standard.removeObject(forKey:preference) }
+        grant = nil; hasSelection = false; selectionFailed = false; restart()
+    }
+    /// Retain the bookmark for next launch, but stop the reader and remove
+    /// only this process's heartbeat before the ordinary Quit path completes.
+    func finishForTermination() async {
+        shuttingDown = true; generation += 1
+        let current = worker; current?.cancel()
+        if let current { await current.value }
+        clear(.observe)
+    }
+    private func clear(_ next: State) {
+        state = next; directory = nil; connections = .init(); statuses = [:]
+        lastEvent = nil; installerReport = nil; rejected = 0; unknownVersion = 0; changed?()
+    }
+    private func restart() {
+        generation += 1; let stamp = generation
+        let old = worker; old?.cancel()
+        clear(.observe)
+        guard active, let grant, let host else { return }
+        state = .connecting
+        let receive: @MainActor @Sendable (URL, IslandBridgeUpdate) -> Void = { [weak self] url, update in
+            guard let self,self.generation == stamp else { return }
+            self.state = .connected; self.directory = url
+            self.connections = update.connections; self.lastEvent = update.lastEvent
+            self.installerReport = update.status.updatedAt
+            self.statuses = Dictionary(uniqueKeysWithValues:update.status.agents.map { ($0.agent,$0.state) })
+            self.rejected = update.rejected; self.unknownVersion = update.unknownVersion; self.changed?()
+        }
+        let failed: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self,self.generation == stamp else { return }
+            self.clear(.unavailable)
+        }
+        worker = Task.detached(priority:.utility) {
+            if let old { await old.value }
+            guard !Task.isCancelled else { return }
+            do {
+                var stale = false
+                let root = try URL(resolvingBookmarkData:grant.bookmark,
+                                   options:[.withSecurityScope,.withoutUI,.withoutMounting], relativeTo:nil,
+                                   bookmarkDataIsStale:&stale)
+                guard !stale,root.startAccessingSecurityScopedResource() else { throw BridgeFailure.unsafeFile }
+                defer { root.stopAccessingSecurityScopedResource() }
+                let spool = try IslandSpool(selectedDirectory:root,hostHome:host,identity:grant.identity)
+                try await IslandBridgeFeed.run(spool) { update in await receive(root,update) }
+            } catch {
+                if !Task.isCancelled { await failed() }
+            }
+        }
+    }
+    var enabledAgents: Set<AgentKind> {
+        Set(statuses.compactMap { agent,status in
+            guard status == .installed else { return nil }
+            return agent == .claude ? AgentKind.claudeCode : AgentKind.copilot
+        })
+    }
+    static func terminalName(_ bundle: String) -> String {
+        switch bundle {
+        case "com.apple.Terminal": "Terminal"
+        case "com.googlecode.iterm2": "iTerm2"
+        case "com.mitchellh.ghostty": "Ghostty"
+        case "com.microsoft.VSCode": "Visual Studio Code"
+        case "com.openai.codex": "Codex"
+        case "com.github.githubapp": "GitHub Copilot"
+        default: bundle
+        }
+    }
+    func copyCommand(_ agent: BridgeAgent) {
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/adb-hooks").path
+        let quoted = "'" + helper.replacingOccurrences(of:"'",with:"'\\''") + "'"
+        let action = statuses[agent] == .installed ? "uninstall" : "install"
+        _ = SessionActionFooter.copy(quoted + " " + action + " --agent " + agent.rawValue)
+    }
+}

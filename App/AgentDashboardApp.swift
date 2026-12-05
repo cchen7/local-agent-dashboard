@@ -207,7 +207,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminationPending else { return .terminateLater }
         terminationPending = true
-        Task { await model.finishResumeWrites(); replyToTermination(sender) }
+        Task {
+            async let settings: Void = model.finishResumeWrites()
+            await model.islandIntegration.finishForTermination()
+            await settings
+            replyToTermination(sender)
+        }
         Task { try? await Task.sleep(for: .seconds(2)); replyToTermination(sender) }
         return .terminateLater
     }

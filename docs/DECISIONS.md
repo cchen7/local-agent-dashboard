@@ -1188,3 +1188,21 @@ opt-in per agent, after a real client proves fallback to its native prompt.
 Precise Jump is the only planned Apple Events use. The v0.3 display fit and
 failure criteria are in [SPEC §19](SPEC.md#19-dynamic-island-fr-001-v03-m6).
 No entitlement, runtime behavior or agent capability is established by this decision.
+
+## DEV-117 — Tie Connected terminal hints to a start (ISL-50, ISL-73)
+
+Track the latest activity and the latest start/end separately. A late start or
+end can correct the terminal and directory without rewinding a newer prompt.
+Unknown or expired evidence falls back to the indexed session, when available.
+If directory exclusions are set, a hook-only card without a permitted current
+directory stays hidden. Distinct starts in the same millisecond leave no
+terminal hint until a newer start; the UUID does not indicate which came last.
+Idle feeds refresh when a hint expires, and Jump checks the same deadline at
+click time. The spool schema and sandbox grant are unchanged.
+
+## DEV-118 — Preserve the island's pointer target at the screen edge (ISL-1–4)
+
+Set the panel's status-bar level after enabling floating behavior. Enabling
+floating behavior resets the level below the menu bar, so an accessibility
+button action can succeed even when a native mouse cannot hit the same button.
+Keep the panel non-activating and retain its measured fit.
