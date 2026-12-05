@@ -1305,3 +1305,16 @@ success. Opening the Monitor, hiding the Island, or losing the selected
 display clears the confirmation. An in-flight banner Jump uses its own
 request identity; returning to the same banner after opening the Monitor
 does not make the older request current again.
+
+## DEV-129 — Render the plan body without enabling Respond (ISL-40)
+
+Use Foundation's Markdown presentation intents to project text into
+native blocks, keeping only supported inline styles and no link or image
+attributes. Bound the raw input and mask before parsing. Check the original
+visible projection in memory when the raw mask changed, and withhold the
+preview when it disagrees with the sanitized copy. Mask the whole visible
+plan as well as each block or cell; use plain masked text if redaction
+spans block boundaries. When there is less than
+120 points for the middle, keep the heading and safe footer actions and
+show the summary. Only the opt-in SyntheticQA fixture supplies a plan so
+far; there is no request feed, decision or new permission.
