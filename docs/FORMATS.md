@@ -253,8 +253,9 @@ For iTerm2, the App can derive a stable session GUID from the existing
 `iterm_session_id` and `terminal_session_id` fields of a start. The
 two values must agree and have the observed `w…t…p…:GUID` form; the
 position prefix is not an identity. The precise matcher requires both
-the native GUID and the unique recorded TTY. Old records, inherited
-tmux hints, and bare Apple Terminal TTY names stay at application level.
+the native GUID and the unique recorded TTY. Records that omit the
+tmux flag, carry a tmux pane, or report a tmux environment stay at
+application level, as do bare Apple Terminal TTY names.
 This keeps the v1 records unchanged and does not enable a driver.
 
 ### M6 capability evidence (I0)

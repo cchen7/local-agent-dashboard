@@ -50,10 +50,12 @@ private func temp() throws -> URL {
 func iTermSessionIdentityRequiresTheQualifiedFormatAndScope() throws {
     let raw = Data(#"{"session_id":"fixture","hook_event_name":"SessionStart"}"#.utf8)
     let expected = UUID()
-    func guid(_ first: String?, _ second: String?, program: String = "iTerm.app", tmux: Bool = false) throws -> UUID? {
+    func guid(_ first: String?, _ second: String?, program: String = "iTerm.app", tmux: Bool = false,
+              pane: String? = nil) throws -> UUID? {
         var env = ["TERM_PROGRAM":program]
         env["ITERM_SESSION_ID"] = first; env["TERM_SESSION_ID"] = second
         if tmux { env["TMUX"] = "fixture" }
+        env["TMUX_PANE"] = pane
         return try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart",
                                      input:raw,environment:env,tty:"/dev/ttys016")?.terminal?.iTermSessionGUID
     }
@@ -67,6 +69,20 @@ func iTermSessionIdentityRequiresTheQualifiedFormatAndScope() throws {
     #expect(try guid("w1t2p0:not-a-guid","w1t2p0:not-a-guid") == nil)
     #expect(try guid(original,original,program:"Apple_Terminal") == nil)
     #expect(try guid(original,original,tmux:true) == nil)
+    #expect(try guid(original,original,pane:"%12") == nil)
+    #expect(try guid(original,original,pane:"malformed") == nil)
+
+    // Older v1 records can carry a pane despite a false flag, or omit
+    // the flag entirely. They still identify the app, but not a tab.
+    let tokens = """
+        "bundle_id":"com.googlecode.iterm2","tty":"/dev/ttys016",
+        "terminal_session_id":"\(original)","iterm_session_id":"\(original)"
+        """
+    for fields in [tokens, tokens + #","inside_tmux":false,"tmux_pane":"%12""#] {
+        let terminal = try JSONDecoder().decode(BridgeTerminal.self,from:Data("{\(fields)}".utf8))
+        #expect(terminal.valid)
+        #expect(terminal.iTermSessionGUID == nil)
+    }
 }
 
 private func spoolFixture(_ root: URL) throws -> IslandSpool {

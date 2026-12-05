@@ -52,7 +52,8 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
         return .init(bundleID: bundle, cwd: cleanPath(cwd), tty: cleanTTY(tty),
                      terminalSessionID: cleanToken(environment["TERM_SESSION_ID"]),
                      iTermSessionID: cleanToken(environment["ITERM_SESSION_ID"]),
-                     tmuxPane: cleanPane(environment["TMUX_PANE"]), insideTmux: environment["TMUX"] != nil,
+                     tmuxPane: cleanPane(environment["TMUX_PANE"]),
+                     insideTmux: environment["TMUX"] != nil || environment["TMUX_PANE"] != nil,
                      process: parent.flatMap { BridgeProcessIdentity.ancestor(from:$0,bundleID:bundle) })
     }
     private static func cleanToken(_ s: String?) -> String? {
@@ -65,7 +66,7 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
     /// iTerm2 3.7.9 exports the same `w…t…p…:GUID` in both variables.
     /// Window, tab and pane numbers can change; only the GUID survives a move.
     public var iTermSessionGUID: UUID? {
-        guard bundleID == "com.googlecode.iterm2", insideTmux != true,
+        guard bundleID == "com.googlecode.iterm2", insideTmux == false, tmuxPane == nil,
               let token = iTermSessionID, token == terminalSessionID,
               Self.cleanToken(token) == token else { return nil }
         let fields = token.split(separator:":",omittingEmptySubsequences:false)
