@@ -247,8 +247,19 @@ struct IslandSurface: View {
     }
     var body: some View {
         GeometryReader { geometry in
+            #if AGENTDASH_SYNTHETIC_ONLY
+            let questionDraft = controller.questionDraft
+            #else
+            let questionDraft: IslandQuestionDraft? = nil
+            #endif
             VStack(spacing:0) {
-                if open, let planPreview {
+                if open, let questionDraft {
+                    #if AGENTDASH_SYNTHETIC_ONLY
+                    ears().foregroundStyle(.white).frame(height:top)
+                    IslandQuestionPreview(controller:controller,screen:screenID,draft:questionDraft,
+                                          available:geometry.size.height-top)
+                    #endif
+                } else if open, let planPreview {
                     ears().foregroundStyle(.white).frame(height:top)
                     IslandPlanPreview(plan:planPreview,available:geometry.size.height-top,
                                       close:controller.close,openDashboard:{ controller.dashboard() })
@@ -775,6 +786,142 @@ private struct IslandApprovalPreview: View {
             .foregroundStyle(.secondary).frame(width:64,alignment:.trailing)
     }
 }
+
+#if AGENTDASH_SYNTHETIC_ONLY
+struct IslandQuestionPreview: View {
+    let controller: IslandPanelController
+    let screen: UInt32
+    let draft: IslandQuestionDraft
+    let available: CGFloat
+    @State private var other = ""
+    @FocusState private var editingField: Bool
+    private static let header: CGFloat = 56
+    private static let row: CGFloat = 44
+
+    static func fitsChoices(height: CGFloat) -> Bool {
+        height >= header+IslandMonitorLayout.footer+2*row+IslandMonitorLayout.rowSpacing
+    }
+
+    private var editing: Bool { controller.questionEditor == screen }
+    private var fitsChoices: Bool { Self.fitsChoices(height:available) }
+
+    var body: some View {
+        VStack(spacing:0) {
+            VStack(alignment:.leading,spacing:4) {
+                HStack {
+                    Text("Question preview").accessibilityIdentifier("island.question.heading")
+                    Spacer(minLength:6)
+                    Text("\(draft.step+1) of \(draft.questions.count)").monospacedDigit()
+                        .accessibilityIdentifier("island.question.step")
+                }.font(.caption.weight(.semibold))
+                Text(verbatim:draft.question.prompt).font(.caption).lineLimit(1).truncationMode(.middle)
+                    .accessibilityIdentifier("island.question.prompt")
+            }.padding(.horizontal,14).frame(height:Self.header)
+
+            if draft.ready {
+                Text("Answers ready in this preview.").font(.caption).padding(.horizontal,14)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .accessibilityIdentifier("island.question.ready")
+            } else if !fitsChoices {
+                Text("Question options unavailable here.").font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .accessibilityIdentifier("island.question.summary")
+            } else if editing {
+                VStack(alignment:.leading,spacing:8) {
+                    TextField("Other answer",text:$other)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($editingField)
+                        .onAppear { editingField = true }
+                        .onSubmit(save)
+                        .accessibilityIdentifier("island.question.other.field")
+                    if !other.isEmpty && !IslandQuestionDraft.acceptsOther(other) {
+                        Text("Enter a nonempty answer under 4 KB.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            } else {
+                ScrollView {
+                    VStack(alignment:.leading,spacing:IslandMonitorLayout.rowSpacing) {
+                        ForEach(draft.question.options.indices,id:\.self) { index in option(index) }
+                        HStack(spacing:10) {
+                            Button {
+                                other = draft.answer.other ?? ""
+                                controller.beginQuestionText(on:screen)
+                            } label: {
+                                Text(draft.answer.other == nil ? "Other…" : "Edit other answer")
+                            }.accessibilityIdentifier("island.question.other.open")
+                            if draft.answer.other != nil {
+                                Button("Remove other answer",action:controller.removeQuestionOther)
+                                    .accessibilityIdentifier("island.question.other.remove")
+                            }
+                        }.font(.caption).padding(.vertical,4)
+                    }.padding(.horizontal,14)
+                }.accessibilityIdentifier("island.question.body")
+                    .id(draft.step)
+            }
+
+            HStack(spacing:12) {
+                Button("Collapse",action:controller.close).accessibilityIdentifier("island.question.close")
+                Spacer(minLength:4)
+                if draft.ready {
+                    Button("Edit answers",action:controller.previousQuestion)
+                        .accessibilityIdentifier("island.question.previous")
+                } else if editing {
+                    Button("Cancel") { controller.finishQuestionText(on:screen) }
+                        .accessibilityIdentifier("island.question.other.cancel")
+                    Button("Use answer",action:save).disabled(!IslandQuestionDraft.acceptsOther(other))
+                        .accessibilityIdentifier("island.question.other.use")
+                } else if fitsChoices {
+                    if draft.step > 0 {
+                        Button("Previous",action:controller.previousQuestion)
+                            .accessibilityIdentifier("island.question.previous")
+                    }
+                    Button {
+                        controller.advanceQuestion()
+                    } label: {
+                        Text(draft.step+1 == draft.questions.count ? "Prepare answers" : "Next")
+                    }.disabled(!draft.canAdvance).accessibilityIdentifier("island.question.next")
+                } else {
+                    Button("Open Dashboard") { controller.dashboard() }.accessibilityIdentifier("island.question.dashboard")
+                }
+            }.buttonStyle(.borderless).font(.caption)
+                .padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
+        }.accessibilityElement(children:.contain).accessibilityIdentifier("island.question.preview")
+    }
+
+    private func save() {
+        guard editing else { return }
+        controller.saveQuestionOther(other,on:screen)
+    }
+
+    private func option(_ index: Int) -> some View {
+        let value = draft.question.options[index]
+        let selected = draft.answer.options.contains(index)
+        let icon = draft.question.multiple ? (selected ? "checkmark.square.fill" : "square")
+            : (selected ? "largecircle.fill.circle" : "circle")
+        return Button {
+            controller.chooseQuestionOption(index)
+        } label: {
+            HStack(spacing:8) {
+                Image(systemName:icon).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(verbatim:value.title).font(.caption.weight(.semibold)).lineLimit(1)
+                    if let detail = value.detail {
+                        Text(verbatim:detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength:4)
+                Text(verbatim:(index+1).formatted()).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }.padding(.horizontal,10).frame(height:Self.row)
+                .background(selected ? Color.accentColor.opacity(0.22) : Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:8))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityValue(selected ? Text("Selected") : Text("Not selected"))
+            .accessibilityIdentifier("island.question.option.\(index+1)")
+    }
+}
+#endif
 
 private enum IslandFilter: String,CaseIterable {
     case all, needs, running

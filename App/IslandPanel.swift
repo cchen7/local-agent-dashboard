@@ -32,7 +32,12 @@ struct IslandPreferences: Codable, Equatable {
 }
 
 @MainActor private final class OverlayPanel: NSPanel {
+    #if AGENTDASH_SYNTHETIC_ONLY
+    var editingQuestionText = false
+    override var canBecomeKey: Bool { editingQuestionText }
+    #else
     override var canBecomeKey: Bool { false }
+    #endif
     override var canBecomeMain: Bool { false }
 
     /// AppKit ordinarily constrains the top of an NSPanel to the visible frame,
@@ -144,6 +149,22 @@ struct IslandPreferences: Codable, Equatable {
     private let outsideClicks = IslandOutsideClicks()
     #if AGENTDASH_SYNTHETIC_ONLY
     @ObservationIgnored private var reportedInitialSnapshot = false
+    private(set) var questionDraft = IslandPanelController.qaQuestion
+    private(set) var questionEditor: UInt32?
+    @ObservationIgnored private weak var questionPriorWindow: NSWindow?
+    @ObservationIgnored private weak var questionKeyboardWindow: NSWindow?
+    @ObservationIgnored private var questionKeyMonitor: Any?
+    private static let qaQuestion: IslandQuestionDraft? = {
+        guard ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_QUESTION"] == "1",
+              let standard = IslandQuestionDraft.Option(title:"Standard format",detail:"Keep the fixture concise."),
+              let detailed = IslandQuestionDraft.Option(title:"Detailed format",detail:"Include a fixture explanation."),
+              let local = IslandQuestionDraft.Option(title:"Local checks",detail:"Show the offline examples."),
+              let notes = IslandQuestionDraft.Option(title:"Review notes",detail:"Show the synthetic notes."),
+              let first = IslandQuestionDraft.Question(prompt:"Choose a fixture format.",options:[standard,detailed],multiple:false),
+              let second = IslandQuestionDraft.Question(prompt:"Choose the fixture sections.",options:[local,notes],multiple:true)
+        else { return nil }
+        return IslandQuestionDraft([first,second])
+    }()
     // Constrain the real Monitor view for QA without moving or reconfiguring a display.
     private static let qaMonitorLimit: CGSize? = {
         guard let value = ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_LAYOUT_LIMIT"] else { return nil }
@@ -215,7 +236,21 @@ struct IslandPreferences: Codable, Equatable {
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeAppChanged(_:)),
                 name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if questionDraft != nil {
+            questionKeyMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
+                if self?.handleQuestionKey(event) == true { return nil }
+                return event
+            }
+        }
+        #endif
         configure()
+    }
+
+    isolated deinit {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if let questionKeyMonitor { NSEvent.removeMonitor(questionKeyMonitor) }
+        #endif
     }
 
     private func configure() {
@@ -305,9 +340,15 @@ struct IslandPreferences: Codable, Equatable {
 
     @objc private func screensChanged() { render() }
     @objc private func activeAppChanged(_ notification: Notification) {
-        guard let keyboardOrigin else { return }
         // The notice may arrive before the foreground snapshot.
         let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if questionEditor != nil, activated?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            close()
+            return
+        }
+        #endif
+        guard let keyboardOrigin else { return }
         guard permitsJumpForeground(activated,reportedByNotification:true) else { close(); return }
         if !sawJumpTargetNotice && activated?.processIdentifier != keyboardOrigin {
             sawJumpTargetNotice = true
@@ -362,12 +403,18 @@ struct IslandPreferences: Codable, Equatable {
             position(screen)
         }
         outsideClicks.observe(expanded.flatMap { panels[$0] }) { [weak self] in self?.close() }
+        refreshPanelKeyboard()
+        syncUsage()
+    }
+
+    private func refreshPanelKeyboard() {
         // Merely hovering (or clicking the island to inspect it) must not
         // reinterpret panel shortcuts typed into the foreground terminal.
-        let keyboard = expanded != nil && keyboardOrigin != nil && !leftKeyboardOrigin && !handingOffKeyboard &&
-                       keyboardOrigin == NSWorkspace.shared.frontmostApplication?.processIdentifier
-        setPanelKeyboard(keyboard)
-        syncUsage()
+        #if AGENTDASH_SYNTHETIC_ONLY
+        guard questionEditor == nil else { setPanelKeyboard(false); return }
+        #endif
+        setPanelKeyboard(expanded != nil && keyboardOrigin != nil && !leftKeyboardOrigin && !handingOffKeyboard &&
+                         keyboardOrigin == NSWorkspace.shared.frontmostApplication?.processIdentifier)
     }
 
     private func setPanelKeyboard(_ enabled: Bool) {
@@ -377,6 +424,9 @@ struct IslandPreferences: Codable, Equatable {
     }
 
     @discardableResult private func removePanel(_ id: UInt32) -> Bool {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if questionEditor == id { finishQuestionText(on:id) }
+        #endif
         guard let old = panels.removeValue(forKey: id) else { return false }
         (old.contentView as? TrackedIslandView)?.pointer = nil
         let hovered = hoverID == id
@@ -402,10 +452,12 @@ struct IslandPreferences: Codable, Equatable {
         let planPreview: IslandPlan?
         let approvalPreview: IslandApprovalDetails?
         let approvalQueue: IslandApprovalQueue?
+        let showsQuestion: Bool
         #if AGENTDASH_SYNTHETIC_ONLY
         qaLimit = open ? Self.qaMonitorLimit : nil
-        planPreview = open ? Self.qaPlan : nil
-        let showApproval = open && planPreview == nil
+        showsQuestion = open && questionDraft != nil
+        planPreview = open && !showsQuestion ? Self.qaPlan : nil
+        let showApproval = open && planPreview == nil && !showsQuestion
         approvalQueue = showApproval ? Self.qaApprovalQueue : nil
         approvalPreview = showApproval ? (approvalQueue?.oldest.details ?? Self.qaApproval) : nil
         #else
@@ -413,17 +465,23 @@ struct IslandPreferences: Codable, Equatable {
         planPreview = nil
         approvalPreview = nil
         approvalQueue = nil
+        showsQuestion = false
         #endif
         let available = min(IslandFit.heightLimit(display:screen.frame,visible:screen.visibleFrame),qaLimit?.height ?? .infinity)
         let monitorWidth = min(planPreview == nil ? 660 : 700,qaLimit?.width ?? .infinity)
         let compact = IslandMonitorLayout.prefersCompact(displayHeight:screen.frame.height,heightBelowEars:available-top)
-        let openHeight = planPreview == nil && approvalPreview == nil
+        let openHeight = planPreview == nil && approvalPreview == nil && !showsQuestion
             ? top+IslandMonitorLayout.height(cardCount:max(monitor.live.count,jumpChoices.count),compact:compact)
             : 460
         let ideal = CGSize(width: open ? monitorWidth : receipt != nil ? 380 : banner ? 600 : 2*ear+gap,
                            height: open ? min(available,openHeight)
                                         : receipt != nil ? top+30 : banner ? top+124 : top)
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if questionEditor == id && !IslandQuestionPreview.fitsChoices(height:fit.frame.height-top) {
+            finishQuestionText(on:id)
+        }
+        #endif
         let surface = IslandSurface(controller:self,screenID:id,gap:gap,top:top,
                                     compact:compact,open:open,banner:banner,confirmation:receipt,
                                     planPreview:planPreview,approvalPreview:approvalPreview,approvalQueue:approvalQueue)
@@ -471,6 +529,11 @@ struct IslandPreferences: Codable, Equatable {
         }
     }
     func open(_ id: UInt32, keyboard: Bool = false) {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if let questionEditor { finishQuestionText(on:questionEditor) }
+        questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.identifier?.rawValue == "dashboardWindow"
+            ? NSApp.keyWindow : nil
+        #endif
         pendingBannerJump = nil
         clearJumpConfirmation()
         hoverTask?.cancel()
@@ -480,6 +543,10 @@ struct IslandPreferences: Codable, Equatable {
         expanded = id; render()
     }
     func close() {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if let questionEditor { finishQuestionText(on:questionEditor) }
+        questionKeyboardWindow = nil
+        #endif
         pendingBannerJump = nil
         hoverTask?.cancel(); cancelJump(); expanded = nil; keyboardOrigin = nil; render()
     }
@@ -489,6 +556,72 @@ struct IslandPreferences: Codable, Equatable {
     }
     func settings() { close(); model.openIslandSettings?() }
     func toggleSound() { model.updateIsland { $0.sound.toggle() } }
+
+    #if AGENTDASH_SYNTHETIC_ONLY
+    func beginQuestionText(on id: UInt32) {
+        guard questionEditor == nil, expanded == id, questionDraft?.ready == false,
+              NSApp.isActive, let panel = panels[id], panel.isVisible, panel.isOnActiveSpace,
+              let origin = NSApp.keyWindow, origin.identifier?.rawValue == "dashboardWindow"
+        else { return }
+        hoverTask?.cancel()
+        questionPriorWindow = origin
+        questionEditor = id
+        refreshPanelKeyboard()
+        panel.editingQuestionText = true
+        panel.makeKey()
+        if !panel.isKeyWindow { finishQuestionText(on:id) }
+    }
+
+    func finishQuestionText(on id: UInt32) {
+        guard questionEditor == id else { return }
+        questionEditor = nil
+        let origin = questionPriorWindow
+        questionPriorWindow = nil
+        if let panel = panels[id] {
+            _ = panel.makeFirstResponder(nil)
+            let wasKey = panel.isKeyWindow
+            panel.editingQuestionText = false
+            if wasKey {
+                panel.resignKey()
+                if NSApp.isActive, origin?.isVisible == true, origin?.isOnActiveSpace == true {
+                    origin?.makeKey()
+                }
+            }
+        }
+        refreshPanelKeyboard()
+    }
+
+    func saveQuestionOther(_ text: String, on id: UInt32) {
+        guard questionEditor == id, questionDraft?.saveOther(text) == true else { return }
+        finishQuestionText(on:id)
+    }
+
+    func chooseQuestionOption(_ index: Int) { if questionEditor == nil { questionDraft?.choose(index) } }
+    func removeQuestionOther() { if questionEditor == nil { questionDraft?.removeOther() } }
+    func advanceQuestion() { if questionEditor == nil { questionDraft?.advance() } }
+    func previousQuestion() { if questionEditor == nil { questionDraft?.previous() } }
+
+    private func handleQuestionKey(_ event: NSEvent) -> Bool {
+        guard let id = expanded, let panel = panels[id], questionEditor == nil,
+              questionDraft?.ready == false, let origin = questionKeyboardWindow,
+              event.window === origin, NSApp.isActive, panel.isOnActiveSpace, !event.isARepeat,
+              event.modifierFlags.intersection([.command,.control,.option,.shift,.function]).isEmpty,
+              let screen = panel.screen,
+              IslandQuestionPreview.fitsChoices(height:panel.frame.height-max(24,screen.safeAreaInsets.top))
+        else { return false }
+        let codes = [kVK_ANSI_1,kVK_ANSI_2,kVK_ANSI_3,kVK_ANSI_4,kVK_ANSI_5,
+                     kVK_ANSI_6,kVK_ANSI_7,kVK_ANSI_8,kVK_ANSI_9]
+        if let index = codes.firstIndex(of:Int(event.keyCode)), questionDraft?.question.options.indices.contains(index) == true {
+            chooseQuestionOption(index)
+            return true
+        }
+        if event.keyCode == UInt16(kVK_Return), questionDraft?.canAdvance == true {
+            advanceQuestion()
+            return true
+        }
+        return false
+    }
+    #endif
 
     func bannerJump(on screen: UInt32) -> IslandBannerJump? {
         let bridge = model.islandIntegration
@@ -667,6 +800,9 @@ struct IslandPreferences: Codable, Equatable {
         guard let panel = panels[id], jumpConfirmation?.screen != id else { return }
         if !inside && hoverID != id { return }
         hoverTask?.cancel(); hoverID = inside ? id : nil
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if questionEditor == id { return }
+        #endif
         if inside {
             if let deadline = expiryAt {
                 remaining = max(.zero, ContinuousClock.now.duration(to:deadline)); expiryAt = nil; expiry?.cancel()
