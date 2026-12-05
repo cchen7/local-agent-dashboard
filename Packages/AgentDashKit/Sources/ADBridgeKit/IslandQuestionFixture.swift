@@ -13,15 +13,7 @@ package enum IslandQuestionFixture {
         package let options: [Option]
     }
 
-    package struct Selection: Codable, Equatable, Sendable {
-        package let optionIndexes: [Int]
-        package let other: String?
-
-        package init(optionIndexes: [Int], other: String? = nil) {
-            self.optionIndexes = optionIndexes
-            self.other = other
-        }
-    }
+    package typealias Selection = IslandQuestionSelection
 
     package static let questions: [Question] = [
         .init(question: "Choose the fixture format.", header: "Format", multiSelect: false, options: [

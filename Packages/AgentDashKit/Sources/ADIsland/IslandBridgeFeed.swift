@@ -19,6 +19,22 @@ public enum IslandPermissionQualification {
         public var issued: Date { source.issued }
         public var expires: Date { source.expires }
         public var isQuestionFixture: Bool { source.kind == .questionFixture }
+        public var isRespondQuestion: Bool { source.kind == .respondQuestion }
+        public var isQuestion: Bool { isQuestionFixture || isRespondQuestion }
+        public var questionDraft: IslandQuestionDraft? {
+            if isQuestionFixture { return IslandPermissionQualification.questionDraft }
+            guard let preview = source.questionPreview else { return nil }
+            let questions = preview.questions.compactMap { item -> IslandQuestionDraft.Question? in
+                let options = item.options.map { IslandQuestionDraft.Option(protectedTitle:$0.label,protectedDetail:$0.description) }
+                return .init(prompt:item.prompt,options:options,multiple:item.multiple)
+            }
+            guard questions.count == preview.questions.count else { return nil }
+            return IslandQuestionDraft(questions)
+        }
+
+        public func acceptsOther(_ text: String, at step: Int) -> Bool {
+            source.questionPreview?.acceptsOther(text,at:step) ?? IslandQuestionDraft.acceptsOther(text)
+        }
         public var isPlanFixture: Bool { source.kind == .planFixture }
         public var isWriteFixture: Bool { source.kind == .writeFixture }
         public var isRespondWrite: Bool { source.kind == .respondWrite }
@@ -35,6 +51,7 @@ public enum IslandPermissionQualification {
                 tool = "Write"
                 details = .command("Write synthetic-exp-marker.txt",directory:"Disposable test workspace")
             case .questionFixture: tool = "AskUserQuestion"; details = .unavailable
+            case .respondQuestion: tool = "AskUserQuestion"; project = nil; details = .unavailable
             case .planFixture: tool = "ExitPlanMode"; details = .unavailable
             case .respondWrite:
                 guard let preview = request.source.writePreview else { return nil }
@@ -64,27 +81,33 @@ public enum IslandPermissionQualification {
         return IslandQuestionDraft(questions)
     }()
 
-    private static func selections(_ draft: IslandQuestionDraft) -> [IslandQuestionFixture.Selection]? {
-        guard draft.ready, draft.questions == questionDraft?.questions else { return nil }
+    private static func selections(_ draft: IslandQuestionDraft, for request: Request) -> [IslandQuestionSelection]? {
+        guard draft.ready, draft.questions == request.questionDraft?.questions else { return nil }
+        if let preview = request.source.questionPreview {
+            let selections = draft.answers.map { IslandQuestionSelection(optionIndexes:$0.order,other:$0.other) }
+            return preview.accepts(selections) ? selections : nil
+        }
         let selections = draft.answers.map {
-            IslandQuestionFixture.Selection(optionIndexes:$0.options.sorted(),other:$0.other)
+            IslandQuestionSelection(optionIndexes:$0.options.sorted(),other:$0.other)
         }
         return IslandQuestionFixture.answers(selections,for:IslandQuestionFixture.questions) != nil ? selections : nil
     }
 
-    public static func canSend(_ draft: IslandQuestionDraft) -> Bool { selections(draft) != nil }
+    public static func canSend(_ draft: IslandQuestionDraft, for request: Request) -> Bool {
+        selections(draft,for:request) != nil
+    }
 
     public enum Choice: Sendable {
         case allowOnce, deny, release
         case answerQuestion(IslandQuestionDraft)
         case approvePlan(PlanApprovalMode), planFeedback(String)
 
-        fileprivate var decision: BridgePermissionDecision? {
+        fileprivate func decision(for request: Request) -> BridgePermissionDecision? {
             switch self {
             case .allowOnce: .allowOnce
             case .deny: .deny(nil)
             case .release: .release
-            case .answerQuestion(let draft): IslandPermissionQualification.selections(draft).map(BridgePermissionDecision.answerQuestion)
+            case .answerQuestion(let draft): IslandPermissionQualification.selections(draft,for:request).map(BridgePermissionDecision.answerQuestion)
             case .approvePlan(let mode): .approvePlan(mode == .auto ? .auto : .manual)
             case .planFeedback(let text): .planFeedback(text)
             }
@@ -215,7 +238,7 @@ public enum IslandBridgeFeed {
                         try Task.checkCancellation()
                         let written: Bool
                         do {
-                            guard let decision = intent.choice.decision else { throw BridgeFailure.badConfiguration }
+                            guard let decision = intent.choice.decision(for:intent.request) else { throw BridgeFailure.badConfiguration }
                             try reader.answerOldestPermission(intent.request.source,decision:decision)
                             written = true
                         } catch { written = false }

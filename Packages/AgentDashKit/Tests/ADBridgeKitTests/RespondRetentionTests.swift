@@ -69,7 +69,7 @@ func respondRetentionKeepsEditsAndUnknownFiles() throws {
     try invocations.put(f.settings(),name:UUID().uuidString + ".settings.json",retention:.init(.invocations))
     try requests.put(editedData,name:edited,retention:.init(.requests))
     try requests.put(f.request(UUID()),name:untagged)
-    try requests.put(f.request(unknownVersion,version:5),name:newer,retention:.init(.requests))
+    try requests.put(f.request(unknownVersion,version:6),name:newer,retention:.init(.requests))
     try requests.put(f.request(external),name:externalName,retention:.init(.requests))
     let folder = f.path.appendingPathComponent("requests")
     let handle = try FileHandle(forWritingTo:folder.appendingPathComponent(edited))

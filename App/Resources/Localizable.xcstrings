@@ -69,53 +69,53 @@
         }
       }
     },
-    "Review Claude Write requests": {
+    "Review Claude requests": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Review Claude Write requests"
+            "value": "Review Claude requests"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "审核 Claude 写入请求"
+            "value": "审核 Claude 请求"
           }
         }
       }
     },
-    "Copy scoped Claude launch command": {
+    "Copy Write launch command": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy scoped Claude launch command"
+            "value": "Copy Write launch command"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制 Claude 专用启动命令"
+            "value": "复制写入审核启动命令"
           }
         }
       }
     },
-    "Applies to Claude Code 2.1.337 sessions started with this command. Turns off when you disconnect or quit.": {
+    "Choose what to review in one Claude Code 2.1.337 session. Reviews turn off when you disconnect or quit.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Applies to Claude Code 2.1.337 sessions started with this command. Turns off when you disconnect or quit."
+            "value": "Choose what to review in one Claude Code 2.1.337 session. Reviews turn off when you disconnect or quit."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅适用于用此命令启动的 Claude Code 2.1.337 会话。断开或退出后关闭。"
+            "value": "选择在一次 Claude Code 2.1.337 会话中审核什么。断开或退出后关闭。"
           }
         }
       }
@@ -1068,6 +1068,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "排队中的请求"
+          }
+        }
+      }
+    },
+    "Copy question launch command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy question launch command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制问答启动命令"
+          }
+        }
+      }
+    },
+    "Claude question": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude question"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude 问卷"
+          }
+        }
+      }
+    },
+    "Use plain text up to 1 KB, or answer in terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use plain text up to 1 KB, or answer in terminal."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入不超过 1 KB 的普通文本，或在终端回答。"
+          }
+        }
+      }
+    },
+    "This answer cannot be sent here. Answer in terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This answer cannot be sent here. Answer in terminal."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此答案无法从这里发送，请在终端回答。"
+          }
+        }
+      }
+    },
+    "Open Dashboard to enter Other, or answer in terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Dashboard to enter Other, or answer in terminal."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请打开仪表板填写其他答案，或在终端回答。"
           }
         }
       }

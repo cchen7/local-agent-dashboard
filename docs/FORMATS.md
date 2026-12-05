@@ -331,3 +331,20 @@ The official [status line input](https://code.claude.com/docs/en/statusline)
 and [Agent SDK events](https://code.claude.com/docs/en/agent-sdk/python#ratelimitevent)
 describe live metadata. Those interfaces do not establish that the same
 fields are saved in the project transcripts or the stats cache.
+
+### Claude Code 2.1.337 scoped question exchange (ISL-30)
+
+The pinned CLI advertises AskUserQuestion with one to four questions,
+two to four options each, a header, a question, Boolean multiSelect and
+option label and description. It also advertises an optional option preview
+and top-level metadata, answers and annotations. The initial ordinary App
+path accepts the verified plain question shape and leaves preview, annotated
+or unrecognized inputs in the native questionnaire.
+
+An explicit hook response retains the original questions and uses an answers
+map keyed by the original question strings. The native CLI can return multiple
+labels joined with a comma and space in selection order, followed by any
+Other text, even when the user entered it first. The
+private App request (v5) contains only the protected display data. Its reply
+contains positions and an explicit Other value, bound to the same live reader
+and tool-specific launch permit.

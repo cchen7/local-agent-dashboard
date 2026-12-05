@@ -13,6 +13,13 @@ public struct IslandQuestionDraft: Equatable, Sendable {
             self.title = title
             self.detail = detail.flatMap { IslandQuestionDraft.display($0, limit: 400) }
         }
+
+        /// The Respond helper has already masked and validated this copy.
+        /// Preserve its intended line breaks rather than flattening the detail.
+        package init(protectedTitle: String, protectedDetail: String) {
+            title = protectedTitle
+            detail = protectedDetail.isEmpty ? nil : protectedDetail
+        }
     }
 
     public struct Question: Equatable, Sendable {
@@ -32,6 +39,11 @@ public struct IslandQuestionDraft: Equatable, Sendable {
     public struct Answer: Equatable, Sendable {
         public fileprivate(set) var options: Set<Int> = []
         public fileprivate(set) var other: String?
+        public fileprivate(set) var order: [Int] = []
+
+        public func values(for question: Question) -> [String] {
+            order.map { question.options[$0].title } + [other].compactMap { $0 }
+        }
     }
 
     public let questions: [Question]
@@ -52,9 +64,14 @@ public struct IslandQuestionDraft: Equatable, Sendable {
     public mutating func choose(_ index: Int) {
         guard !ready, question.options.indices.contains(index) else { return }
         if question.multiple {
-            if answers[step].options.remove(index) == nil { answers[step].options.insert(index) }
+            if answers[step].options.remove(index) == nil {
+                answers[step].options.insert(index)
+                answers[step].order.append(index)
+            } else {
+                answers[step].order.removeAll { $0 == index }
+            }
         } else {
-            answers[step] = .init(options:[index], other:nil)
+            answers[step] = .init(options:[index],other:nil,order:[index])
         }
     }
 
@@ -65,7 +82,7 @@ public struct IslandQuestionDraft: Equatable, Sendable {
     @discardableResult
     public mutating func saveOther(_ text: String) -> Bool {
         guard !ready, Self.acceptsOther(text) else { return false }
-        if !question.multiple { answers[step].options = [] }
+        if !question.multiple { answers[step] = .init() }
         answers[step].other = text
         return true
     }

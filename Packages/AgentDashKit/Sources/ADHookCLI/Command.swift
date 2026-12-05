@@ -4,11 +4,12 @@ import ADBridgeKit
 import Darwin
 import Foundation
 
-// Shared lifecycle registrations stay silent. A separate launch-bound Write
-// entry is admitted only by a live, opted-in reader.
+// Shared lifecycle registrations stay silent. A separate tool-specific
+// launch entry is admitted only by a live, opted-in reader.
 func notify(home: URL, arguments args: [String]) throws {
-    if args.count == 3, args[0] == "--respond-write", args[1].hasPrefix("/"), let permit = UUID(uuidString:args[2]) {
-        try respondWrite(spool:URL(fileURLWithPath:args[1],isDirectory:true),permit:permit)
+    if args.count == 3, let tool = RespondTool(entry:args[0]), args[1].hasPrefix("/"),
+       let permit = UUID(uuidString:args[2]) {
+        try respond(spool:URL(fileURLWithPath:args[1],isDirectory:true),permit:permit,tool:tool)
         return
     }
     guard args.count == 6, args[0] == "--agent", let agent = BridgeAgent(rawValue:args[1]),
@@ -25,7 +26,7 @@ func notify(home: URL, arguments args: [String]) throws {
     try spool.registeredWriter().record(event)
 }
 
-private func respondWrite(spool: URL, permit: UUID) throws {
+private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
     let env = ProcessInfo.processInfo.environment
     guard env["GROK_SESSION_ID"] == nil, env["GROK_HOOK_EVENT"] == nil,
           RespondWriteLaunch.validSpool(spool) else { return }
@@ -33,32 +34,50 @@ private func respondWrite(spool: URL, permit: UUID) throws {
     guard let owner = try mailbox.currentRespondOwner(), let bytes = readInput(),
           let input = try JSONSerialization.jsonObject(with:bytes) as? [String:Any],
           input["hook_event_name"] as? String == "PermissionRequest",
-          input["tool_name"] as? String == "Write", input["permission_mode"] as? String == "default",
-          let session = input["session_id"] as? String, let tool = input["tool_input"] as? [String:Any],
-          Set(tool.keys) == ["file_path","content"], let target = tool["file_path"] as? String,
-          let contents = tool["content"] as? String else { return }
+          input["tool_name"] as? String == tool.rawValue, input["permission_mode"] as? String == "default",
+          let session = input["session_id"] as? String, let arguments = input["tool_input"] as? [String:Any]
+    else { return }
     let store = try RespondInvocationStore(root:spool)
-    guard let grant = try store.authorize(id:permit,sessionID:session), grant.permit.readerOwner == owner,
-          let preview = RespondWritePreview(target:target,directory:input["cwd"] as? String,contents:contents),
-          let pending = try mailbox.open(sessionID:session,islandSeconds:RespondWriteLaunch.reviewSeconds,
-                                         hookSeconds:RespondWriteLaunch.hookSeconds,kind:.respondWrite,
-                                         writePreview:preview,expectedOwner:owner) else { return }
+    guard let grant = try store.authorize(id:permit,sessionID:session,tool:tool),
+          grant.permit.readerOwner == owner else { return }
+
+    let question: RespondQuestion?, write: RespondWritePreview?
+    switch tool {
+    case .write:
+        guard Set(arguments.keys) == ["file_path","content"], let target = arguments["file_path"] as? String,
+              let contents = arguments["content"] as? String,
+              let preview = RespondWritePreview(target:target,directory:input["cwd"] as? String,contents:contents)
+        else { return }
+        question = nil; write = preview
+    case .question:
+        guard let decoded = RespondQuestion(arguments) else { return }
+        question = decoded; write = nil
+    }
+    guard let pending = try mailbox.open(sessionID:session,islandSeconds:RespondWriteLaunch.reviewSeconds,
+                                         hookSeconds:RespondWriteLaunch.hookSeconds,
+                                         kind:tool == .write ? .respondWrite : .respondQuestion,
+                                         writePreview:write,questionPreview:question?.preview,expectedOwner:owner)
+    else { return }
     defer { try? mailbox.discard(pending) }
     while clock_gettime_nsec_np(CLOCK_MONOTONIC) < grant.permit.expires {
         switch mailbox.poll(pending) {
         case .released: return
         case .waiting: Thread.sleep(forTimeInterval:0.03)
         case .decided(let decision):
-            guard try store.stillAuthorized(grant,sessionID:session), try mailbox.currentRespondOwner() == owner,
-                  ContinuousClock.now < pending.deadline else { return }
-            let answer: [String:String]
-            switch decision {
-            case .allowOnce: answer = ["behavior":"allow"]
-            case .deny: answer = ["behavior":"deny","message":"User denied this Write in Agent Dashboard."]
+            let answer: [String:Any]
+            switch (tool,decision) {
+            case (.write,.allowOnce): answer = ["behavior":"allow"]
+            case (.write,.deny): answer = ["behavior":"deny","message":"User denied this Write in Agent Dashboard."]
+            case (.question,.answerQuestion(let selections)):
+                guard let updated = question?.updatedInput(selections) else { return }
+                answer = ["behavior":"allow","updatedInput":updated]
             default: return
             }
             let output = ["hookSpecificOutput":["hookEventName":"PermissionRequest","decision":answer]] as [String:Any]
-            FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:output,options:.sortedKeys))
+            let data = try JSONSerialization.data(withJSONObject:output,options:.sortedKeys)
+            guard try store.stillAuthorized(grant,sessionID:session), try mailbox.currentRespondOwner() == owner,
+                  ContinuousClock.now < pending.deadline else { return }
+            FileHandle.standardOutput.write(data)
             return
         }
     }

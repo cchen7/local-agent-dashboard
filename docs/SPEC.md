@@ -1488,13 +1488,22 @@ and responses; expire stale files after 24 h (launch and hourly). Skip unknown
 schema versions and count them in health; ignore unknown fields of a known
 version. Log only counts and error codes, including in both helpers.
 
-The explicit Write path keeps its generated settings and bound launch permit
+The explicit Claude launch commands bind one verified tool (Write or
+AskUserQuestion) to one CLI launch; the unselected tools stay in the CLI.
+For a supported questionnaire, the helper keeps the original questions in
+memory and publishes the masked display copy. The App sends only the
+explicitly reviewed positions and eligible Other text. The helper maps those
+positions back to the original input in option selection order, with
+Other text last as in the CLI. An
+unrepresentable or ambiguous questionnaire stays in the CLI.
+
+Each explicit path keeps its generated settings and bound launch permit
 in `respond-invocations/` inside the same private spool. When the connected App
 binds the folder and hourly after that, it examines bounded batches of abandoned
-Write requests, responses, permits and generated settings. It removes only
+requests, responses, permits and generated settings. It removes only
 unchanged files published by these components over 24 hours ago. Legacy,
 unmarked, replaced, and edited files are kept; a generated settings file is
-also kept while its original launcher generation still exists. A Write record
+also kept while its original launcher generation still exists. A Respond record
 that cannot be marked for later cleanup is not published. This cleanup never
 touches the client's ordinary settings or changes a decision.
 

@@ -362,3 +362,30 @@ func permissionMailboxRejectsOversizeEncodedPreview() throws {
     #expect(try reader.pendingPermissions().isEmpty)
     #expect(try BridgeDirectory.anchor(f.root).child("requests").names().isEmpty)
 }
+
+@Test("SEC-9: a packaged questionnaire requires a matching explicit question answer")
+func permissionMailboxKeepsQuestionAndWriteDecisionsSeparate() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquireRespondReader()
+    let box = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    let owner = try #require(try box.currentRespondOwner())
+    let preview = RespondQuestionPreview(questions:[.init(prompt:"Which command is clearer?",multiple:false,options:[
+        .init(label:"First",description:"Useful for testing."),.init(label:"Second",description:"Also a fixture.")
+    ])])
+    #expect(try box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:75,kind:.respondQuestion,questionPreview:preview) == nil)
+    let pending = try #require(try box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:75,kind:.respondQuestion,
+                                          questionPreview:preview,expectedOwner:owner))
+    let request = try #require(try reader.pendingPermissions().first)
+    #expect(request.id == pending.request.id && request.heartbeatOwner == owner)
+    #expect(request.kind == .respondQuestion && request.sessionID == "fixture" && request.questionPreview == preview)
+    #expect(box.poll(pending) == .waiting)
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(request,decision:.allowOnce) }
+    #expect(throws: BridgeFailure.badConfiguration) {
+        try reader.answerOldestPermission(request,decision:.answerQuestion([.init(optionIndexes:[1,0])]))
+    }
+    #expect(box.poll(pending) == .waiting)
+    let explicit = BridgePermissionDecision.answerQuestion([.init(optionIndexes:[1])])
+    try reader.answerOldestPermission(request,decision:explicit)
+    #expect(box.poll(pending) == .decided(explicit))
+    #expect(box.poll(pending) == .released)
+}
