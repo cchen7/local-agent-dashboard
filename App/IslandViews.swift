@@ -125,6 +125,15 @@ struct IslandSettingsPane: View {
         if bridge.respondEnabled {
             Text("Choose what to review in one Claude Code 2.1.337 session. Reviews turn off when you disconnect or quit.")
                 .font(.caption).foregroundStyle(.secondary)
+            Picker("Time to respond",selection:.init(get:{ bridge.respondReviewTimeout },
+                                                     set:{ bridge.setRespondReviewTimeout($0) })) {
+                ForEach(RespondReviewTimeout.allCases,id:\.self) { timeout in
+                    Text("\(timeout.rawValue) seconds").tag(timeout)
+                }
+            }
+            .accessibilityIdentifier("island.respond.timeout")
+            Text("Applies to newly copied commands. When time runs out, answer in the terminal.")
+                .font(.caption).foregroundStyle(.secondary)
             Button("Copy Write launch command") { bridge.copyRespondLaunchCommand() }
                 .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyLaunch")
             Button("Copy question launch command") { bridge.copyRespondLaunchCommand(.question) }

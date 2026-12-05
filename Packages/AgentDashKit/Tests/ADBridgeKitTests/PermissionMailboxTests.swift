@@ -103,6 +103,27 @@ func permissionMailboxRejectsImproperResponse(_ restrictive: Bool) throws {
     withExtendedLifetime(reader) {}
 }
 
+@Test("ISL-23: callback and permit deadlines can only shorten the published review window")
+func permissionMailboxCapsAbsoluteReviewDeadline() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let start = ContinuousClock.now, wall = Date.now
+    for (cap, expected) in [(25,25), (125,120)] {
+        let pending = try #require(try f.box.open(sessionID:"fixture",islandSeconds:120,hookSeconds:135,
+                                                  latestDeadline:start + .seconds(cap),now:wall,instant:start))
+        #expect(pending.deadline == start + .seconds(expected))
+        #expect(pending.request.expires == wall.addingTimeInterval(Double(expected)))
+        let published = try #require(try reader.pendingPermissions().first)
+        #expect(published.id == pending.request.id)
+        try reader.answerPermission(published,decision:.allowOnce)
+        #expect(f.box.poll(pending,now:wall,instant:pending.deadline) == .released)
+        try f.box.discard(pending)
+    }
+    #expect(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:45,
+                          latestDeadline:start,now:wall,instant:start) == nil)
+    #expect(try reader.pendingPermissions().isEmpty)
+}
+
 @Test("BR-3: the scoped reader cannot reply into a replacement directory")
 func permissionReaderPinsItsMailbox() throws {
     let f = try PermissionFixture(); defer { f.cleanup() }

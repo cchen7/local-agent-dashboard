@@ -7,9 +7,9 @@ import Foundation
 // Shared lifecycle registrations stay silent. A separate tool-specific
 // launch entry is admitted only by a live, opted-in reader.
 func notify(home: URL, arguments args: [String]) throws {
-    if args.count == 3, let tool = RespondTool(entry:args[0]), args[1].hasPrefix("/"),
+    if args.count == 3, let callback = RespondTool.callback(args[0]), args[1].hasPrefix("/"),
        let permit = UUID(uuidString:args[2]) {
-        try respond(spool:URL(fileURLWithPath:args[1],isDirectory:true),permit:permit,tool:tool)
+        try respond(spool:URL(fileURLWithPath:args[1],isDirectory:true),permit:permit,tool:callback.tool,bound:callback.bound)
         return
     }
     guard args.count == 6, args[0] == "--agent", let agent = BridgeAgent(rawValue:args[1]),
@@ -26,7 +26,8 @@ func notify(home: URL, arguments args: [String]) throws {
     try spool.registeredWriter().record(event)
 }
 
-private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
+private func respond(spool: URL, permit: UUID, tool: RespondTool, bound: Bool) throws {
+    let callbackStart = ContinuousClock.now
     let env = ProcessInfo.processInfo.environment
     guard env["GROK_SESSION_ID"] == nil, env["GROK_HOOK_EVENT"] == nil,
           RespondWriteLaunch.validSpool(spool) else { return }
@@ -39,7 +40,7 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
           let session = input["session_id"] as? String, let arguments = input["tool_input"] as? [String:Any]
     else { return }
     let store = try RespondInvocationStore(root:spool)
-    guard let grant = try store.authorize(id:permit,sessionID:session,tool:tool),
+    guard let grant = try store.authorize(id:permit,sessionID:session,tool:tool,bound:bound),
           grant.permit.readerOwner == owner else { return }
 
     var question: RespondQuestion?, write: RespondWritePreview?, plan: RespondPlan?
@@ -59,10 +60,18 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
         else { return }
         plan = pinned; kind = .respondPlan
     }
-    guard let pending = try mailbox.open(sessionID:session,islandSeconds:RespondWriteLaunch.reviewSeconds,
-                                         hookSeconds:RespondWriteLaunch.hookSeconds,
+    guard try store.isUnchanged(grant) else { return }
+    let timeout = grant.permit.reviewTimeout
+    let instant = ContinuousClock.now
+    let elapsed = clock_gettime_nsec_np(CLOCK_MONOTONIC)
+    guard elapsed < grant.permit.expires else { return }
+    let permitDeadline = instant + .nanoseconds(Int64(grant.permit.expires - elapsed))
+    let hookDeadline = callbackStart + .seconds(timeout.hookSeconds - 5)
+    guard let pending = try mailbox.open(sessionID:session,islandSeconds:timeout.rawValue,
+                                         hookSeconds:timeout.hookSeconds,
                                          kind:kind,writePreview:write,questionPreview:question?.preview,
-                                         planPreview:plan?.preview,expectedOwner:owner,sourceProcess:grant.permit.launcher)
+                                         planPreview:plan?.preview,expectedOwner:owner,sourceProcess:grant.permit.launcher,
+                                         latestDeadline:min(permitDeadline,hookDeadline))
     else { return }
     defer { try? mailbox.discard(pending) }
     while clock_gettime_nsec_np(CLOCK_MONOTONIC) < grant.permit.expires {
@@ -88,9 +97,8 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
             let output = ["hookSpecificOutput":["hookEventName":"PermissionRequest","decision":answer]] as [String:Any]
             let data = try JSONSerialization.data(withJSONObject:output,options:.sortedKeys)
             guard try store.stillAuthorized(grant,sessionID:session) else { return }
-            if let plan {
-                guard try plan.stillMatches(), try store.isUnchanged(grant) else { return }
-            }
+            if let plan, try !plan.stillMatches() { return }
+            guard try store.isUnchanged(grant) else { return }
             guard try mailbox.isCurrent(pending) else { return }
             if let plan, try !plan.hasOriginalRevision() { return }
             guard ContinuousClock.now < pending.deadline,

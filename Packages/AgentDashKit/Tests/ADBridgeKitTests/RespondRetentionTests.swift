@@ -28,13 +28,13 @@ private final class RetentionFixture {
                               writePreview:.init(target:"/private/tmp/synthetic.txt",directory:nil,contents:"fixture")))
     }
 
-    func settings(extra: String? = nil) throws -> Data {
-        var words = ["/QA's test.app/Contents/Helpers/adb-hook","--respond-write","/QA's home/.agent-dashboard/island"]
+    func settings(extra: String? = nil, entry: String = "--respond-write", hookSeconds: Int = 75) throws -> Data {
+        var words = ["/QA's test.app/Contents/Helpers/adb-hook",entry,"/QA's home/.agent-dashboard/island"]
         if let extra { words.append(extra) }
         words.append(UUID().uuidString)
         let command = "exec " + words.map(RespondWriteLaunch.quote).joined(separator:" ")
         return try JSONSerialization.data(withJSONObject:["hooks":["PermissionRequest":[["matcher":"Write",
-            "hooks":[["type":"command","command":command,"timeout":RespondWriteLaunch.hookSeconds]]
+            "hooks":[["type":"command","command":command,"timeout":hookSeconds]]
         ]]]])
     }
 
@@ -43,6 +43,16 @@ private final class RetentionFixture {
         retention.prune(in:root,now:Date.now.addingTimeInterval(hours * 3600),
                         clock:.init(boot:boot ?? clock.boot,tick:clock.tick + ticks)) { try root.checkPath(path.path) }
     }
+}
+
+@Test("SEC-7: only the bound callback format owns the new hook durations")
+func respondRetentionRecognizesBoundSettingsWithoutExpandingLegacyFormat() throws {
+    let f = try RetentionFixture(), dir = try f.directory(.invocations)
+    let boundName = UUID().uuidString + ".settings.json", unboundName = UUID().uuidString + ".settings.json"
+    try dir.put(f.settings(entry:"--respond-write-bound",hookSeconds:135),name:boundName,retention:.init(.invocations))
+    try dir.put(f.settings(hookSeconds:135),name:unboundName,retention:.init(.invocations))
+    #expect(f.prune() == 1)
+    #expect(try dir.names() == [unboundName])
 }
 
 @Test("SEC-7: only unchanged, private Respond publications age out, including an orphan reply")

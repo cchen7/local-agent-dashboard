@@ -173,7 +173,8 @@ public struct BridgeInstaller: Sendable {
                                    st.st_mode & 0o111 != 0 else { throw BridgeFailure.notBundled }
         }
     }
-    func prepareRespond(spool: URL, executable: URL, session: UUID, tool: RespondTool = .write) throws {
+    func prepareRespond(spool: URL, executable: URL, session: UUID, tool: RespondTool,
+                        reviewTimeout: RespondReviewTimeout?) throws {
         try validateHelpers()
         guard RespondWriteLaunch.validSpool(spool) else { throw BridgeFailure.invalidPath }
         let mailbox = try IslandPermissionMailbox(directory:spool,lane:.respond)
@@ -182,10 +183,10 @@ public struct BridgeInstaller: Sendable {
         let directory = tool == .plan
             ? try RespondPlanDirectory.captureConfiguredProfile(home:home,environment:ProcessInfo.processInfo.environment)
             : nil
-        let permit = try store.prepare(executable:executable,session:session,lifetimeSeconds:600,readerOwner:owner,
-                                       tool:tool,planDirectory:directory)
+        _ = try store.prepare(executable:executable,session:session,lifetimeSeconds:600,readerOwner:owner,
+                              tool:tool,planDirectory:directory,
+                              hook:helpersDirectory.appendingPathComponent("adb-hook"),reviewTimeout:reviewTimeout)
         guard try mailbox.currentRespondOwner() == owner else { throw BridgeFailure.changed }
-        try store.writeSettings(for:permit,using:helpersDirectory.appendingPathComponent("adb-hook"))
     }
 
     private func prepare(_ planned: [String:String]) throws -> (BridgeDirectory,BridgeDirectory) {

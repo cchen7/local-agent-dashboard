@@ -1547,3 +1547,17 @@ queue head, loss of focus, or request expiry invalidates the action; legacy
 records still follow their normal approval or app-level navigation paths.
 Pointer-only expansion never captures this chord, and the chord never
 answers a request.
+
+## DEV-145 — Bind the review timeout to a single copied Claude launch
+
+The Island stores the preferred wait separately from the active reader. Each
+new Write, question or plan launch command carries its selected 30, 60 or
+120 seconds. Older copied commands keep 60 seconds with a 75-second hook.
+Every new preparation, including one run from an older command, binds the
+identity and bytes of the generated private settings to one session and tool.
+Its distinct callback entry requires a bound permit; the historical entry
+keeps 60/75 for permits created before settings identity was recorded. The
+callback validates the binding before publishing and rechecks it before
+answering. The mailbox caps the review at the hook
+deadline less five seconds and at the permit expiry. Turn expiry never emits
+a permission decision; the original Claude prompt remains available.

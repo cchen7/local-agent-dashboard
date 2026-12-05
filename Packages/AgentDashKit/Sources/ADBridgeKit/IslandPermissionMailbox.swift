@@ -220,6 +220,7 @@ package struct IslandPermissionMailbox: Sendable {
                       kind: BridgePermissionKind = .writeFixture, writePreview: RespondWritePreview? = nil,
                       questionPreview: RespondQuestionPreview? = nil, planPreview: RespondPlanPreview? = nil,
                       expectedOwner: UUID? = nil, sourceProcess: BridgeProcessIdentity? = nil,
+                      latestDeadline: ContinuousClock.Instant? = nil,
                       now: Date = .now, instant: ContinuousClock.Instant = .now) throws -> Pending? {
         guard lane.supports(kind), (1...120).contains(islandSeconds), hookSeconds > 5,
               !kind.isRespond || expectedOwner != nil else { return nil }
@@ -228,9 +229,13 @@ package struct IslandPermissionMailbox: Sendable {
         defer { withExtendedLifetime(queueLock) {} }
         try checkNames()
         guard let owner = try liveOwner(at:now), expectedOwner == nil || owner == expectedOwner else { return nil }
-        let duration = min(islandSeconds,hookSeconds-5)
+        let fullDeadline = instant + .seconds(min(islandSeconds,hookSeconds-5))
+        let deadline = latestDeadline.map { min(fullDeadline,$0) } ?? fullDeadline
+        guard deadline > instant else { return nil }
+        let duration = instant.duration(to:deadline).components
+        let seconds = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
         let request = BridgePermissionRequest(v:kind.rawValue,id:UUID(),heartbeatOwner:owner,sessionID:sessionID,
-                                              issued:now,expires:now.addingTimeInterval(Double(duration)),
+                                              issued:now,expires:now.addingTimeInterval(seconds),
                                               writePreview:writePreview,questionPreview:questionPreview,planPreview:planPreview,
                                               sourceProcess:sourceProcess)
         guard request.valid else { return nil }
@@ -238,7 +243,7 @@ package struct IslandPermissionMailbox: Sendable {
         guard data.count <= kind.recordLimit else { throw BridgeFailure.tooLarge }
         try queueLock.check(in:root)
         try requests.put(data,name:request.name,retention:kind.isRespond ? .init(.requests) : nil)
-        return Pending(request:request,deadline:instant + .seconds(duration),encoded:data,endpoint:endpoint)
+        return Pending(request:request,deadline:deadline,encoded:data,endpoint:endpoint)
     }
 
     package func poll(_ pending: Pending, now: Date = .now, instant: ContinuousClock.Instant = .now) -> Poll {

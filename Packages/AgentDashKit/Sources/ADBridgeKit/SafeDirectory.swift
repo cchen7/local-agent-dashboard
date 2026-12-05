@@ -196,8 +196,9 @@ package final class BridgeDirectory: @unchecked Sendable {
     package func put(_ data: Data, name: String, existing: File? = nil, mode: mode_t = 0o600) throws {
         try put(data,name:name,existing:existing,mode:mode,retention:nil)
     }
+    @discardableResult
     func put(_ data: Data, name: String, existing: File? = nil, mode: mode_t = 0o600,
-             retention: RespondRetention.Publication?) throws {
+             retention: RespondRetention.Publication?) throws -> BridgeSpoolIdentity {
         try Self.name(name)
         let tmp = ".adb-" + UUID().uuidString + ".tmp"
         let file = openat(fd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
@@ -215,6 +216,7 @@ package final class BridgeDirectory: @unchecked Sendable {
         }
         guard fchmod(file, mode) == 0 else { throw BridgeFailure.io }
         if let retention { try RespondRetention.mark(retention,in:self,name:name,fd:file,data:data) }
+        let identity = try Self.identity(of:file)
         if let existing {
             guard let current = try read(name, limit: max(data.count, existing.data.count), privateMode: false),
                   current.inode == existing.inode, current.mode == existing.mode, current.data == existing.data else { throw BridgeFailure.changed }
@@ -224,6 +226,7 @@ package final class BridgeDirectory: @unchecked Sendable {
                 throw errno == EEXIST ? BridgeFailure.changed : .io
             }
         }
+        return identity
     }
     package func remove(_ name: String, previous: File) throws {
         guard let current = try read(name,limit:previous.data.count,privateMode:false),

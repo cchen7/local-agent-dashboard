@@ -1,6 +1,27 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%lld seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%lld seconds" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%lld 秒" } }
+      }
+    },
+    "Time to respond": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Time to respond" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "待答时限" } }
+      }
+    },
+    "Applies to newly copied commands. When time runs out, answer in the terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Applies to newly copied commands. When time runs out, answer in the terminal." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅影响新复制的命令。超时后请在终端回答。" } }
+      }
+    },
     "Active sessions: %lld": {
       "extractionState": "manual",
       "localizations": {
