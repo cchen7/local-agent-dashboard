@@ -15,3 +15,10 @@ execution, remembered approval, or user profile change is in scope.
 Keep ordinary App integration, real models, broader permissions and
 production Respond out of scope. Preserve negative results and get an
 independent verdict on the exact candidate before integration.
+
+## Evidence
+
+[The pinned CLI report](../../reports/M6-CLAUDE-PLAN-WIRE.md) records twelve
+cases. It distinguishes Auto from the observed non-menu `acceptEdits` mode,
+compares native and hook behavior, and records the originally incomplete
+Messages result observer and its correction. The production hook stays off.
