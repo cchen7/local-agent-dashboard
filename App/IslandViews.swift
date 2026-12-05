@@ -298,9 +298,10 @@ struct IslandSurface: View {
                 Text(verbatim:reading.today.counts.total.formatted(.number.notation(.compactName)) + " tok" + (todayCost.map { " · " + $0 } ?? ""))
                     .lineLimit(1).foregroundStyle(.secondary)
             }
-            Button { controller.model.updateIsland { $0.sound.toggle() } } label: {
+            Button { controller.toggleSound() } label: {
                 Image(systemName:controller.model.islandPreferences.sound ? "speaker.wave.2" : "speaker.slash")
-            }.help("Island sounds").accessibilityIdentifier("island.mute")
+            }.help(controller.keyboardOrigin == nil ? Text("Island sounds") : Text("Toggle Island sounds (⇧⌘M)"))
+                .accessibilityIdentifier("island.mute")
             Button { controller.settings() } label: { Image(systemName:"gearshape") }.help("Settings").accessibilityIdentifier("island.settings")
         }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
     }

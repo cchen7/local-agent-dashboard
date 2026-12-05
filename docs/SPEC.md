@@ -1439,7 +1439,9 @@ on hover. Show turn summary, changed lines, tokens/cost and a masked last reply
 (≤300 characters) when known. On failure show the error and Jump / Copy resume
 command where supported. Synthesize the built-in sounds locally (≤1.5 s);
 offer per-event toggles, volume/mute and default suppression when that terminal
-is frontmost. Use a local needs-you notification if the island is hidden.
+is frontmost. With the keyboard-opened panel shown and its originating app
+still frontmost, ⇧⌘M toggles Island sounds. Hover and pointer-only expansion
+do not bind the chord. Use a local needs-you notification if the island is hidden.
 Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
 malformed packs). Island settings control displays, expansion, readout, sounds
 and response timeout; Respond is off until eligible hooks exist and the user opts in.

@@ -1226,3 +1226,11 @@ removes the action; refreshing the old banner cannot give it a replacement
 target. Recheck that scope and the running instance before activating.
 This action activates the app only. A missing process leaves the error and
 the Dashboard action visible.
+
+## DEV-123 — Limit the mute chord to the Island keyboard panel (ISL-63)
+
+Register ⇧⌘M only in the same keyboard-opened scope as Escape and Open
+Dashboard. Toggle the footer's existing sound preference on a complete
+press and release; muting stops Island audio without changing other
+event settings or system volume. Register no shortcut in a hovered or
+pointer-opened panel.
