@@ -681,19 +681,36 @@
         }
       }
     },
-    "Allow window sharing": {
+    "Include Island in window sharing": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow window sharing"
+            "value": "Include Island in window sharing"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许共享窗口画面"
+            "value": "窗口共享包含灵动岛"
+          }
+        }
+      }
+    },
+    "Turning this off may not hide the Island in some recordings or screen shares. To hide it, turn off Show Dynamic Island.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning this off may not hide the Island in some recordings or screen shares. To hide it, turn off Show Dynamic Island."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭此项后，某些录屏或屏幕共享仍可能显示灵动岛。如需隐藏，请关闭「显示灵动岛」。"
           }
         }
       }
