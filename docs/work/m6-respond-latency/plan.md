@@ -17,3 +17,9 @@ the separate Write prompt and no edit. Keep the executable, helper, ordinary
 App, real provider and production Respond unchanged. The production NFR-I2
 gate cannot be closed from fixture samples alone. Receive an independent
 verdict on the exact candidate before integration.
+
+## Evidence
+
+[The signed fixture report](../../reports/M6-RESPOND-LATENCY.md) records all
+60 planned main-series trials, per-path p50/p95/maximum, the separate pilot,
+clock calibration, exact response checks and the remaining production gap.
