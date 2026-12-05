@@ -9,6 +9,7 @@ import SwiftUI
 
 struct IslandSettingsPane: View {
     let model: DashboardModel
+    @Environment(\.locale) private var locale
     private func binding<T>(_ key: WritableKeyPath<IslandPreferences,T>) -> Binding<T> {
         .init(get: { model.islandPreferences[keyPath:key] }, set: { value in model.updateIsland { $0[keyPath:key] = value } })
     }
@@ -112,8 +113,14 @@ struct IslandSettingsPane: View {
         LabeledContent("Codex") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.codex")
         LabeledContent("Grok Build") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.grok")
         Text("Approvals stay in the terminal.").font(.caption).foregroundStyle(.secondary)
-        if let date = bridge.installerReport { LabeledContent("Installer report") { Text(date,style:.relative) } }
-        if let date = bridge.lastEvent { LabeledContent("Last hook event") { Text(date, style:.relative) } }
+        // Settings can stay mounted after closing. Fixed timestamps need no timer.
+        let timestamp = Date.FormatStyle(date: .abbreviated, time: .standard).locale(locale)
+        if let date = bridge.installerReport {
+            LabeledContent("Installer report") { Text(verbatim: date.formatted(timestamp)) }
+        }
+        if let date = bridge.lastEvent {
+            LabeledContent("Last hook event") { Text(verbatim: date.formatted(timestamp)) }
+        }
         if bridge.rejected + bridge.unknownVersion > 0 {
             LabeledContent("Skipped hook records") { Text(verbatim:(bridge.rejected + bridge.unknownVersion).formatted()) }
         }
