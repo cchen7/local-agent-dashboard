@@ -24,15 +24,41 @@ public struct IslandPlan: Sendable {
         guard !isOversized else { blocks = []; return }
         let safe = SecretMasker.mask(markdown)
         guard let parsed = try? AttributedString(markdown:safe,options:.init(interpretedSyntax:.full)) else {
-            blocks = [.paragraph(AttributedString(safe),listDepth:0,marker:nil)]
+            // Without a parsed comparison there is no way to detect
+            // a partial raw mask at the edge of a markup run.
+            blocks = safe == markdown ? [.paragraph(AttributedString(safe),listDepth:0,marker:nil)] : []
             return
         }
-        blocks = Self.project(Self.segments(parsed))
+        let segments = Self.segments(parsed)
+        let protected = SecretMasker.mask(Self.visibleText(segments))
+        if safe != markdown {
+            // Inspect the unmasked projection only in memory. An initial
+            // mask can remove the identifier of a credential without
+            // removing its formatted suffix. Never show a conflicting view.
+            guard let raw = try? AttributedString(markdown:markdown,options:.init(interpretedSyntax:.full)) else {
+                blocks = []; return
+            }
+            let original = Self.visibleText(Self.segments(raw))
+            let expected = SecretMasker.mask(original)
+            guard expected == original || expected == protected else { blocks = []; return }
+        }
+        let maskedSegments = segments.map { segment in
+            let visible = String(segment.text.characters), masked = SecretMasker.mask(visible)
+            return Segment(intent:segment.intent,text:masked == visible ? segment.text : AttributedString(masked))
+        }
+        // A key can span several blocks. If block-level masking would not
+        // produce the full redaction, show only the masked plain-text copy.
+        blocks = Self.visibleText(maskedSegments) == protected
+            ? Self.project(maskedSegments) : [.paragraph(AttributedString(protected),listDepth:0,marker:nil)]
     }
 
     private struct Segment {
         let intent: PresentationIntent?
         var text: AttributedString
+    }
+
+    private static func visibleText(_ segments: [Segment]) -> String {
+        segments.map { String($0.text.characters) }.joined(separator:"\n")
     }
 
     private static func segments(_ parsed: AttributedString) -> [Segment] {
@@ -103,10 +129,7 @@ public struct IslandPlan: Sendable {
         }
         for segment in segments {
             let path = segment.intent?.components ?? []
-            let visible = String(segment.text.characters)
-            // Markup may have split a credential into runs before parsing.
-            let safe = SecretMasker.mask(visible)
-            let text = safe == visible ? segment.text : AttributedString(safe)
+            let text = segment.text
             if let cell = Cell(path) {
                 if table?.id != cell.tableID {
                     finishTable()
@@ -118,7 +141,7 @@ public struct IslandPlan: Sendable {
             finishTable()
             switch path.first?.kind {
             case .header(let level): result.append(.heading(level,text))
-            case .codeBlock: result.append(.code(safe))
+            case .codeBlock: result.append(.code(String(text.characters)))
             default:
                 let depth = path.filter { $0.kind == .orderedList || $0.kind == .unorderedList }.count
                 var marker: String?

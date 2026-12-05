@@ -72,3 +72,28 @@ func islandPlanMaskingAndPassiveLinks() throws {
     #expect(source == "API_KEY=••••••\n")
     #expect(IslandPlan(String(repeating:"x",count:256*1024+1)).isOversized)
 }
+
+@Test("SEC-8: an already masked prefix cannot leave the formatted credential suffix visible")
+func islandPlanPartlyMaskedCredential() {
+    let prefix = "ghp_" + String(repeating:"8",count:24)
+    let plan = IslandPlan("# Update\n\n"+prefix+"**QAHIDDENEND**")
+    #expect(plan.blocks.isEmpty)
+    #expect(!plan.isOversized)
+}
+
+@Test("SEC-8: a formatted private key is masked across the whole plan")
+func islandPlanPrivateKeyAcrossBlocks() throws {
+    let plan = IslandPlan("""
+        -----BEGIN **PRIVATE** KEY-----
+
+        qa-body-contents
+
+        -----END **PRIVATE** KEY-----
+        """)
+    try #require(plan.blocks.count == 1)
+    guard case .paragraph(let projected, _, _) = plan.blocks[0] else {
+        Issue.record("Expected only the masked display copy")
+        return
+    }
+    #expect(String(projected.characters) == "••••••")
+}
