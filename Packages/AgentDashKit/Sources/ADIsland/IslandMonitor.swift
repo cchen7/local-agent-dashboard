@@ -38,6 +38,7 @@ public struct IslandMonitor: Sendable {
     public private(set) var banner: IslandCard?
     private struct Seen: Sendable {
         var status: SessionStatus
+        var confirmed: Bool
         var finished: Bool
         var prompt: IslandPromptReference?
         var wasLive: Bool { status == .running || status == .waiting }
@@ -58,12 +59,12 @@ public struct IslandMonitor: Sendable {
             var next: [SessionKey:Seen] = [:]
             for row in rows {
                 if row.statusConfirmed {
-                    next[row.id] = Seen(status:row.status,finished:Self.finished(row),prompt:row.promptReference)
+                    next[row.id] = Seen(status:row.status,confirmed:true,finished:Self.finished(row),prompt:row.promptReference)
                 } else if let prior = previous[row.id] {
                     // The index has new records but still has the old inferred status.
                     next[row.id] = prior
                 } else if row.status == .running || row.status == .waiting {
-                    next[row.id] = Seen(status:row.status,finished:false,prompt:row.promptReference)
+                    next[row.id] = Seen(status:row.status,confirmed:false,finished:false,prompt:row.promptReference)
                 }
             }
             previous = next; seeded = true
@@ -75,7 +76,9 @@ public struct IslandMonitor: Sendable {
         let finished = rows.filter { row in
             guard row.statusConfirmed, Self.finished(row), let prior = previous[row.id] else { return false }
             if row.promptReference?.key == prior.prompt?.key {
-                return prior.wasLive && (row.status == .failed || !prior.finished)
+                // A fresh subscription can see a historical row while its
+                // status is being recomputed. Reconfirmation is only a baseline.
+                return prior.confirmed && prior.wasLive && (row.status == .failed || !prior.finished)
             }
             // GRDB can coalesce the intermediate running snapshot of a fast turn.
             guard let prompt = row.promptReference else { return false }

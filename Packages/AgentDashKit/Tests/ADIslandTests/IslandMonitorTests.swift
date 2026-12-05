@@ -128,6 +128,22 @@ func coalescedTurnDoesNotInheritThePreviousCompletion() {
     #expect(!repeatCompletion)
 }
 
+@Test("Confirming a historical waiting status after subscription does not replay a Done banner")
+func initialDirtyStatusSeedsWithoutReplayingHistory() {
+    let id = SessionKey(agent:.copilot,nativeID:"synthetic-history")
+    func row(_ prompt: Int64, confirmed: Bool, ended: Bool) -> IndexedIslandSession {
+        .init(id:id,status:.waiting,title:nil,project:nil,prompt:nil,tool:nil,lastReply:nil,started:nil,activity:100,
+              promptTime:100,turnEnded:ended,promptReference:.init(sequence:7,eventID:prompt,key:"fixture-\(prompt)"),
+              statusConfirmed:confirmed)
+    }
+    var monitor = IslandMonitor()
+    let dirty = monitor.ingest([row(1,confirmed:false,ended:false)])
+    let refreshed = monitor.ingest([row(1,confirmed:true,ended:true)])
+    #expect(!dirty && !refreshed && monitor.banner == nil)
+    let newTurn = monitor.ingest([row(2,confirmed:true,ended:true)])
+    #expect(newTurn)
+}
+
 @Test("A confirmed banner reads only the current turn's reply or failed tool evidence", .timeLimit(.minutes(1)))
 func confirmedBannerDoesNotReplayPreviousReplyWithSameSequence() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("island-reply-"+UUID().uuidString)
