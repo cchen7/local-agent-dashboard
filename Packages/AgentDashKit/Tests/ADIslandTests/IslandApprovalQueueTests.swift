@@ -54,12 +54,15 @@ func approvalSoundDoesNotReplayWhenHeadReturns() {
     let now = Date(timeIntervalSince1970:100)
     let expires = now.addingTimeInterval(60)
     let later = UUID(), earlier = UUID(), next = UUID()
-    #expect(audio.recordPresentation(later,expires:expires,now:now))
-    #expect(audio.recordPresentation(earlier,expires:expires,now:now.addingTimeInterval(1)))
-    #expect(!audio.recordPresentation(later,expires:expires,now:now.addingTimeInterval(2)))
-    #expect(audio.recordPresentation(next,expires:expires,now:now.addingTimeInterval(3)))
-    #expect(!audio.recordPresentation(earlier,expires:expires,now:now.addingTimeInterval(4)))
-    #expect(!audio.recordPresentation(UUID(),expires:expires,now:expires))
+    let sounds = [
+        audio.recordPresentation(later,expires:expires,now:now),
+        audio.recordPresentation(earlier,expires:expires,now:now.addingTimeInterval(1)),
+        audio.recordPresentation(later,expires:expires,now:now.addingTimeInterval(2)),
+        audio.recordPresentation(next,expires:expires,now:now.addingTimeInterval(3)),
+        audio.recordPresentation(earlier,expires:expires,now:now.addingTimeInterval(4)),
+        audio.recordPresentation(UUID(),expires:expires,now:expires),
+    ]
+    #expect(sounds == [true,true,false,true,false,false])
 }
 
 @Test("NFR-I6: capacity recovery does not replay a skipped live request")
@@ -69,14 +72,19 @@ func approvalSoundHistoryRemembersOverflowUntilExpiry() {
     let short = now.addingTimeInterval(15), long = now.addingTimeInterval(60)
     let overflow = now.addingTimeInterval(30), overlap = now.addingTimeInterval(40)
     let first = UUID(), skipped = UUID(), alsoSkipped = UUID()
-    #expect(audio.recordPresentation(first,expires:long,now:now))
+    let filled = audio.recordPresentation(first,expires:long,now:now)
+    #expect(filled)
     for _ in 1..<256 {
-        #expect(audio.recordPresentation(UUID(),expires:short,now:now))
+        let added = audio.recordPresentation(UUID(),expires:short,now:now)
+        #expect(added)
     }
-    #expect(!audio.recordPresentation(skipped,expires:overflow,now:now))
-    #expect(!audio.recordPresentation(skipped,expires:overflow,now:short))
-    #expect(!audio.recordPresentation(alsoSkipped,expires:overlap,now:short))
-    #expect(!audio.recordPresentation(alsoSkipped,expires:overlap,now:overflow))
-    #expect(audio.recordPresentation(UUID(),expires:long,now:overlap))
-    #expect(!audio.recordPresentation(first,expires:long,now:overlap))
+    let sounds = [
+        audio.recordPresentation(skipped,expires:overflow,now:now),
+        audio.recordPresentation(skipped,expires:overflow,now:short),
+        audio.recordPresentation(alsoSkipped,expires:overlap,now:short),
+        audio.recordPresentation(alsoSkipped,expires:overlap,now:overflow),
+        audio.recordPresentation(UUID(),expires:long,now:overlap),
+        audio.recordPresentation(first,expires:long,now:overlap),
+    ]
+    #expect(sounds == [false,false,false,false,true,false])
 }
