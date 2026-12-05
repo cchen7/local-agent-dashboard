@@ -98,10 +98,8 @@ package struct RespondInvocationStore: Sendable {
               rows[0]["matcher"] as? String == "Write",
               let actions = rows[0]["hooks"] as? [[String:Any]], actions.count == 1, actions[0].count == 3,
               actions[0]["type"] as? String == "command", actions[0]["timeout"] as? Int == RespondWriteLaunch.hookSeconds,
-              let command = actions[0]["command"] as? String, command.hasPrefix("exec '"),
-              command.contains("/Contents/Helpers/adb-hook' '--respond-write' '"),
-              command.hasSuffix("'"), command.count > 37,
-              UUID(uuidString:String(command.dropLast().suffix(36))) != nil
+              let command = actions[0]["command"] as? String,
+              RespondWriteLaunch.recognizesSettingsCommand(command)
         else { return false }
         return true
     }

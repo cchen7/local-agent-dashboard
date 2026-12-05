@@ -28,8 +28,11 @@ private final class RetentionFixture {
                               writePreview:.init(target:"/private/tmp/synthetic.txt",directory:nil,contents:"fixture")))
     }
 
-    func settings() throws -> Data {
-        let command = "exec '/QA.app/Contents/Helpers/adb-hook' '--respond-write' '\(path.path)' '\(UUID())'"
+    func settings(extra: String? = nil) throws -> Data {
+        var words = ["/QA's test.app/Contents/Helpers/adb-hook","--respond-write","/QA's home/.agent-dashboard/island"]
+        if let extra { words.append(extra) }
+        words.append(UUID().uuidString)
+        let command = "exec " + words.map(RespondWriteLaunch.quote).joined(separator:" ")
         return try JSONSerialization.data(withJSONObject:["hooks":["PermissionRequest":[["matcher":"Write",
             "hooks":[["type":"command","command":command,"timeout":RespondWriteLaunch.hookSeconds]]
         ]]]])
@@ -93,10 +96,12 @@ func respondRetentionPreservesLiveLaunch() throws {
     let running = try #require(BridgeProcessIdentity.running(getpid()))
     let reusedPID = BridgeProcessIdentity(pid:running.pid,startedAtMicros:running.startedAtMicros - 1)
     let liveSettings = token + ".settings.json", staleSettings = UUID().uuidString + ".settings.json"
+    let unknownSettings = UUID().uuidString + ".settings.json"
     try dir.put(f.settings(),name:liveSettings,retention:.init(.invocations,launcher:running))
     try dir.put(f.settings(),name:staleSettings,retention:.init(.invocations,launcher:reusedPID))
+    try dir.put(f.settings(extra:"--future-flag"),name:unknownSettings,retention:.init(.invocations))
     #expect(f.prune() == 1)
-    #expect(try dir.names() == [liveSettings])
+    #expect(Set(try dir.names()) == [liveSettings,unknownSettings])
 }
 
 @Test("SEC-7: the retention cursor advances through an overfull directory without deleting unknown files")
