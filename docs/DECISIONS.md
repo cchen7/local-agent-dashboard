@@ -1226,3 +1226,12 @@ removes the action; refreshing the old banner cannot give it a replacement
 target. Recheck that scope and the running instance before activating.
 This action activates the app only. A missing process leaves the error and
 the Dashboard action visible.
+
+## DEV-124 — Show the live hook directory, open only after revalidation (ISL-73)
+
+Connected Settings displays the directory currently opened by its reader.
+Before the explicit Finder action, resolve the same security-scoped
+bookmark and recheck the expected host path and saved directory identity.
+If the directory is no longer valid, drop the published connection and
+leave the selection available for reauthorization. This does not open a
+replacement or invent a pending-request count for the non-blocking tier.

@@ -71,6 +71,35 @@ import Observation
         if let preference { UserDefaults.standard.removeObject(forKey:preference) }
         grant = nil; hasSelection = false; selectionFailed = false; restart()
     }
+
+    func revealHookFolder(_ shownDirectory: URL) {
+        guard active, !shuttingDown, state == .connected, directory == shownDirectory,
+              let grant, let host else { return }
+        do {
+            let root = try Self.resolveBookmark(grant.bookmark)
+            guard root.standardizedFileURL == shownDirectory.standardizedFileURL,
+                  root.startAccessingSecurityScopedResource() else { throw BridgeFailure.changed }
+            defer { root.stopAccessingSecurityScopedResource() }
+            let spool = try IslandSpool(selectedDirectory:root,hostHome:host,identity:grant.identity)
+            // Validate again just before passing the scoped path to Finder.
+            guard try spool.selectedIdentity() == grant.identity else { throw BridgeFailure.changed }
+            NSWorkspace.shared.activateFileViewerSelecting([root])
+        } catch {
+            // Drop this published directory immediately. A replacement must
+            // not inherit the previous bookmark's grant or the old reader.
+            restart()
+        }
+    }
+
+    private nonisolated static func resolveBookmark(_ bookmark: Data) throws -> URL {
+        var stale = false
+        let root = try URL(resolvingBookmarkData:bookmark,
+                           options:[.withSecurityScope,.withoutUI,.withoutMounting],relativeTo:nil,
+                           bookmarkDataIsStale:&stale)
+        guard !stale else { throw BridgeFailure.unsafeFile }
+        return root
+    }
+
     /// Retain the bookmark for next launch, but stop the reader and remove
     /// only this process's heartbeat before the ordinary Quit path completes.
     func finishForTermination() async {
@@ -108,11 +137,8 @@ import Observation
             if let old { await old.value }
             guard !Task.isCancelled else { return }
             do {
-                var stale = false
-                let root = try URL(resolvingBookmarkData:grant.bookmark,
-                                   options:[.withSecurityScope,.withoutUI,.withoutMounting], relativeTo:nil,
-                                   bookmarkDataIsStale:&stale)
-                guard !stale,root.startAccessingSecurityScopedResource() else { throw BridgeFailure.unsafeFile }
+                let root = try Self.resolveBookmark(grant.bookmark)
+                guard root.startAccessingSecurityScopedResource() else { throw BridgeFailure.unsafeFile }
                 defer { root.stopAccessingSecurityScopedResource() }
                 let spool = try IslandSpool(selectedDirectory:root,hostHome:host,identity:grant.identity)
                 try await IslandBridgeFeed.run(spool) { update in await receive(root,update) }
