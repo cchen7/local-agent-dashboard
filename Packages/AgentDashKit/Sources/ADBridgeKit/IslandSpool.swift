@@ -46,10 +46,12 @@ public struct IslandSpool: Sendable {
         fileprivate let lease: BridgeDirectory.Lock
         private let owner: UUID
         private let permissionLease: BridgeDirectory.Lock?
+        private let mailbox: IslandPermissionMailbox?
 
         fileprivate init(spool: IslandSpool, lease: BridgeDirectory.Lock, owner: UUID,
-                         permissionLease: BridgeDirectory.Lock?) {
+                         permissionLease: BridgeDirectory.Lock?, mailbox: IslandPermissionMailbox?) {
             self.spool = spool; self.lease = lease; self.owner = owner; self.permissionLease = permissionLease
+            self.mailbox = mailbox
         }
         deinit { spool.releaseHeartbeat(owner:owner,lease:lease) }
         public func pulse() throws { try spool.pulse(owner:owner,lease:lease) }
@@ -67,10 +69,10 @@ public struct IslandSpool: Sendable {
             try permissionMailbox().answer(request,decision:decision,owner:owner,lease:lease)
         }
         private func permissionMailbox() throws -> IslandPermissionMailbox {
-            guard let permissionLease else { throw BridgeFailure.unowned }
+            guard let permissionLease, let mailbox else { throw BridgeFailure.unowned }
             let dir = try spool.checkReader(lease)
             try permissionLease.check(in:dir)
-            return try IslandPermissionMailbox(directory:spool.directory,root:dir)
+            return mailbox
         }
     }
 
@@ -88,7 +90,8 @@ public struct IslandSpool: Sendable {
         let lease = try dir.lock("reader-lock")
         let owner = UUID()
         let permissionLease = qualifyingPermissions ? try dir.lock(IslandPermissionMailbox.leaseName(owner)) : nil
-        let reader = Reader(spool:self,lease:lease,owner:owner,permissionLease:permissionLease)
+        let mailbox = qualifyingPermissions ? try IslandPermissionMailbox(directory:directory,root:dir,scoped:true) : nil
+        let reader = Reader(spool:self,lease:lease,owner:owner,permissionLease:permissionLease,mailbox:mailbox)
         try reader.pulse()
         return reader
     }

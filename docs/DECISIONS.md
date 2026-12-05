@@ -1376,3 +1376,13 @@ It removes the reply and does not deliver it twice. A discarded request
 cannot be revived. Release or failure yields no decision.
 The developer-only fixture uses the same mailbox and existing reader lease.
 The packaged bridge and installer still expose only lifecycle callbacks.
+
+## DEV-134 — Qualify permission actions through the selected App spool (ISL-20–25)
+
+The SyntheticQA mailbox lane uses the real bookmark selection and reader
+worker. Its buttons act on a captured pending request in the current
+worker generation; restarting, disconnecting or quitting closes that
+channel. The reader pins its mailbox directories for the lifetime of the
+grant. Collapsing the non-activating panel does not answer. The fixture
+discloses only its fixed test Write and leaves production enrollment and
+other tools or client surfaces out of this lane.

@@ -47,14 +47,16 @@ package struct IslandPermissionMailbox: Sendable {
     private let endpoint = UUID()
     private let path: URL
     private let root, requests, responses: BridgeDirectory
+    private let scoped: Bool
 
     package init(directory: URL) throws {
         try self.init(directory:directory,root:BridgeDirectory.anchor(directory,privateMode:true))
     }
 
-    package init(directory: URL, root: BridgeDirectory) throws {
+    package init(directory: URL, root: BridgeDirectory, scoped: Bool = false) throws {
         path = directory
         self.root = root
+        self.scoped = scoped
         requests = try root.child("requests",privateMode:true)
         responses = try root.child("responses",privateMode:true)
     }
@@ -80,8 +82,14 @@ package struct IslandPermissionMailbox: Sendable {
     }
 
     private func checkNames() throws {
-        guard try BridgeDirectory.anchor(path,privateMode:true).identity() == root.identity()
-        else { throw BridgeFailure.changed }
+        if scoped {
+            // A selected security scope grants this directory, not access
+            // to open each ancestor while revalidating its identity.
+            try root.checkPath(path.path)
+        } else {
+            guard try BridgeDirectory.anchor(path,privateMode:true).identity() == root.identity()
+            else { throw BridgeFailure.changed }
+        }
         try root.checkPrivateChild("requests",held:requests)
         try root.checkPrivateChild("responses",held:responses)
     }

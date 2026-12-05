@@ -103,6 +103,22 @@ func permissionMailboxRejectsImproperResponse(_ restrictive: Bool) throws {
     withExtendedLifetime(reader) {}
 }
 
+@Test("BR-3: the scoped reader cannot reply into a replacement directory")
+func permissionReaderPinsItsMailbox() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let pending = try #require(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35))
+    let request = try #require(try reader.pendingPermissions().first)
+    let replies = f.root.appendingPathComponent("responses")
+    let held = f.root.appendingPathComponent("held-responses")
+    try FileManager.default.moveItem(at:replies,to:held)
+    try FileManager.default.createDirectory(at:replies,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    #expect(throws: BridgeFailure.changed) { try reader.answerPermission(request,decision:.allowOnce) }
+    #expect(try FileManager.default.contentsOfDirectory(atPath:replies.path).isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath:held.path).isEmpty)
+    #expect(f.box.poll(pending) == .released)
+}
+
 @Test("BR-3: a matching reply and fresh heartbeat file do not survive reader death")
 func permissionMailboxRejectsAHeartbeatWithoutItsLease() throws {
     let f = try PermissionFixture(); defer { f.cleanup() }
