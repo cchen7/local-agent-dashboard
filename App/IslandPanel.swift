@@ -620,7 +620,8 @@ struct IslandWriteDenialEditor: Equatable {
             if !fits { finishResponseText(on:id) }
         }
         // AppKit selects the eligible Space independently for each display.
-        let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
+        // A waiting request is Needs you: it stays visible in full screen (ISL-86).
+        let allowFullScreen = open || liveQualificationQueue != nil || model.islandPreferences.hideCollapsedInFullScreen != true
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary
         let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, mode]
         let qualification = bindQualification(on:id,reusingPanel:panels[id]?.collectionBehavior == behavior)
@@ -688,6 +689,7 @@ struct IslandWriteDenialEditor: Equatable {
     }
     func close() {
         codexNoticeOpenedPanel = false
+        jumpUnavailable = false
         qualificationPresentation = nil
         fullPlanReview = nil
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
@@ -1088,7 +1090,8 @@ struct IslandWriteDenialEditor: Equatable {
               let process = terminal.process, current.terminal == terminal,
               let scope = observedConnections[current.id] else {
             IslandJumpService.trace("no current jump target")
-            if current.indexed { dashboard(current.id) } else { jumpUnavailable = true }
+            // An unindexed card has no Dashboard session; ⌘-click on it does nothing.
+            if current.indexed { dashboard(current.id) } else if !dashboardOnly { jumpUnavailable = true }
             return
         }
         performJump(makeJumpIntent(session:current.id,bundle:bundle,process:process,terminal:terminal,

@@ -1584,7 +1584,7 @@ between its marks. Reduce Motion keeps the indicator static.
 
 The opt-in full-screen setting leaves collapsed activity and result banners out
 of native full-screen Spaces, using AppKit's window collection behavior on
-each display. It preserves the explicitly opened Monitor and activity on
+each display. A waiting request is Needs you and still appears there. It preserves the explicitly opened Monitor and activity on
 displays showing ordinary Spaces. Existing preferences default to off.
 
 The [M6 development gates](DEVELOPMENT_PLAN.md#m6-dynamic-island) define the

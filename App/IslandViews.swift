@@ -355,7 +355,8 @@ struct IslandSurface: View {
                             }
                         }
                     } else if rows.isEmpty {
-                        Text(filter == .needs ? "No requests in Observe" : "No active sessions")
+                        Text(filter != .needs ? "No active sessions"
+                             : controller.model.islandIntegration.state == .connected ? "No pending requests" : "No requests in Observe")
                             .foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else if !IslandMonitorLayout.showsSessionRows(cardCount:rows.count,heightBelowEars:belowEars,compact:compact) {
                         monitorSummary(Text("Active sessions: \(rows.count)"))
@@ -500,7 +501,7 @@ struct IslandSurface: View {
                     Text("+\(foldedQueue) queued").lineLimit(1).minimumScaleFactor(0.75)
                         .accessibilityIdentifier("island.approval.queue.folded")
                 } else if open {
-                    if let v = fiveHours { Text(verbatim:"Codex 5h " + (v.usedPercent/100).formatted(.percent.precision(.fractionLength(0)))) }
+                    if let v = fiveHours { Text("Codex 5h \((v.usedPercent/100).formatted(.percent.precision(.fractionLength(0))))") }
                     else { Text(controller.model.islandIntegration.state == .connected ? "Connected" : "Observe").foregroundStyle(.secondary) }
                 } else if pendingQualificationCount > 0 {
                     Text(verbatim:pendingQualificationCount.formatted()).lineLimit(1).minimumScaleFactor(0.65)

@@ -1639,3 +1639,15 @@ still pointer (collapse, Jump) received no mouse-exit event, so its hover
 pause kept the next Done/Failed banner on screen indefinitely. After each
 layout the controller now drops a hover whose panel no longer contains the
 pointer and resumes a paused banner timer.
+
+## DEV-154 — Keep waiting requests visible in full screen (ISL-86)
+
+DEV-125 used `fullScreenPrimary` for every collapsed panel when the optional
+full-screen setting is on, which also hid a collapsed panel with a waiting
+request or Codex reminder. SPEC §19.3 keeps Needs you in full screen, and a
+hidden request could only time out to the terminal. A collapsed panel with a
+waiting request now uses `fullScreenAuxiliary`; activity and result banners
+still stay out. In the Monitor, the empty Needs you filter now says "No
+pending requests" when Connected, the Codex readout label is localized, and
+"Terminal unavailable" clears when the Island closes and no longer appears
+for a ⌘-click on a card that has no indexed session.
