@@ -137,6 +137,14 @@ struct IslandPreferences: Codable, Equatable {
     private let outsideClicks = IslandOutsideClicks()
     #if AGENTDASH_SYNTHETIC_ONLY
     @ObservationIgnored private var reportedInitialSnapshot = false
+    // Constrain the real Monitor view for QA without moving or reconfiguring a display.
+    private static let qaMonitorLimit: CGSize? = {
+        guard let value = ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_LAYOUT_LIMIT"] else { return nil }
+        let parts = value.split(separator: "x", omittingEmptySubsequences: false)
+        guard parts.count == 2, let width = Int(parts[0]), let height = Int(parts[1]),
+              (320...660).contains(width), (148...490).contains(height) else { return nil }
+        return CGSize(width: width, height: height)
+    }()
     #endif
     init(model: DashboardModel) { self.model = model }
 
@@ -322,13 +330,20 @@ struct IslandPreferences: Codable, Equatable {
         let ear: CGFloat = model.islandPreferences.compactEars ? 36 : 112
         let top = max(24,screen.safeAreaInsets.top)
         let banner = monitor.banner != nil && !open
-        let available = min(screen.frame.height * 0.8, screen.frame.maxY-screen.visibleFrame.minY-12)
-        let compact = screen.frame.height < 760 || available < 330
-        let ideal = CGSize(width: open ? 660 : banner ? 600 : 2*ear+gap,
-                           height: open ? top+IslandMonitorLayout.height(cardCount:max(monitor.live.count,jumpChoices.count),compact:compact)
+        let qaLimit: CGSize?
+        #if AGENTDASH_SYNTHETIC_ONLY
+        qaLimit = open ? Self.qaMonitorLimit : nil
+        #else
+        qaLimit = nil
+        #endif
+        let available = min(IslandFit.heightLimit(display:screen.frame,visible:screen.visibleFrame),qaLimit?.height ?? .infinity)
+        let monitorWidth = min(660,qaLimit?.width ?? .infinity)
+        let compact = IslandMonitorLayout.prefersCompact(displayHeight:screen.frame.height,heightBelowEars:available-top)
+        let ideal = CGSize(width: open ? monitorWidth : banner ? 600 : 2*ear+gap,
+                           height: open ? min(available,top+IslandMonitorLayout.height(cardCount:max(monitor.live.count,jumpChoices.count),compact:compact))
                                         : banner ? top+124 : top)
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
-        let surface = IslandSurface(controller: self, screenID: id, gap: gap, top: top, compact: fit.compact, open: open, banner: banner)
+        let surface = IslandSurface(controller: self, screenID: id, gap: gap, top: top, compact: compact, open: open, banner: banner)
         // AppKit selects the eligible Space independently for each display.
         let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary

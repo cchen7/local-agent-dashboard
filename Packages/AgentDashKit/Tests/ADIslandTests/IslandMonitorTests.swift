@@ -172,10 +172,28 @@ func doneBannerDoesNotInheritTheNextTurnTarget() {
     let earsHeight: CGFloat = 24
     let ideal = earsHeight + IslandMonitorLayout.height(cardCount:1,compact:true)
     let fit = IslandFit(display:display, visible:visible, center:display.midX, desired:.init(width:660,height:ideal))
-    #expect(fit.compact)
+    #expect(IslandMonitorLayout.prefersCompact(displayHeight:display.height,heightBelowEars:fit.frame.height-earsHeight))
     // Keep 34 pt filters + 44 pt card + 38 pt footer below the ears.
     #expect(fit.frame.height - earsHeight == 116)
-    #expect(fit.frame.height - earsHeight >= IslandMonitorLayout.height(cardCount:1,compact:fit.compact))
+    #expect(IslandMonitorLayout.showsSessionRows(cardCount:1,heightBelowEars:fit.frame.height-earsHeight,compact:true))
+}
+
+@Test("ISL-84: three full cards must fit below the ears and pinned controls")
+func monitorUsesCompactRowsAtTheThreeCardBoundary() {
+    #expect(IslandMonitorLayout.prefersCompact(displayHeight:759.5,heightBelowEars:450))
+    #expect(IslandMonitorLayout.prefersCompact(displayHeight:800,heightBelowEars:290.5))
+    // 34 pt filters + 38 pt footer + three 70 pt cards + two 5 pt gaps.
+    #expect(!IslandMonitorLayout.prefersCompact(displayHeight:760,heightBelowEars:292))
+}
+
+@Test("ISL-82: the summary replaces a list that cannot show two complete compact cards")
+func crowdedMonitorKeepsItsActionsWithoutClippingASecondCard() {
+    #expect(!IslandMonitorLayout.showsSessionRows(cardCount:30,heightBelowEars:164.5,compact:true))
+    #expect(IslandMonitorLayout.showsSessionRows(cardCount:30,heightBelowEars:165,compact:true))
+    #expect(IslandMonitorLayout.showsSessionRows(cardCount:1,heightBelowEars:116,compact:true))
+    #expect(!IslandMonitorLayout.showsSessionRows(cardCount:1,heightBelowEars:115.5,compact:true))
+    #expect(!IslandMonitorLayout.showsSessionRows(cardCount:2,heightBelowEars:216.5,compact:false))
+    #expect(IslandMonitorLayout.showsSessionRows(cardCount:2,heightBelowEars:217,compact:false))
 }
 
 @Test func frameFitsRealDisplayCoordinatesIncludingLeftAndBottomDock() {
