@@ -4,13 +4,22 @@ import ADBridgeKit
 import Darwin
 import Foundation
 
-let usage = "adb-hooks status [--json] | install|uninstall (--agent claude|copilot | --all) [--dry-run] [--yes] | prepare-respond|prepare-respond-question|prepare-respond-plan --spool PATH --cli PATH --session UUID [--review-seconds 30|60|120]"
+let usage = "adb-hooks status [--json] | install|uninstall (--agent claude|copilot | --all) [--dry-run] [--yes] | prepare-respond|prepare-respond-question|prepare-respond-plan --spool PATH --cli PATH --session UUID [--review-seconds 30|60|120] | prepare-codex-notice --spool PATH --cli PATH --permit UUID"
 func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 {
     var args = arguments
     guard let command = args.first else { print(usage); return 64 }
     args.removeFirst()
     if ["--help","-h","help"].contains(command) { print(usage); return 0 }
     let installer = BridgeInstaller(home: home, helpersDirectory: helpersDirectory)
+    if command == "prepare-codex-notice" {
+        guard args.count == 6, args[0] == "--spool", args[2] == "--cli", args[4] == "--permit",
+              args[1].hasPrefix("/"), args[3].hasPrefix("/"),
+              let permit = UUID(uuidString:args[5]), permit.uuidString == args[5]
+        else { print(usage); return 64 }
+        try installer.prepareCodexNotice(spool:URL(fileURLWithPath:args[1],isDirectory:true),
+                                        executable:URL(fileURLWithPath:args[3]),permit:permit)
+        return 0
+    }
     if let tool = RespondTool(preparation:command) {
         guard args.count == 6 || args.count == 8,
               args[0] == "--spool", args[2] == "--cli", args[4] == "--session",

@@ -189,6 +189,16 @@ public struct BridgeInstaller: Sendable {
         guard try mailbox.currentRespondOwner() == owner else { throw BridgeFailure.changed }
     }
 
+    func prepareCodexNotice(spool: URL, executable: URL, permit: UUID) throws {
+        try validateHelpers()
+        guard RespondWriteLaunch.validSpool(spool) else { throw BridgeFailure.invalidPath }
+        let mailbox = try IslandPermissionMailbox(directory:spool,lane:.codexShell)
+        guard try mailbox.currentRespondOwner() != nil else { throw BridgeFailure.unowned }
+        let store = try CodexShellInvocationStore(root:spool,preparing:true)
+        try store.prepare(id:permit,executable:executable,hook:helpersDirectory.appendingPathComponent("adb-hook"),
+                          workspace:FileManager.default.currentDirectoryPath)
+    }
+
     private func prepare(_ planned: [String:String]) throws -> (BridgeDirectory,BridgeDirectory) {
         try validateHelpers()
         let base = try meta(create:true), bin = try base.child("bin",create:true,privateMode:true)

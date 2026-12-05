@@ -7,6 +7,11 @@ import Foundation
 // Shared lifecycle registrations stay silent. A separate tool-specific
 // launch entry is admitted only by a live, opted-in reader.
 func notify(home: URL, arguments args: [String]) throws {
+    if args.count == 3, args[0] == "--notify-codex-shell", args[1].hasPrefix("/"),
+       let permit = UUID(uuidString:args[2]), permit.uuidString == args[2] {
+        try notifyCodexShell(spool:URL(fileURLWithPath:args[1],isDirectory:true),permit:permit)
+        return
+    }
     if args.count == 3, let callback = RespondTool.callback(args[0]), args[1].hasPrefix("/"),
        let permit = UUID(uuidString:args[2]) {
         try respond(spool:URL(fileURLWithPath:args[1],isDirectory:true),permit:permit,tool:callback.tool,bound:callback.bound)
@@ -24,6 +29,22 @@ func notify(home: URL, arguments args: [String]) throws {
     let dir = home.appendingPathComponent(".agent-dashboard/island")
     let spool = IslandSpool(directory:dir)
     try spool.registeredWriter().record(event)
+}
+
+private func notifyCodexShell(spool: URL, permit: UUID) throws {
+    guard RespondWriteLaunch.validSpool(spool) else { return }
+    let mailbox = try IslandPermissionMailbox(directory:spool,lane:.codexShell)
+    guard let owner = try mailbox.currentRespondOwner(), let bytes = readInput(),
+          let input = try JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+          let notice = CodexShellNoticeInput(input) else { return }
+    let store = try CodexShellInvocationStore(root:spool)
+    guard let grant = try store.claim(id:permit,session:notice.session,turn:notice.turn,
+                                      workspace:notice.workspace,owner:owner),
+          try store.isCurrent(grant) else { return }
+    // A six-second notice, not an outstanding approval. No command, directory,
+    // free-form text or response is written, and the callback never waits.
+    _ = try mailbox.open(sessionID:permit.uuidString,islandSeconds:6,hookSeconds:11,
+                         kind:.codexShellNotice,expectedOwner:grant.owner,sourceProcess:grant.launcher)
 }
 
 private func respond(spool: URL, permit: UUID, tool: RespondTool, bound: Bool) throws {

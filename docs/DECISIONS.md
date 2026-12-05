@@ -1571,3 +1571,14 @@ discards its draft.
 Return is kept inside the editor. The panel and mailbox recheck the active
 request and the bridge sends the protected reason only for a valid explicit
 denial. No new hook or response format is needed.
+
+## DEV-148 — Keep Codex CLI decisions in their native terminal
+
+The pinned Bash callback is sufficient to signal a review step, but does
+not bind the exact interpreter or scope of the operation the user would
+approve. The opt-in copied command supplies a single scoped reminder hook
+and binds it to the original signed process, running arguments and active
+reader. Neither authorizing a different operation nor storing its command
+is necessary to remind the user. The callback returns without sending a
+verdict; the App can only show a short hint. Keep full Codex Respond open
+until complete, trusted action data is available for the same request.
