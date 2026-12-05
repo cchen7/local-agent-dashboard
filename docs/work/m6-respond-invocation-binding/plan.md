@@ -18,3 +18,10 @@ The separately signed test witness must produce no decision output; every
 case without an answer must remain at the native prompt with no tool result.
 Do not add an ordinary installer/App route or start the CLI from product code.
 Obtain an independent exact-head review before merging.
+
+## Evidence
+
+[The pinned launch report](../../reports/M6-RESPOND-INVOCATION-BINDING.md) records
+all seven native attached CLI paths, the unchanged permit and replacement
+checks, the shared-config sibling and the executable path quoting control.
+The witness has no decision-producing branch.

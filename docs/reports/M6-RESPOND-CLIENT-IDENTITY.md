@@ -47,7 +47,9 @@ the live direct-parent comparison took about 9 ms. These are individual
 observations, not an NFR-I2 distribution. Do not put an entire static image
 validation in the latency-sensitive callback on the strength of these values.
 
-This scope does not check the lifetime of a future enrollment across a
+A [separate disposable launch-permit test](M6-RESPOND-INVOCATION-BINDING.md)
+checked a specific pre-exec process/session binding and stale permit rejection.
+This caller-identity scope does not check the lifetime of a future enrollment across a
 subsequent exec, or make validation and reply delivery atomic. It does not
 validate a CLI version other than the pinned one. Keep the identity check
 separate from explicit invocation enrollment, user decisions, response

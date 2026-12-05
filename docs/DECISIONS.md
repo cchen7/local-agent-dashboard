@@ -1442,3 +1442,13 @@ request under the same queue lock used for qualification publication. A
 stale presentation cannot answer a later request when an older one enters
 before that write. A contended lock or incomplete inventory fails closed;
 cooperating helper and reader binaries must use the same test protocol.
+
+## DEV-138 — Bind the disposable Respond permit before CLI exec (EXP-I5, SEC-9)
+
+Client identity alone is not consent. The fixed qualification launch is
+bound to a private per-process and per-session record before the shell execs
+the pinned CLI. A copied invocation settings file does not create that
+binding. The callback checks the original directory, record identity and
+bounded monotonic expiry again after a wait. The signed test witness only
+observes the decision boundary; it never sends a response. Ordinary App and
+installer registration remain unchanged.
