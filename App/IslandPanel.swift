@@ -447,7 +447,8 @@ struct IslandPreferences: Codable, Equatable {
             if current.indexed { dashboard(current.id) } else { jumpUnavailable = true }
             return
         }
-        let hint = IslandJumpHint(session:current.id,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process)
+        let hint = IslandJumpHint(session:current.id,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process,
+                                  iTermSessionGUID:terminal.iTermSessionGUID)
         let precise = bundle == IslandJumpTerminal.ghostty.rawValue && jump.offersPreciseGhostty
             && model.islandPreferences.preciseGhosttyJump == true
         performJump(.init(screen:screen,scope:scope,terminal:terminal,hint:hint,precise:precise))

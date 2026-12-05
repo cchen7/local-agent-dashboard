@@ -23,9 +23,12 @@ public struct IslandConnectionEvent: Sendable {
 public struct IslandTerminalRecord: Equatable, Sendable {
     public let bundleID, directory, tty: String?
     public let process: IslandProcessIdentity?
-    public init(bundleID: String?, directory: String?, tty: String?, process: IslandProcessIdentity? = nil) {
+    public let iTermSessionGUID: UUID?
+    public init(bundleID: String?, directory: String?, tty: String?, process: IslandProcessIdentity? = nil,
+                iTermSessionGUID: UUID? = nil) {
         self.bundleID = bundleID; self.directory = directory; self.tty = tty
         self.process = process
+        self.iTermSessionGUID = iTermSessionGUID
     }
 }
 

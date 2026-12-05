@@ -19,14 +19,47 @@ private func app(_ id: String = ghost, time: TimeInterval = 1, pid: Int32 = 10, 
           process:.init(pid:pid,startedAtMicros:UInt64(time*1_000_000)))
 }
 
-@Test func terminalTTYMustBeUniqueAndExact() {
-    for terminal in [IslandJumpTerminal.terminal, .iTerm] {
-        let target = hint(a, terminal.rawValue, "/dev/ttys004")
-        let correct = candidate("target", "/dev/ttys004")
-        #expect(IslandJumpMatcher.match(target, terminal: terminal, among: [candidate("other", "/dev/ttys4"), correct]) == .unique(correct))
-        #expect(IslandJumpMatcher.match(target, terminal: terminal, among: [correct, candidate("twin", correct.tty)]) == .none)
-        #expect(IslandJumpMatcher.match(hint(a, terminal.rawValue, "/dev/tty/../ttys004"), terminal: terminal, among: [correct]) == .none)
+@Test("ISL-52: a reused PTY cannot select a different iTerm2 GUID")
+func iTermRequiresBothTheExactTTYAndStableGUID() throws {
+    let guid = try #require(UUID(uuidString:"98DEAA60-09D0-4D76-9F44-0123456789AB"))
+    let bundle = IslandJumpTerminal.iTerm.rawValue
+    let target = IslandJumpHint(session:a,bundleID:bundle,tty:"/dev/ttys004",iTermSessionGUID:guid)
+    let correct = candidate(guid.uuidString,"/dev/ttys004")
+    let replacement = candidate(UUID().uuidString,"/dev/ttys004")
+    #expect(IslandJumpMatcher.match(target,terminal:.iTerm,among:[replacement]) == .none)
+    #expect(IslandJumpMatcher.match(target,terminal:.iTerm,among:[candidate(UUID().uuidString,"/dev/ttys4"),correct]) == .unique(correct))
+    #expect(IslandJumpMatcher.match(target,terminal:.iTerm,among:[replacement,correct]) == .none)
+    #expect(IslandJumpMatcher.match(target,terminal:.iTerm,among:[candidate(guid.uuidString,"/dev/ttys005")]) == .none)
+    #expect(IslandJumpMatcher.match(target,terminal:.iTerm,among:[correct,candidate(guid.uuidString.lowercased(),"/dev/ttys005")]) == .none)
+    let invalid = IslandJumpHint(session:a,bundleID:bundle,tty:"/dev/tty/../ttys004",iTermSessionGUID:guid)
+    #expect(IslandJumpMatcher.match(invalid,terminal:.iTerm,among:[correct]) == .none)
+}
+
+@Test("ISL-52: old records and Apple Terminal TTY names stay at application level")
+@MainActor func unsupportedTTYOnlyRequestsSkipThePreciseDriver() async {
+    for terminal in [IslandJumpTerminal.terminal,.iTerm] {
+        let ws = FakeWorkspace(), driver = FakeDriver()
+        ws.current = app(terminal.rawValue)
+        let router = IslandJumpRouter(workspace:ws,precise:driver)
+        let old = hint(a,terminal.rawValue,"/dev/ttys004")
+        #expect(await router.jump(old,preciseOptIn:true) == .activated)
+        #expect(ws.activated == 1 && driver.consentChecks == 0 && driver.enumerations == 0 && driver.focused.isEmpty)
     }
+}
+
+@Test("ISL-52: same-name iTerm2 replacements fall back without precise focus")
+@MainActor func iTermRouterKeepsOnlyTheRecordedSession() async {
+    let guid = UUID(), bundle = IslandJumpTerminal.iTerm.rawValue
+    let ws = FakeWorkspace(), driver = FakeDriver()
+    ws.current = app(bundle)
+    let router = IslandJumpRouter(workspace:ws,precise:driver)
+    let target = IslandJumpHint(session:a,bundleID:bundle,tty:"/dev/ttys004",process:original,iTermSessionGUID:guid)
+    let known = candidate(guid.uuidString,"/dev/ttys004")
+    driver.rows = [known]
+    #expect(await router.jump(target,preciseOptIn:true) == .focused(known))
+    driver.rows = [candidate(UUID().uuidString,"/dev/ttys004")]
+    #expect(await router.jump(target,preciseOptIn:true) == .activated)
+    #expect(driver.focused == [known.id] && ws.activated == 2)
 }
 
 @Test func ghosttyUsesCwdThenTitleAndNeverGuessesFromAnOrdinal() {
@@ -73,11 +106,14 @@ private func app(_ id: String = ghost, time: TimeInterval = 1, pid: Int32 = 10, 
 @MainActor private final class FakeDriver: IslandPreciseJumpDriver {
     var granted = true, revokeAfterEnumeration = false, failure = false
     var rows = [candidate("A"),candidate("B", split: 2)]
-    var enumerations = 0, focused: [String] = []
+    var consentChecks = 0, enumerations = 0, focused: [String] = []
     var beforeEnumeratingReturns: (() -> Void)?
     var beforeDispatch: (() async -> Void)?
     var beforeFocusReturns: (() -> Void)?
-    func verifiedAndConsented(_ app: IslandJumpApp, terminal: IslandJumpTerminal) -> Bool { granted }
+    func verifiedAndConsented(_ app: IslandJumpApp, terminal: IslandJumpTerminal) -> Bool {
+        consentChecks += 1
+        return granted
+    }
     func candidates(_ app: IslandJumpApp, terminal: IslandJumpTerminal) async throws -> [IslandJumpCandidate] {
         enumerations += 1
         if revokeAfterEnumeration { granted = false }

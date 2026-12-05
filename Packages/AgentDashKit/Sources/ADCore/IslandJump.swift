@@ -17,12 +17,15 @@ public struct IslandJumpHint: Equatable, Sendable {
     public let cwd: String?
     public let terminalTitle: String?
     public let process: IslandProcessIdentity?
+    public let iTermSessionGUID: UUID?
 
     public init(session: SessionKey, bundleID: String?, tty: String? = nil,
-                cwd: String? = nil, terminalTitle: String? = nil, process: IslandProcessIdentity? = nil) {
+                cwd: String? = nil, terminalTitle: String? = nil, process: IslandProcessIdentity? = nil,
+                iTermSessionGUID: UUID? = nil) {
         self.session = session; self.bundleID = bundleID; self.tty = tty
         self.cwd = cwd; self.terminalTitle = terminalTitle
         self.process = process
+        self.iTermSessionGUID = iTermSessionGUID
     }
 }
 
@@ -53,6 +56,7 @@ public struct IslandJumpApp: Equatable, Sendable {
 
 /// An opaque stable object ID within one application process; tab/split ordinal
 /// numbers are for the chooser label only, never a persistent selection handle.
+/// For iTerm2, the ID is the native session GUID, not the tab's index.
 public struct IslandJumpCandidate: Identifiable, Equatable, Sendable {
     public let id: String
     public let tty, cwd, title, tabTitle: String?
@@ -84,20 +88,40 @@ public enum IslandJumpMatcher {
         return a.utf8.elementsEqual(b.utf8)
     }
 
+    fileprivate static func canMatch(_ hint: IslandJumpHint, terminal: IslandJumpTerminal) -> Bool {
+        guard hint.bundleID == terminal.rawValue else { return false }
+        switch terminal {
+        case .terminal:
+            // A TTY name can be reassigned to an unrelated tab. There is
+            // no qualified Apple Terminal lifetime binding yet.
+            return false
+        case .iTerm:
+            guard hint.iTermSessionGUID != nil, let tty = hint.tty,
+                  tty.hasPrefix("/dev/tty"), tty.utf8.count <= 32 else { return false }
+            let suffix = tty.utf8.dropFirst(8)
+            return !suffix.isEmpty && suffix.allSatisfy {
+                (48...57).contains($0) || (97...122).contains($0)
+            }
+        case .ghostty:
+            return true
+        }
+    }
+
     public static func match(_ hint: IslandJumpHint, terminal: IslandJumpTerminal,
                              among candidates: [IslandJumpCandidate]) -> IslandJumpMatch {
-        guard hint.bundleID == terminal.rawValue,
+        guard canMatch(hint,terminal:terminal),
               Set(candidates.map(\.id)).count == candidates.count,
               candidates.allSatisfy({ !$0.id.isEmpty }) else { return .none }
         switch terminal {
-        case .terminal, .iTerm:
-            guard let tty = hint.tty, tty.hasPrefix("/dev/tty"), tty.utf8.count <= 128 else { return .none }
-            let suffix = tty.dropFirst(8)
-            guard !suffix.isEmpty, suffix.utf8.allSatisfy({
-                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
-            }) else { return .none }
-            let matches = candidates.filter { exact($0.tty, tty) }
-            guard matches.count == 1, let only = matches.first else { return .none }
+        case .terminal:
+            return .none
+        case .iTerm:
+            guard let guid = hint.iTermSessionGUID else { return .none }
+            let ids = candidates.compactMap { UUID(uuidString:$0.id) }
+            guard ids.count == candidates.count, Set(ids).count == ids.count else { return .none }
+            let matches = candidates.filter { exact($0.tty,hint.tty) }
+            guard matches.count == 1, let only = matches.first,
+                  UUID(uuidString:only.id) == guid else { return .none }
             return .unique(only)
         case .ghostty:
             guard let cwd = localPath(hint.cwd) else { return .none }
@@ -176,6 +200,7 @@ public enum IslandJumpOutcome: Equatable, Sendable {
         if let selection, selection.hint != hint || selection.app != app { return await activate() }
         let proposed = selection?.id
         guard preciseOptIn, let terminal = IslandJumpTerminal(rawValue: bundleID), let precise,
+              IslandJumpMatcher.canMatch(hint,terminal:terminal),
               precise.verifiedAndConsented(app, terminal: terminal) else { return await activate() }
         if terminal == .ghostty {
             let components = app.version.split(separator: ".")

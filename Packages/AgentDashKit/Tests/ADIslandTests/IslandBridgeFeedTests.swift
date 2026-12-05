@@ -31,10 +31,13 @@ private struct Fixture {
               rename(pending.path,url.path) == 0 else { throw BridgeFailure.io }
     }
     func record(_ callback: String, at: Date, cwd: String = "/example/work", program: String? = "Apple_Terminal",
-                installation override: UUID? = nil) throws {
+                installation override: UUID? = nil, sessionToken: String? = nil) throws {
         let bytes = try JSONSerialization.data(withJSONObject:["session_id":"example","hook_event_name":callback,"cwd":cwd])
+        var env = program.map { ["TERM_PROGRAM":$0] } ?? [:]
+        env["ITERM_SESSION_ID"] = sessionToken
+        env["TERM_SESSION_ID"] = sessionToken
         let parsed = try BridgeInput.event(agent:.claude,installationID:override ?? installation,callback:callback,input:bytes,
-                environment:program.map { ["TERM_PROGRAM":$0] } ?? [:],tty:"/dev/ttys991",now:at)
+                environment:env,tty:"/dev/ttys991",now:at)
         let item = try #require(parsed)
         try IslandSpool(directory:root).record(item)
     }
@@ -95,6 +98,33 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     try FileManager.default.createSymbolicLink(at:f.root,withDestinationURL:moved)
     #expect(throws:(any Error).self) { try IslandSpool(selectedDirectory:f.root,hostHome:f.home) }
     #expect(throws:BridgeFailure.changed) { try IslandSpool(selectedDirectory:moved,hostHome:f.home) }
+}
+
+@Test("ISL-52: the projected iTerm2 GUID belongs only to its recorded start")
+func selectedSpoolKeepsTheStableITermGUIDOnlyUntilTheNextStart() async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let spool = try IslandSpool(selectedDirectory:f.root,hostHome:f.home)
+    let guid = UUID(), id = SessionKey(agent:.claudeCode,nativeID:"example")
+    let start = Date().addingTimeInterval(-3)
+    try f.record("SessionStart",at:start,program:"iTerm.app",sessionToken:"w9t3p1:"+guid.uuidString)
+    _ = try IslandSpool(directory:f.root).consumeEvents()
+    let reports = Reports()
+    let reader = Task {
+        do { try await IslandBridgeFeed.run(spool) { await reports.record($0) } } catch {}
+    }
+    defer { reader.cancel() }
+    try #require(await eventually { await reports.latest?.connections.active[id]?.terminal?.iTermSessionGUID == guid })
+
+    try f.record("UserPromptSubmit",at:start.addingTimeInterval(1),program:"iTerm.app",sessionToken:"w9t8p0:"+UUID().uuidString)
+    try #require(await eventually { await reports.latest?.connections.active[id]?.prompted == true })
+    #expect(await reports.latest?.connections.active[id]?.terminal?.iTermSessionGUID == guid)
+
+    try f.record("SessionStart",at:start.addingTimeInterval(2),program:"iTerm.app")
+    try #require(await eventually {
+        let terminal = await reports.latest?.connections.active[id]?.terminal
+        return terminal?.tty == "/dev/ttys991" && terminal?.iTermSessionGUID == nil
+    })
+    reader.cancel(); await reader.value
 }
 
 @Test func selectedSpoolDropsOldTerminalAndDirectoryWhenNewerBoundaryArrivesOutOfOrder() async throws {
