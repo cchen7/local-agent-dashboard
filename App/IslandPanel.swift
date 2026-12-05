@@ -142,11 +142,11 @@ struct IslandPreferences: Codable, Equatable {
             if let next {
                 observing = Task { [weak self] in
                     do {
-                        for try await rows in next.islandUpdates(including:activeKeys) {
+                        for try await snapshot in next.islandUpdates(including:activeKeys) {
                             guard let self, !Task.isCancelled else { return }
                             let hadSnapshot = self.monitor.seeded
                             let prior = Set(self.monitor.live.map(\.id))
-                            let isEvent = self.monitor.ingest(rows)
+                            let isEvent = self.monitor.ingest(snapshot)
                             #if AGENTDASH_SYNTHETIC_ONLY
                             if !self.reportedInitialSnapshot, ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
                                 self.reportedInitialSnapshot = true
@@ -198,8 +198,8 @@ struct IslandPreferences: Codable, Equatable {
     private func play(_ event: IslandTones.Event, for id: SessionKey) {
         let bridge = model.islandIntegration
         if model.islandPreferences.suppressFrontmostSound != false, bridge.enabledAgents.contains(id.agent),
-           let terminal = bridge.connections.terminal(for:id,now:.now)?.bundleID,
-           NSWorkspace.shared.frontmostApplication?.bundleIdentifier == terminal { return }
+           let terminal = bridge.connections.terminal(for:id,now:.now),
+           IslandJumpService.isFrontmost(terminal) { return }
         tones.play(event,prefs:model.islandPreferences)
     }
 
@@ -293,14 +293,15 @@ struct IslandPreferences: Codable, Equatable {
         let bridge = model.islandIntegration
         let terminal = bridge.state == .connected && bridge.enabledAgents.contains(current.id.agent)
             ? bridge.connections.terminal(for:current.id,now:.now) : nil
-        if dashboardOnly || terminal?.bundleID == nil || current.terminal == nil {
+        guard !dashboardOnly, let terminal, let bundle = terminal.bundleID,
+              let process = terminal.process, current.terminal == terminal else {
             if current.indexed { dashboard(current.id) } else { jumpUnavailable = true }
             return
         }
-        let hint = IslandJumpHint(session:current.id,bundleID:terminal?.bundleID,
-                                  tty:terminal?.tty,cwd:terminal?.directory)
+        let hint = IslandJumpHint(session:current.id,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process)
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.monitor.live.contains(where: { $0.id == current.id && $0.terminal == terminal }),
+                  bridge.connections.terminal(for:current.id,now:.now) == terminal else { return }
             switch await self.jump.jump(hint) {
             case .activated, .focused: self.close()
             case .unavailable, .choose: self.jumpUnavailable = true

@@ -39,37 +39,49 @@ def run():
         cmd("install","--all","--dry-run"); assert cfg.read_bytes()==original and not (home/".agent-dashboard").exists()
         cmd("install","--all","--yes"); installed=cfg.read_bytes()
         cmd("install","--all","--yes"); assert cfg.read_bytes()==installed
-        assert all(x["state"]=="installed" for x in json.loads(cmd("status","--json"))["agents"])
+        status = json.loads(cmd("status","--json"))["agents"]
+        assert all(x["state"]=="installed" for x in status)
+        registrations = {r["agent"]:r["installationID"] for r in status}
         spool=home/".agent-dashboard/island"
         bridge=str(home/".agent-dashboard/bin/adb-hook")
+        def invocation(agent,event,registration=None):
+            return [bridge,"--agent",agent,"--event",event,"--installation",registration or registrations[agent]]
         env={"PATH":"/usr/bin:/bin","TERM_PROGRAM":"Apple_Terminal"}
         latency=[]
         payload={"session_id":"fixture-A","hook_event_name":"SessionStart","cwd":"/demo/private-project",
                  "prompt":"synthetic-private-prompt-not-for-spool","tool_input":{"command":"synthetic-private-command"}}
         for _ in range(40):
             start=time.perf_counter_ns()
-            reply=subprocess.run([bridge,"--agent","claude","--event","SessionStart"],input=json.dumps(payload).encode(),
+            reply=subprocess.run(invocation("claude","SessionStart"),input=json.dumps(payload).encode(),
                                  capture_output=True,env=env,timeout=2,check=True)
             latency.append((time.perf_counter_ns()-start)/1e6)
             assert reply.stdout==reply.stderr==b""
         envelope=list((spool/"events").glob("*.json"));assert len(envelope)==40
         assert all("synthetic-private" not in p.read_text() and p.stat().st_mode & 0o777 == 0o600 for p in envelope)
         assert json.loads(envelope[0].read_text())["terminal"]["bundle_id"]=="com.apple.Terminal"
-        reply=subprocess.run([bridge,"--agent","copilot","--event","sessionStart"],
+        reply=subprocess.run(invocation("copilot","sessionStart"),
                              input=b'{"sessionId":"fixture-B","cwd":"/demo"}',capture_output=True,env=env,check=True)
         assert not reply.stdout and len(list((spool/"events").glob("*.json")))==41
         for event,body in [("PermissionRequest",b"{}"),("SessionStart",b"{"*300000)]:
-            reply=subprocess.run([bridge,"--agent","claude","--event",event],input=body,capture_output=True,env=env,check=True)
+            reply=subprocess.run(invocation("claude",event),input=body,capture_output=True,env=env,check=True)
             assert reply.stdout==reply.stderr==b""
         assert len(list((spool/"events").glob("*.json")))==41
         # A producer which forgets to close its stdin must not block the agent.
-        with subprocess.Popen([bridge,"--agent","claude","--event","SessionStart"],
+        with subprocess.Popen(invocation("claude","SessionStart"),
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env) as proc:
             proc.stdin.write(b"{"); proc.stdin.flush()
             assert proc.wait(timeout=1)==0 and not proc.stdout.read() and not proc.stderr.read()
         cmd("uninstall","--all","--yes")
         assert cfg.read_bytes()==original and not (home/".copilot/hooks/agent-dashboard.json").exists()
         assert not os.path.lexists(bridge)
+        cmd("install","--agent","claude","--yes")
+        fresh = next(x["installationID"] for x in json.loads(cmd("status","--json"))["agents"] if x["agent"] == "claude")
+        assert fresh != registrations["claude"]
+        reply = subprocess.run(invocation("claude","SessionStart"),input=json.dumps(payload).encode(),
+                               capture_output=True,env=env,timeout=2,check=True)
+        assert reply.stdout==reply.stderr==b"" and len(list((spool/"events").glob("*.json")))==41
+        cmd("uninstall","--agent","claude","--yes")
+        assert cfg.read_bytes()==original and not os.path.lexists(bridge)
         p95=sorted(latency)[math.ceil(len(latency)*.95)-1]
         print(f"PASS disposable command round-trip, 40 Claude + 1 Copilot events, p95={p95:.2f} ms (median={statistics.median(latency):.2f} ms)")
         if p95>50: raise RuntimeError("NFR-I3 local p95 exceeds 50 ms")

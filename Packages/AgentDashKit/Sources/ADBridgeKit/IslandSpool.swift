@@ -38,18 +38,51 @@ public struct IslandSpool: Sendable {
         guard try pinned.identity() == current.identity() else { throw BridgeFailure.changed }
         return pinned
     }
-    /// Only an attached App may publish its liveness. A second reader may
-    /// not consume another active App's notifications or clear its heartbeat.
-    public func pulse(owner: UUID, now: Date = .now) throws {
+    /// An expired heartbeat signals unavailability, not transfer of the
+    /// right to drain the queue. A paused process still holds this inode lock.
+    public final class Reader: Sendable {
+        private let spool: IslandSpool
+        fileprivate let lease: BridgeDirectory.Lock
+        private let owner = UUID()
+
+        fileprivate init(spool: IslandSpool, lease: BridgeDirectory.Lock) {
+            self.spool = spool; self.lease = lease
+        }
+        deinit { spool.releaseHeartbeat(owner:owner,lease:lease) }
+        public func pulse() throws { try spool.pulse(owner:owner,lease:lease) }
+        public func consumeEvents(now: Date = .now) throws -> BridgeBatch {
+            try spool.consumeEvents(now:now,lease:lease)
+        }
+        public func snapshot(for installations: [BridgeAgent:UUID], now: Date = .now) throws -> [BridgeEvent] {
+            try spool.sessionSnapshot(now:now,installations:installations,lease:lease)
+        }
+        public func prune() throws { _ = try spool.prune(lease:lease) }
+    }
+
+    public func acquireReader() throws -> Reader {
         guard selected != nil else { throw BridgeFailure.unowned }
-        let dir = try root(), token = Data(owner.uuidString.utf8)
+        let reader = Reader(spool:self,lease:try root().lock("reader-lock"))
+        try reader.pulse()
+        return reader
+    }
+
+    @discardableResult private func checkReader(_ lease: BridgeDirectory.Lock?) throws -> BridgeDirectory {
+        let root = try root()
+        if selected != nil {
+            guard let lease else { throw BridgeFailure.unowned }
+            try lease.check(in:root)
+        }
+        return root
+    }
+
+    private func pulse(owner: UUID, lease: BridgeDirectory.Lock) throws {
+        let dir = try checkReader(lease), token = Data(owner.uuidString.utf8)
         let old = try dir.read("heartbeat",limit:128)
         if let old, old.data == token { try dir.touchHeartbeat("heartbeat",expected:old); return }
-        if let old, now.timeIntervalSince(old.modified) <= 5 { throw BridgeFailure.changed }
         try dir.put(token,name:"heartbeat",existing:old)
     }
-    public func releaseHeartbeat(owner: UUID) {
-        guard selected != nil, let dir = try? root(), let file = try? dir.read("heartbeat",limit:128),
+    private func releaseHeartbeat(owner: UUID, lease: BridgeDirectory.Lock) {
+        guard let dir = try? checkReader(lease), let file = try? dir.read("heartbeat",limit:128),
               file.data == Data(owner.uuidString.utf8) else { return }
         try? dir.remove("heartbeat",previous:file)
     }
@@ -57,7 +90,7 @@ public struct IslandSpool: Sendable {
         // Case-distinct native IDs stay separate on a case-insensitive disk.
         // A 128-byte ID fits in one component using a single-case alphabet.
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz234567".utf8)
-        var output = Array((e.agent.rawValue + "-").utf8), bits = 0, pending: UInt16 = 0
+        var output = Array(sessionPrefix(e.agent,e.installationID).utf8), bits = 0, pending: UInt16 = 0
         for byte in e.sessionID.utf8 {
             pending = (pending << 8) | UInt16(byte); bits += 8
             while bits >= 5 { bits -= 5; output.append(alphabet[Int((pending >> bits) & 31)]) }
@@ -65,12 +98,18 @@ public struct IslandSpool: Sendable {
         if bits > 0 { output.append(alphabet[Int((pending << (5-bits)) & 31)]) }
         return String(decoding:output,as:UTF8.self)
     }
+    private static func sessionPrefix(_ agent: BridgeAgent, _ installation: UUID) -> String {
+        agent.rawValue + "-" + installation.uuidString + "-"
+    }
     private static func sessionFolder(_ name: String) -> Bool {
         BridgeAgent.allCases.contains { agent in
             let prefix = agent.rawValue + "-"
-            let id = name.dropFirst(prefix.count).utf8
-            return name.hasPrefix(prefix) && (1...205).contains(id.count)
-                && id.allSatisfy { (97...122).contains($0) || (50...55).contains($0) }
+            guard name.hasPrefix(prefix) else { return false }
+            let suffix = name.dropFirst(prefix.count)
+            let id = suffix.dropFirst(36).first == "-" && UUID(uuidString:String(suffix.prefix(36))) != nil
+                ? suffix.dropFirst(37) : suffix // include old journals in pruning, never in replay
+            return (1...205).contains(id.utf8.count)
+                && id.utf8.allSatisfy { (97...122).contains($0) || (50...55).contains($0) }
         }
     }
     static func eventName(_ e: BridgeEvent) -> String {
@@ -135,7 +174,8 @@ public struct IslandSpool: Sendable {
         guard fstatat(dir.fd,name,&st,AT_SYMLINK_NOFOLLOW)==0 else {return nil}
         return "\(st.st_dev):\(st.st_ino):\(st.st_mode):\(st.st_size):\(st.st_ctimespec.tv_sec):\(st.st_ctimespec.tv_nsec)"
     }
-    public func consumeEvents(limit: Int = 256, now: Date = .now) throws -> BridgeBatch {
+    package func consumeEvents(limit: Int = 256, now: Date = .now, lease: BridgeDirectory.Lock? = nil) throws -> BridgeBatch {
+        try checkReader(lease)
         let dir = try area("events")
         let names = try dir.names().filter(Self.eventFilename).sorted(), present = Set(names)
         let ignored = unconsumable.items.withLock { items in
@@ -149,6 +189,7 @@ public struct IslandSpool: Sendable {
         let slice = eligible.prefix(max(1, min(512, limit)))
         var events: [BridgeEvent] = [], rejected = 0, unknown = 0
         for name in slice {
+            if let lease, let selected { try lease.check(in:selected) }
             do {
                 guard let file = try dir.read(name) else { continue }
                 let decoded = try? BridgeJSON.decode(BridgeEvent.self, file.data)
@@ -171,9 +212,13 @@ public struct IslandSpool: Sendable {
         }
         return .init(events: events, rejected: rejected, unknownVersion: unknown, hasMore: eligible.count > slice.count)
     }
-    public func sessionSnapshot(now: Date = .now) throws -> [BridgeEvent] {
+    package func sessionSnapshot(now: Date = .now, installations: [BridgeAgent:UUID]? = nil,
+                                 lease: BridgeDirectory.Lock? = nil) throws -> [BridgeEvent] {
+        try checkReader(lease)
         let dir = try area("sessions")
+        let prefixes = installations.map { $0.map { agent,id in Self.sessionPrefix(agent,id) } }
         return try dir.names().filter(Self.sessionFolder).sorted().flatMap { name -> [BridgeEvent] in
+            if let prefixes, !prefixes.contains(where: { name.hasPrefix($0) }) { return [] }
             guard let journal = try? dir.child(name,privateMode:true) else { return [] }
             let history = try checkpoints(journal,session:name).filter {
                 now.timeIntervalSince($0.event.timestamp) <= 86_400 && $0.event.timestamp.timeIntervalSince(now) <= 5
@@ -185,7 +230,8 @@ public struct IslandSpool: Sendable {
     }
     /// Run on launch and hourly. Only entries in this schema's own namespaces
     /// are eligible; never descend into, or follow, an unexpected object.
-    @discardableResult public func prune(now: Date = .now) throws -> Int {
+    @discardableResult package func prune(now: Date = .now, lease: BridgeDirectory.Lock? = nil) throws -> Int {
+        try checkReader(lease)
         var removed = 0
         func removeExpired(_ dir: BridgeDirectory) throws {
             for name in try dir.names() {
@@ -211,11 +257,19 @@ public struct IslandSpool: Sendable {
         return removed
     }
     public func installerStatus() throws -> BridgeInstallStatus? {
-        guard let f = try root().read("installer-status.json") else { return nil }
+        let directory = try root()
+        // An atomic replacement can unlink the old inode between openat
+        // and fstat. Retry that read without relaxing link or mode checks.
+        let file: BridgeDirectory.File?
+        do { file = try directory.read("installer-status.json") }
+        catch BridgeFailure.unsafeFile { file = try directory.read("installer-status.json") }
+        guard let f = file else { return nil }
         let status = try BridgeJSON.decode(BridgeInstallStatus.self, f.data)
         guard status.v == 1, status.agents.count == BridgeAgent.allCases.count,
               Set(status.agents.map(\.agent)) == Set(BridgeAgent.allCases),
-              status.agents.allSatisfy({ $0.configPath == $0.agent.configPath }) else { throw BridgeFailure.badConfiguration }
+              status.agents.allSatisfy({
+                  $0.configPath == $0.agent.configPath && ($0.state == .installed) == ($0.installationID != nil)
+              }) else { throw BridgeFailure.badConfiguration }
         return status
     }
     /// Initial yield after both descriptors are open. Finish on invalidation;

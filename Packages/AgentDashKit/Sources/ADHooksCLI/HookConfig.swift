@@ -61,6 +61,7 @@ private struct SpanParser {
 struct HookConfig {
     static let limit = 2*1024*1024
     let agent: BridgeAgent
+    let installation: UUID?
     private(set) var data: Data
     private func root() throws -> JSONSpan {
         guard data.count <= Self.limit, (try JSONSerialization.jsonObject(with:data)) is [String:Any] else { throw BridgeFailure.badConfiguration }
@@ -72,15 +73,16 @@ struct HookConfig {
         if let h = root.fields?["hooks"], h.fields == nil { throw BridgeFailure.badConfiguration }
         return root
     }
-    init(agent: BridgeAgent, existing: Data?) throws {
+    init(agent: BridgeAgent, existing: Data?, installation: UUID?) throws {
         self.agent=agent; self.data=existing ?? Data((agent == .claude ? "{}\n" : "{\"version\":1}\n").utf8)
+        self.installation = installation
         _ = try root()
     }
     static func command(_ agent: BridgeAgent, _ event: String) -> String {
         #""$HOME/.agent-dashboard/bin/adb-hook" --agent "# + agent.rawValue + " --event " + event
     }
-    static func entry(_ agent: BridgeAgent, _ event: String) -> [String:Any] {
-        let cmd = Self.command(agent,event)
+    static func entry(_ agent: BridgeAgent, _ event: String, installation: UUID) -> [String:Any] {
+        let cmd = Self.command(agent,event) + " --installation " + installation.uuidString
         if agent == .claude { return ["hooks":[["type":"command","command":cmd]]] }
         return ["type":"command","bash":cmd]
     }
@@ -96,20 +98,28 @@ struct HookConfig {
         let index: Int
         var fieldOnly: (JSONSpan,String)? = nil
         var modified = false
+        var foreign = false
     }
     private func owned(_ event: String) throws -> [Owned] {
         let r = try root()
         guard let a = r.fields?["hooks"]?.fields?[event] else { return [] }
         guard let items = a.items else { throw BridgeFailure.badConfiguration }
         let key = agent == .claude ? "command" : "bash"
-        func matches(_ entry: JSONSpan) throws -> Bool {
-            guard let command = entry.fields?[key] else { return false }
-            return (try JSONSerialization.jsonObject(with:Data(data[command.range]),options:.fragmentsAllowed) as? String) == Self.command(agent,event)
+        let prefix = Self.command(agent,event)
+        // The pre-release unversioned shape and another registration's exact
+        // command are recognizable, but never owned by this receipt.
+        func ownership(_ entry: JSONSpan) -> Bool? {
+            guard let command = stringValue(entry,key) else { return nil }
+            if command == prefix { return false }
+            let marker = prefix + " --installation "
+            guard command.hasPrefix(marker), let id = UUID(uuidString:String(command.dropFirst(marker.count))) else { return nil }
+            return id == installation
         }
         var result:[Owned]=[]
         for (i, item) in items.enumerated() {
             if agent == .copilot {
-                if try matches(item) {
+                if let matches = ownership(item) {
+                    if !matches { result.append(.init(array:a,index:i,foreign:true)); continue }
                     let exact = item.fields?.keys.sorted() == ["bash","type"] && stringValue(item,"type") == "command"
                     if exact { result.append(.init(array:a,index:i)) }
                     else if stringValue(item,"powershell")?.isEmpty == false && stringValue(item,"type") == "command" {
@@ -117,7 +127,9 @@ struct HookConfig {
                     } else { result.append(.init(array:a,index:i,modified:true)) }
                 }
             } else if let inner = item.fields?["hooks"], let hooks = inner.items {
-                for (j,h) in hooks.enumerated() where try matches(h) {
+                for (j,h) in hooks.enumerated() {
+                    guard let matches = ownership(h) else { continue }
+                    if !matches { result.append(.init(array:inner,index:j,foreign:true)); continue }
                     let exact = h.fields?.keys.sorted() == ["command","type"] && stringValue(h,"type") == "command"
                     if !exact { result.append(.init(array:inner,index:j,modified:true)) }
                     else if hooks.count == 1 && item.fields?.count == 1 { result.append(.init(array:a,index:i)) }
@@ -132,20 +144,21 @@ struct HookConfig {
         return (try? JSONSerialization.jsonObject(with:Data(data[span.range]),options:.fragmentsAllowed)) as? String
     }
     func managedCount() throws -> Int { try agent.callbacks.reduce(0) { try $0 + owned($1).count } }
-    func has(_ event: String) throws -> Bool { try !owned(event).isEmpty }
+    func has(_ event: String) throws -> Bool { try owned(event).contains { !$0.foreign } }
     func namesInstalled() throws -> Bool { try agent.callbacks.allSatisfy {
-        let rows=try owned($0); return rows.count == 1 && rows.first?.modified == false
+        let rows=try owned($0); return rows.count == 1 && rows.first?.modified == false && rows.first?.foreign == false
     } }
     mutating func add() throws {
+        guard let installation else { throw BridgeFailure.unowned }
         if agent == .copilot, try root().fields?["version"] == nil {
             append("\"version\":1",into:try root())
         }
         if try root().fields?["hooks"] == nil { append("\"hooks\":{}",into:try root()) }
         for name in agent.callbacks {
             let owners = try owned(name); guard owners.count < 2 else { throw BridgeFailure.unowned }
-            if let owner=owners.first { if owner.modified {throw BridgeFailure.unowned}; continue }
+            if let owner=owners.first { if owner.modified || owner.foreign {throw BridgeFailure.unowned}; continue }
             guard let hooks = try root().fields?["hooks"] else { throw BridgeFailure.badConfiguration }
-            let value = try serialized(Self.entry(agent,name))
+            let value = try serialized(Self.entry(agent,name,installation:installation))
             if let arr = hooks.fields?[name] { guard arr.items != nil else { throw BridgeFailure.badConfiguration }; append(value,into:arr) }
             else { append(try serialized(name) + ":[" + value + "]",into:hooks) }
         }
@@ -153,7 +166,7 @@ struct HookConfig {
     }
     mutating func remove() throws {
         for name in agent.callbacks {
-            let found = try owned(name)
+            let found = try owned(name).filter { !$0.foreign }
             guard found.count < 2 else { throw BridgeFailure.unowned }
             guard let o = found.first, let items = o.array.items else { continue }
             if let (object,key) = o.fieldOnly {

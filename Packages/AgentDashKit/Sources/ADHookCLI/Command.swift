@@ -6,8 +6,9 @@ import Foundation
 
 // This process has no decision-producing path. Every outcome is silent exit 0.
 func notify(home: URL, arguments args: [String]) throws {
-    guard args.count == 4, args[0] == "--agent", let agent = BridgeAgent(rawValue:args[1]),
-          args[2] == "--event", agent.callbacks.contains(args[3]) else { return }
+    guard args.count == 6, args[0] == "--agent", let agent = BridgeAgent(rawValue:args[1]),
+          args[2] == "--event", agent.callbacks.contains(args[3]),
+          args[4] == "--installation", let installation = UUID(uuidString:args[5]) else { return }
     let env = ProcessInfo.processInfo.environment
     if agent == .claude && (env["GROK_SESSION_ID"] != nil || env["GROK_HOOK_EVENT"] != nil) { return }
     let maxBytes = 256 * 1024
@@ -26,7 +27,10 @@ func notify(home: URL, arguments args: [String]) throws {
         bytes.append(contentsOf: chunk.prefix(n))
     }
     let tty = ttyname(STDERR_FILENO).flatMap { String(validatingCString:$0) }
-    guard let event = try BridgeInput.event(agent:agent, callback:args[3], input:bytes,environment:env,tty:tty) else { return }
+    guard let event = try BridgeInput.event(agent:agent,installationID:installation,
+                                            callback:args[3],input:bytes,environment:env,tty:tty,parent:getppid()) else { return }
     let dir = home.appendingPathComponent(".agent-dashboard/island")
-    try IslandSpool(directory:dir).record(event)
+    let spool = IslandSpool(directory:dir)
+    guard try spool.installerStatus()?.installations[agent] == installation else { return }
+    try spool.record(event)
 }

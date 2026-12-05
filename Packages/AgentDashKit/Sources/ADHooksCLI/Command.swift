@@ -13,12 +13,12 @@ func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 
     let installer = BridgeInstaller(home: home, helpersDirectory: helpersDirectory)
     if command == "status" {
         guard args.isEmpty || args == ["--json"] else { print(usage); return 64 }
-        let state = installer.status()
+        let state = try installer.refreshStatus()
         if args == ["--json"] {
             let encoder=JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; encoder.outputFormatting = [.sortedKeys]
             print(String(decoding:try encoder.encode(state),as:UTF8.self))
         } else { for row in state.agents { print("\(row.agent.rawValue): \(row.state.rawValue) (\(row.configPath))") } }
-        try installer.refreshStatus(); return 0
+        return 0
     }
     guard let action = BridgeInstaller.Action(rawValue:command) else { print(usage); return 64 }
     var agents:[BridgeAgent]=[], dry=false, yes=false

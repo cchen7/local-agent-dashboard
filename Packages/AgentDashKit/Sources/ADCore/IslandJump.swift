@@ -1,5 +1,14 @@
 import Foundation
 
+public struct IslandProcessIdentity: Equatable, Sendable {
+    public let pid: Int32
+    public let startedAtMicros: UInt64
+
+    public init(pid: Int32, startedAtMicros: UInt64) {
+        self.pid = pid; self.startedAtMicros = startedAtMicros
+    }
+}
+
 /// SessionStart hints. A session PID or a terminal name is not an application identity.
 public struct IslandJumpHint: Equatable, Sendable {
     public let session: SessionKey
@@ -7,11 +16,13 @@ public struct IslandJumpHint: Equatable, Sendable {
     public let tty: String?
     public let cwd: String?
     public let terminalTitle: String?
+    public let process: IslandProcessIdentity?
 
     public init(session: SessionKey, bundleID: String?, tty: String? = nil,
-                cwd: String? = nil, terminalTitle: String? = nil) {
+                cwd: String? = nil, terminalTitle: String? = nil, process: IslandProcessIdentity? = nil) {
         self.session = session; self.bundleID = bundleID; self.tty = tty
         self.cwd = cwd; self.terminalTitle = terminalTitle
+        self.process = process
     }
 }
 
@@ -30,10 +41,13 @@ public struct IslandJumpApp: Equatable, Sendable {
     public let launched: Date
     public let build: String
     public let version: String
+    public let process: IslandProcessIdentity?
 
-    public init(bundleID: String, pid: Int32, launched: Date, build: String, version: String) {
+    public init(bundleID: String, pid: Int32, launched: Date, build: String, version: String,
+                process: IslandProcessIdentity? = nil) {
         self.bundleID = bundleID; self.pid = pid; self.launched = launched
         self.build = build; self.version = version
+        self.process = process
     }
 }
 
@@ -141,8 +155,9 @@ public enum IslandJumpOutcome: Equatable, Sendable {
 
     public func jump(_ hint: IslandJumpHint, preciseOptIn: Bool,
                      choosing selection: IslandJumpChoice? = nil) async -> IslandJumpOutcome {
-        guard let bundleID = hint.bundleID, !bundleID.isEmpty,
-              let app = workspace.runningApp(bundleID: bundleID), app.bundleID == bundleID else { return .unavailable }
+        guard let bundleID = hint.bundleID, !bundleID.isEmpty, let process = hint.process,
+              let app = workspace.runningApp(bundleID:bundleID), app.bundleID == bundleID,
+              app.pid == process.pid, app.process == process else { return .unavailable }
         func activate() async -> IslandJumpOutcome {
             guard workspace.runningApp(bundleID: bundleID) == app else { return .unavailable }
             return await workspace.activate(app) ? .activated : .unavailable

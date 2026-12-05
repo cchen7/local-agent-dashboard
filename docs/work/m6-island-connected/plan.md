@@ -23,3 +23,8 @@ network call, editing of agent config by the app, or precise tab selection.
   Preserve the Observe turn boundaries and compact layout from I1.
 - Reconcile with the actual merged I1 tree, verify the final combined candidate
   and request independent review of the exact PR head before merge.
+
+The independent review requires regression evidence for revoked and reinstalled
+registrations, competing readers with an expired heartbeat, moved bundles on
+uninstall, replacement terminal instances, and index privacy denials overriding
+older hook hints.

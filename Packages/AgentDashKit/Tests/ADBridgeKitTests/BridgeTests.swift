@@ -4,6 +4,8 @@ import Testing
 @testable import ADBridgeKit
 @testable import ADHooksCLI
 
+private let fixtureInstallation = UUID()
+
 private func temp() throws -> URL {
     let u = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -39,9 +41,9 @@ private func temp() throws -> URL {
 }
 @Test func invalidInputNeverProducesAnEventOrDecision() throws {
     let p = Data(#"{"session_id":"../escape","hook_event_name":"SessionStart"}"#.utf8)
-    #expect(throws: BridgeFailure.self) { try BridgeInput.event(agent:.claude, callback:"SessionStart", input:p,environment:[:]) }
-    #expect(throws: BridgeFailure.self) { try BridgeInput.event(agent:.claude,callback:"PermissionRequest",input:p,environment:[:]) }
-    #expect(try BridgeInput.event(agent:.claude,callback:"SessionStart",input:p,environment:["GROK_SESSION_ID":"synthetic"]) == nil)
+    #expect(throws: BridgeFailure.self) { try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart", input:p,environment:[:]) }
+    #expect(throws: BridgeFailure.self) { try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"PermissionRequest",input:p,environment:[:]) }
+    #expect(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart",input:p,environment:["GROK_SESSION_ID":"synthetic"]) == nil)
 }
 
 private func spoolFixture(_ root: URL) throws -> IslandSpool {
@@ -52,7 +54,7 @@ private func spoolFixture(_ root: URL) throws -> IslandSpool {
 }
 private func event(_ native: String, at time: Date, cwd: String = "/demo") throws -> BridgeEvent {
     let object = ["session_id":"session-A","hook_event_name":native,"cwd":cwd,"prompt":"fictional secret free text"]
-    return try #require(try BridgeInput.event(agent:.claude,callback:native,input:JSONSerialization.data(withJSONObject:object),
+    return try #require(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:native,input:JSONSerialization.data(withJSONObject:object),
                                                environment:["TERM_PROGRAM":"iTerm.app"],tty:"/dev/ttys016",now:time))
 }
 @Test func ownerOnlyEventQueueAndSessionIdentitySurviveDrainAndRestart() throws {
@@ -231,8 +233,33 @@ private func installerFixture(_ root: URL) throws -> BridgeInstaller {
     let spool=try spoolFixture(root), now=Date.now
     for session in ["Example-A","example-a"] {
         let bytes=try JSONSerialization.data(withJSONObject:["session_id":session,"hook_event_name":"SessionStart"])
-        let e=try #require(try BridgeInput.event(agent:.claude,callback:"SessionStart",input:bytes,environment:[:],now:now))
+        let e=try #require(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart",input:bytes,environment:[:],now:now))
         try spool.record(e)
     }
     #expect(Set(try spool.sessionSnapshot().map(\.sessionID)) == ["Example-A","example-a"])
+}
+
+@Test func movingBundleStillAllowsCleanUninstallAndFreshRegistration() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let app = root.appendingPathComponent("Test.app"), moved = root.appendingPathComponent("Moved.app")
+    let installer = try installerFixture(root), fm = FileManager.default
+    try fm.createDirectory(at:root.appendingPathComponent(".claude"),withIntermediateDirectories:false)
+    let cfg = root.appendingPathComponent(".claude/settings.json"), original = Data("{\"user\":true}\n".utf8)
+    try original.write(to:cfg)
+    try installer.apply(installer.plan(.install,agent:.claude))
+    let first = try #require(installer.status().installations[.claude])
+    #expect(try installer.plan(.install,agent:.claude).changed == false)
+    #expect(installer.status().installations[.claude] == first)
+
+    try fm.moveItem(at:app,to:moved)
+    let movedInstaller = BridgeInstaller(home:root,helpersDirectory:moved.appendingPathComponent("Contents/Helpers"))
+    try movedInstaller.apply(movedInstaller.plan(.uninstall,agent:.claude))
+    #expect(try Data(contentsOf:cfg) == original)
+    let bin = try BridgeDirectory.anchor(root.appendingPathComponent(".agent-dashboard/bin"))
+    #expect(try bin.linkTarget("adb-hook") == nil) // fileExists would miss a dangling link.
+    #expect(try bin.linkTarget("adb-hooks") == nil)
+    try movedInstaller.apply(movedInstaller.plan(.install,agent:.claude))
+    let second = try #require(movedInstaller.status().installations[.claude])
+    #expect(second != first)
+    #expect(String(decoding: try Data(contentsOf:cfg),as:UTF8.self).contains(second.uuidString))
 }

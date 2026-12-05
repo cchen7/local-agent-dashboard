@@ -22,7 +22,8 @@ def run():
     opts = parser.parse_args()
     if not re.fullmatch(r"qa-[a-z0-9-]{1,64}", opts.session):
         parser.error("use a synthetic qa- session ID")
-    leaf = "AgentDashboard-IslandQA-" + str(opts.id).upper()
+    installation = str(opts.id).upper()
+    leaf = "AgentDashboard-IslandQA-" + installation
     with ExitStack() as cleanup:
         def keep(fd):
             cleanup.callback(os.close, fd)
@@ -53,15 +54,15 @@ def run():
         iso = datetime.datetime.fromtimestamp(now,datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00","Z")
         if preparing:
             put(spool,"installer-status.json",{"v":1,"updatedAt":iso,"agents":[
-                {"agent":"claude","state":"installed","configPath":"~/.claude/settings.json"},
+                {"agent":"claude","state":"installed","configPath":"~/.claude/settings.json","installationID":installation},
                 {"agent":"copilot","state":"notInstalled","configPath":"~/.copilot/hooks/agent-dashboard.json"}]})
         eid = str(uuid.uuid4()).upper()
-        event = {"v":1,"kind":"event","id":eid,"agent":"claude","session_id":opts.session,"ts":iso,
+        event = {"v":1,"kind":"event","id":eid,"agent":"claude","installation_id":installation,"session_id":opts.session,"ts":iso,
                  "event":{"prepare":"session_start","start":"session_start","prompt":"prompt_submit","end":"session_end"}[opts.action]}
         if opts.terminal and opts.action in ("prepare","start"):
             event["terminal"] = {"bundle_id":{"Terminal":"com.apple.Terminal","Ghostty":"com.mitchellh.ghostty"}[opts.terminal],
                                  "cwd":"/example/island-demo","tty":"/dev/ttys990"}
-        journal_name = "claude-" + base64.b32encode(opts.session.encode()).decode().rstrip("=").lower()
+        journal_name = "claude-" + installation + "-" + base64.b32encode(opts.session.encode()).decode().rstrip("=").lower()
         try:
             os.mkdir(journal_name,mode=0o700,dir_fd=sessions)
         except FileExistsError:

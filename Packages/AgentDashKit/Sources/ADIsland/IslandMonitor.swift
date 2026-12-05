@@ -52,6 +52,7 @@ public struct IslandMonitor: Sendable {
     private var rows: [IndexedIslandSession] = []
     private var connections = IslandConnections()
     private var enabledAgents: Set<AgentKind> = []
+    private var eligible: Set<SessionKey> = []
     private var excluded: [String] = []
     private var home: String?
     public private(set) var seeded = false
@@ -62,7 +63,13 @@ public struct IslandMonitor: Sendable {
         return live.isEmpty ? .idle : .working
     }
     /// An initial snapshot and repeated updates never replay a sound or banner.
-    @discardableResult public mutating func ingest(_ rows: [IndexedIslandSession]) -> Bool {
+    @discardableResult public mutating func ingest(_ snapshot: IslandIndexSnapshot) -> Bool {
+        let withheld = snapshot.withheldConnections
+        eligible = snapshot.eligibleConnections.subtracting(withheld)
+        return ingest(snapshot.rows.filter { !withheld.contains($0.id) })
+    }
+
+    @discardableResult package mutating func ingest(_ rows: [IndexedIslandSession]) -> Bool {
         self.rows = rows
         project()
         defer {
@@ -114,7 +121,7 @@ public struct IslandMonitor: Sendable {
         if let banner, connectedPromptFollows(banner.id,activity:banner.activity) { self.banner = nil }
     }
     private func permitted(_ item: ConnectedIslandSession, rule: PathExclusions?) -> Bool {
-        guard enabledAgents.contains(item.id.agent) else { return false }
+        guard enabledAgents.contains(item.id.agent), eligible.contains(item.id) else { return false }
         if excluded.isEmpty { return true }
         guard let path = item.terminal?.directory, let rule else { return false }
         return rule.decision(for:path) == .notExcluded

@@ -2,11 +2,13 @@ import ADBridgeKit
 import ADCore
 import ADIsland
 import ADStore
+import Darwin
 import Foundation
 import Testing
 
 private struct Fixture {
     let home: URL, root: URL
+    let installation = UUID()
     init() throws {
         // Use the physical path: /var and /tmp may be symlinks on macOS, and
         // agent-side recording intentionally rejects a symlink in any component.
@@ -15,15 +17,23 @@ private struct Fixture {
         for d in [home, home.appendingPathComponent(".agent-dashboard"),root,root.appendingPathComponent("events"),root.appendingPathComponent("sessions")] {
             try FileManager.default.createDirectory(at:d,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         }
-        let url = root.appendingPathComponent("installer-status.json")
-        let data = try JSONSerialization.data(withJSONObject:["v":1,"updatedAt":"2030-01-02T00:00:00Z","agents":[
-            ["agent":"claude","state":"installed","configPath":"~/.claude/settings.json"],
-            ["agent":"copilot","state":"notInstalled","configPath":"~/.copilot/hooks/agent-dashboard.json"]]])
-        guard FileManager.default.createFile(atPath:url.path,contents:data,attributes:[.posixPermissions:0o600]) else { throw BridgeFailure.io }
+        try publish(installation)
     }
-    func record(_ callback: String, at: Date, cwd: String = "/example/work", program: String? = "Apple_Terminal") throws {
+    func publish(_ active: UUID?) throws {
+        let url = root.appendingPathComponent("installer-status.json"), pending = root.appendingPathComponent(UUID().uuidString)
+        var row = ["agent":"claude","state":active == nil ? "notInstalled" : "installed","configPath":"~/.claude/settings.json"]
+        row["installationID"] = active?.uuidString
+        let data = try JSONSerialization.data(withJSONObject:["v":1,"updatedAt":"2030-01-02T00:00:00Z","agents":[
+            row,
+            ["agent":"copilot","state":"notInstalled","configPath":"~/.copilot/hooks/agent-dashboard.json"]]])
+        defer { try? FileManager.default.removeItem(at:pending) }
+        guard FileManager.default.createFile(atPath:pending.path,contents:data,attributes:[.posixPermissions:0o600]),
+              rename(pending.path,url.path) == 0 else { throw BridgeFailure.io }
+    }
+    func record(_ callback: String, at: Date, cwd: String = "/example/work", program: String? = "Apple_Terminal",
+                installation override: UUID? = nil) throws {
         let bytes = try JSONSerialization.data(withJSONObject:["session_id":"example","hook_event_name":callback,"cwd":cwd])
-        let parsed = try BridgeInput.event(agent:.claude,callback:callback,input:bytes,
+        let parsed = try BridgeInput.event(agent:.claude,installationID:override ?? installation,callback:callback,input:bytes,
                 environment:program.map { ["TERM_PROGRAM":$0] } ?? [:],tty:"/dev/ttys991",now:at)
         let item = try #require(parsed)
         try IslandSpool(directory:root).record(item)
@@ -31,7 +41,9 @@ private struct Fixture {
 }
 private actor Reports {
     var latest: IslandBridgeUpdate?, stopped = false
+    var error: String?
     func record(_ update: IslandBridgeUpdate) { latest = update }
+    func fail(_ error: any Error) { self.error = String(describing:error) }
     func stop() { stopped = true }
 }
 private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
@@ -58,7 +70,7 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     }
     defer { reader.cancel() }
     try #require(await eventually { await reports.latest?.connections.active[id]?.terminal?.tty == "/dev/ttys991" })
-    #expect(throws:BridgeFailure.changed) { try spool.pulse(owner:UUID()) }
+    #expect(throws:BridgeFailure.changed) { try spool.acquireReader() }
     try fixture.record("UserPromptSubmit",at:start.addingTimeInterval(1))
     try #require(await eventually { await reports.latest?.connections.active[id]?.prompted == true })
     try fixture.record("SessionEnd",at:start.addingTimeInterval(2))
@@ -94,7 +106,7 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     // originating start on launch, with the start's own timestamp intact.
     try f.record("SessionStart",at:at)
     try f.record("UserPromptSubmit",at:at.addingTimeInterval(4))
-    _ = try spool.consumeEvents()
+    _ = try IslandSpool(directory:f.root).consumeEvents()
     let reader = Task {
         do { try await IslandBridgeFeed.run(spool) { await reports.record($0) } } catch {}
     }
@@ -111,6 +123,7 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     })
     let noHint = try #require(await reports.latest?.connections)
     var monitor = IslandMonitor()
+    _ = monitor.ingest(IslandIndexSnapshot(rows:[],eligibleConnections:[id]))
     monitor.useConnections(noHint,agents:[.claudeCode],exclusions:["/example/restricted"],home:nil)
     #expect(monitor.live.isEmpty) // The old cwd cannot permit an unindexed card.
 
@@ -151,10 +164,72 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     }
     defer { reader.cancel() }
     try #require(await eventually { await reports.latest != nil })
-    spool.releaseHeartbeat(owner:UUID())
+    #expect(throws:BridgeFailure.changed) { try spool.acquireReader() }
     #expect(FileManager.default.fileExists(atPath:heartbeat.path))
     reader.cancel(); await reader.value
     #expect(!FileManager.default.fileExists(atPath:heartbeat.path))
+}
+
+@Test func staleHeartbeatDoesNotHandTheQueueToAnotherLiveReader() throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let spool = try IslandSpool(selectedDirectory:f.root,hostHome:f.home)
+    let secondSpool = try IslandSpool(selectedDirectory:f.root,hostHome:f.home)
+    let heartbeat = f.root.appendingPathComponent("heartbeat")
+    try f.record("SessionStart",at:.now)
+
+    do {
+        let first = try spool.acquireReader()
+        defer { withExtendedLifetime(first) {} }
+        try FileManager.default.setAttributes([.modificationDate:Date().addingTimeInterval(-15)],ofItemAtPath:heartbeat.path)
+        #expect(throws:BridgeFailure.changed) { try secondSpool.acquireReader() }
+        #expect(throws:BridgeFailure.unowned) { try secondSpool.consumeEvents() }
+        #expect(FileManager.default.fileExists(atPath:heartbeat.path))
+    }
+    #expect(!FileManager.default.fileExists(atPath:heartbeat.path))
+    let second = try secondSpool.acquireReader()
+    #expect(try second.consumeEvents().events.map(\.event) == [.sessionStart])
+    #expect(try second.consumeEvents().events.isEmpty)
+}
+
+@Test func reinstallDoesNotReviveTheOldJournalEvenWithALateCallback() async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let id = SessionKey(agent:.claudeCode,nativeID:"example"), at = Date().addingTimeInterval(-5)
+    let spool = try IslandSpool(selectedDirectory:f.root,hostHome:f.home)
+    try f.record("SessionStart",at:at,cwd:"/example/old")
+    _ = try IslandSpool(directory:f.root).consumeEvents()
+    let reports = Reports()
+    let reader = Task {
+        do { try await IslandBridgeFeed.run(spool) { await reports.record($0) } }
+        catch where !Task.isCancelled { await reports.fail(error) }
+        catch {}
+    }
+    defer { reader.cancel() }
+    try #require(await eventually { await reports.latest?.connections.active[id]?.terminal?.directory == "/example/old" })
+
+    let fresh = UUID()
+    try f.publish(nil)
+    try f.publish(fresh)
+    // The earlier helper might still hold the old registration. Even
+    // a newer timestamp cannot replace the fresh epoch's journal.
+    try f.record("SessionStart",at:at.addingTimeInterval(2),cwd:"/example/new",installation:fresh)
+    try f.record("SessionStart",at:at.addingTimeInterval(3),cwd:"/example/old-late")
+    let sawFresh = await eventually {
+        let update = await reports.latest
+        return update?.status.installations[.claude] == fresh
+            && update?.connections.active[id]?.terminal?.directory == "/example/new"
+    }
+    let readerError = await reports.error
+    try #require(sawFresh, "Reader error: \(readerError ?? "none")")
+    reader.cancel(); _ = await reader.value
+
+    let other = UUID()
+    try f.publish(other) // A restart before any hook in the next registration.
+    let restarted = Reports()
+    let cold = Task { try? await IslandBridgeFeed.run(spool) { await restarted.record($0) } }
+    defer { cold.cancel() }
+    try #require(await eventually { await restarted.latest?.status.installations[.claude] == other })
+    #expect(await restarted.latest?.connections.active.isEmpty == true)
+    cold.cancel(); _ = await cold.value
 }
 
 @Test func sameMillisecondStartsSuppressTerminalAfterSpoolCompactionAndRestart() async throws {
@@ -165,10 +240,10 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     try f.record("SessionStart",at:at.addingTimeInterval(0.0001))
     try f.record("SessionStart",at:at.addingTimeInterval(0.0004),program:nil)
     try f.record("UserPromptSubmit",at:at.addingTimeInterval(1))
-    let downloaded = try spool.consumeEvents().events
+    let downloaded = try IslandSpool(directory:f.root).consumeEvents().events
     let liveStarts = downloaded.filter { $0.event == .sessionStart }
     #expect(liveStarts.count == 2 && Set(liveStarts.map(\.timestamp)).count == 1)
-    let journal = try spool.sessionSnapshot()
+    let journal = try IslandSpool(directory:f.root).sessionSnapshot()
     #expect(journal.map(\.event) == [.sessionStart,.sessionStart,.promptSubmit])
 
     let reports = Reports()
@@ -191,7 +266,7 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     let spool = try IslandSpool(selectedDirectory:f.root,hostHome:f.home)
     try f.record("SessionStart",at:now.addingTimeInterval(-86_398))
     try f.record("UserPromptSubmit",at:now)
-    _ = try spool.consumeEvents()
+    _ = try IslandSpool(directory:f.root).consumeEvents()
     let reports = Reports()
     let reader = Task {
         do { try await IslandBridgeFeed.run(spool) { await reports.record($0) } } catch {}
@@ -210,7 +285,7 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     let row = IndexedIslandSession(id:id,status:.waiting,title:"Indexed",project:"Demo",prompt:nil,tool:nil,lastReply:nil,
                                   started:nil,activity:Int64(now.addingTimeInterval(-10).timeIntervalSince1970 * 1000))
     var monitor = IslandMonitor(), state = IslandConnections()
-    let initialBanner = monitor.ingest([row])
+    let initialBanner = monitor.ingest(IslandIndexSnapshot(rows:[row],eligibleConnections:[id,other]))
     #expect(!initialBanner)
     let terminal = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:"/example/private",tty:nil)
     state.apply([.init(id,at:now,kind:.start,terminal:terminal),.init(id,at:now,kind:.prompt),
@@ -237,7 +312,7 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
               started:nil,activity:indexedAt)
     }
     var monitor = IslandMonitor()
-    _ = monitor.ingest([row(.running)])
+    _ = monitor.ingest(IslandIndexSnapshot(rows:[row(.running)],eligibleConnections:[id]))
     let completed = monitor.ingest([row(.completed)])
     #expect(completed && monitor.banner?.status == .completed)
     var connections = IslandConnections()
@@ -251,4 +326,34 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     _ = monitor.ingest([row(.running)])
     let late = monitor.ingest([row(.completed)])
     #expect(!late && monitor.banner == nil)
+}
+
+@Test func indexedExclusionVetoesAnOtherwiseAllowedConnectedCwd() async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let now = Date(), key = SessionKey(agent:.copilot,nativeID:"synthetic-changing-cwd")
+    let store = try AgentStore(databaseURL:f.home.appendingPathComponent("index.sqlite"))
+    let source = try store.upsertSource(.init(agent:.copilot,label:"Synthetic",rootURL:f.home))
+    let exclusions = ["/example/private/**"]
+    _ = try store.replaceSessionExclusions(exclusions,hostHome:nil)
+    func indexed(_ cwd: String) throws {
+        try store.write([.session(.init(key:key,sourceID:source,environment:"Synthetic",cwd:cwd,title:"Demo",status:.running))])
+    }
+    try indexed("/example/allowed")
+    var state = IslandConnections()
+    state.apply([.init(key,at:now,kind:.start,terminal:.init(bundleID:"com.apple.Terminal",directory:"/example/allowed",tty:nil))],now:now)
+    var monitor = IslandMonitor()
+    monitor.useConnections(state,agents:[.copilot],exclusions:exclusions,home:nil)
+    #expect(monitor.live.isEmpty) // A new hook may not present a card before a privacy verdict.
+    var updates = store.islandUpdates(including:[key]).makeAsyncIterator()
+    let allowed = try #require(try await updates.next())
+    _ = monitor.ingest(allowed)
+    #expect(monitor.live.first?.terminal?.bundleID == "com.apple.Terminal")
+
+    try indexed("/example/private/current")
+    let denied = try #require(try await updates.next())
+    #expect(denied.rows.isEmpty && denied.withheldConnections == [key])
+    _ = monitor.ingest(denied)
+    #expect(monitor.live.isEmpty && monitor.banner == nil)
+    monitor.useConnections(state,agents:[.copilot],exclusions:exclusions,home:nil)
+    #expect(monitor.live.isEmpty)
 }

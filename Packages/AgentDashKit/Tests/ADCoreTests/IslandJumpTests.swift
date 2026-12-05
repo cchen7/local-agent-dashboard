@@ -5,16 +5,18 @@ import Testing
 private let a = SessionKey(agent: .codex, nativeID: "sample-a")
 private let b = SessionKey(agent: .codex, nativeID: "sample-b")
 private let ghost = IslandJumpTerminal.ghostty.rawValue
+private let original = IslandProcessIdentity(pid:10,startedAtMicros:1_000_000)
 private func hint(_ key: SessionKey = a, _ bundle: String = ghost, _ tty: String? = nil,
                   _ cwd: String = "/projects/demo", _ title: String = "Demo") -> IslandJumpHint {
-    .init(session: key, bundleID: bundle, tty: tty, cwd: cwd, terminalTitle: title)
+    .init(session:key,bundleID:bundle,tty:tty,cwd:cwd,terminalTitle:title,process:original)
 }
 private func candidate(_ id: String, _ tty: String? = nil, _ cwd: String = "/projects/demo",
                        _ title: String = "Demo", split: Int = 1) -> IslandJumpCandidate {
     .init(id: id, tty: tty, cwd: cwd, title: title, tabTitle: "Tab", window: 1, tab: 2, split: split)
 }
-private func app(_ id: String = ghost, time: TimeInterval = 1, version: String = "1.3.0") -> IslandJumpApp {
-    .init(bundleID: id, pid: 10, launched: Date(timeIntervalSince1970: time), build: "test", version: version)
+private func app(_ id: String = ghost, time: TimeInterval = 1, pid: Int32 = 10, version: String = "1.3.0") -> IslandJumpApp {
+    .init(bundleID:id,pid:pid,launched:Date(timeIntervalSince1970:time),build:"test",version:version,
+          process:.init(pid:pid,startedAtMicros:UInt64(time*1_000_000)))
 }
 
 @Test func terminalTTYMustBeUniqueAndExact() {
@@ -89,9 +91,22 @@ private func app(_ id: String = ghost, time: TimeInterval = 1, version: String =
     #expect(await router.jump(hint(), preciseOptIn: true, choosing: right) == .activated)
     space.current = app(time: 2)
     driver.rows = [right.candidate]
-    #expect(await router.jump(hint(), preciseOptIn: true, choosing: right) == .activated)
+    #expect(await router.jump(hint(), preciseOptIn: true, choosing: right) == .unavailable)
     #expect(driver.focused == ["B","B"])
     router.forget(a)
+}
+
+@Test @MainActor func onlyTheProcessRecordedAtSessionStartMayBeActivated() async {
+    let ws = FakeWorkspace(), router = IslandJumpRouter(workspace:ws)
+    #expect(await router.jump(hint(),preciseOptIn:false) == .activated)
+    // Both spontaneous app restart and PID reuse invalidate the record.
+    ws.current = app(time:2,pid:20)
+    #expect(await router.jump(hint(),preciseOptIn:false) == .unavailable)
+    ws.current = app(time:2,pid:10)
+    #expect(await router.jump(hint(),preciseOptIn:false) == .unavailable)
+    ws.current = app()
+    #expect(await router.jump(.init(session:a,bundleID:ghost),preciseOptIn:false) == .unavailable)
+    #expect(ws.activated == 1)
 }
 
 @Test @MainActor func onlyVerifiedConsentedAndOptedInTargetsMayBeEnumerated() async {

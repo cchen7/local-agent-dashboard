@@ -13,6 +13,7 @@ public struct BridgeInstaller: Sendable {
         fileprivate let action: Action
         fileprivate let before, after: Data?
         fileprivate let owner: UUID?
+        fileprivate let installation: UUID?
         fileprivate let mode: mode_t?
         fileprivate let inode: ino_t?
         fileprivate let linkTargets: [String:String]
@@ -57,33 +58,49 @@ public struct BridgeInstaller: Sendable {
             return record
         } catch BridgeFailure.absent { return nil }
     }
-    public func status() -> BridgeInstallStatus {
+    public func status() -> BridgeInstallStatus { status(revoking: nil) }
+
+    private func status(revoking: BridgeAgent?) -> BridgeInstallStatus {
         .init(v:1,updatedAt:.now,agents:BridgeAgent.allCases.map { agent in
+            if revoking == agent { return BridgeInstallRow(agent:agent,state:.notInstalled,configPath:agent.configPath) }
             let state: BridgeInstallState
+            var installation: UUID?
             do {
-                let cfg = try HookConfig(agent:agent,existing:readConfig(agent)?.data)
                 let record = try receipt(agent)
+                let cfg = try HookConfig(agent:agent,existing:readConfig(agent)?.data,installation:record?.id)
                 if record != nil && (try? cfg.namesInstalled()) == true {
                     try validateHelpers()
                     state = (try existingLinks()) == wantedLinks ? .installed : .error
+                    if state == .installed { installation = record?.id }
                 }
                 else if record != nil || (try? cfg.managedCount()) != 0 { state = .error }
                 else { state = .notInstalled }
             } catch { state = .error }
-            return BridgeInstallRow(agent:agent,state:state,configPath:agent.configPath)
+            return BridgeInstallRow(agent:agent,state:state,configPath:agent.configPath,installationID:installation)
         })
     }
-    public func refreshStatus() throws {
+    private func publish(_ state: BridgeInstallStatus) throws {
         do {
             let dir = try meta().child("island",privateMode:true)
-            try dir.put(BridgeJSON.encode(status()),name:"installer-status.json",existing:dir.read("installer-status.json"))
+            try dir.put(BridgeJSON.encode(state),name:"installer-status.json",existing:dir.read("installer-status.json"))
         } catch BridgeFailure.absent { return }
+    }
+    @discardableResult public func refreshStatus() throws -> BridgeInstallStatus {
+        do {
+            let lock = try meta().lock("installer-lock")
+            defer { withExtendedLifetime(lock) {} }
+            try lock.check(in:meta())
+            let state = status()
+            try publish(state)
+            return state
+        } catch BridgeFailure.absent { return status() }
     }
     public func plan(_ action: Action, agent: BridgeAgent) throws -> Plan {
         if action == .install, try !profileExists(agent) { throw BridgeFailure.absent }
         let file = try readConfig(agent)
         let record = try receipt(agent)
-        var cfg = try HookConfig(agent:agent,existing:file?.data)
+        let installation = record?.id ?? (action == .install ? UUID() : nil)
+        var cfg = try HookConfig(agent:agent,existing:file?.data,installation:installation)
         let beforeConfig = cfg
         var after = file?.data
         switch action {
@@ -99,7 +116,7 @@ public struct BridgeInstaller: Sendable {
                     guard let saved = try dir.read(backup,limit:HookConfig.limit) else { throw BridgeFailure.changed }
                     original = saved.data
                 } else { original = nil }
-                var installed = try HookConfig(agent:agent,existing:original)
+                var installed = try HookConfig(agent:agent,existing:original,installation:installation)
                 try installed.add()
                 if installed.data == file?.data { after = original } // restore original formatting (or absence)
                 else if file != nil { try cfg.remove(); after = cfg.data }
@@ -119,15 +136,18 @@ public struct BridgeInstaller: Sendable {
             } }
             if file == nil && after != nil { lines.append("+ personal hook file") }
             if file != nil && after == nil { lines.append("- personal hook file (originally absent)") }
-            let afterConfig = try HookConfig(agent:agent,existing:after)
+            let afterConfig = try HookConfig(agent:agent,existing:after,installation:installation)
             for event in agent.callbacks {
                 guard try beforeConfig.has(event) != afterConfig.has(event) else { continue }
-                let entry = try JSONSerialization.data(withJSONObject: HookConfig.entry(agent,event),options:[.sortedKeys,.withoutEscapingSlashes])
+                guard let installation else { throw BridgeFailure.unowned }
+                let entry = try JSONSerialization.data(withJSONObject: HookConfig.entry(agent,event,installation:installation),
+                                                       options:[.sortedKeys,.withoutEscapingSlashes])
                 lines.append((action == .install ? "+ " : "- ") + event + ": " + String(decoding:entry,as:UTF8.self))
             }
         } else { lines.append("No change.") }
         return Plan(agent:agent,changed:changes,summary:lines.joined(separator:"\n"),action:action,
-                    before:file?.data,after:after,owner:record?.id,mode:file?.mode,inode:file?.inode,linkTargets:links)
+                    before:file?.data,after:after,owner:record?.id,installation:installation,
+                    mode:file?.mode,inode:file?.inode,linkTargets:links)
     }
     private var wantedLinks: [String:String] {
         Dictionary(uniqueKeysWithValues:["adb-hook","adb-hooks"].map { ($0,helpersDirectory.appendingPathComponent($0).path) })
@@ -163,10 +183,19 @@ public struct BridgeInstaller: Sendable {
         }
         let spool = try base.child("island",create:true,privateMode:true)
         for name in ["events","sessions"] { _ = try spool.child(name,create:true,privateMode:true) }
-        return (try receipts(create:true), spool)
+        let store = try receipts(create:true)
+        let key = "helper-links.json"
+        let previous = try store.read(key)
+        if try previous.map({ try BridgeJSON.decode([String:String].self,$0.data) }) != wantedLinks {
+            try store.put(BridgeJSON.encode(wantedLinks),name:key,existing:previous)
+        }
+        return (store, spool)
     }
     public func apply(_ p: Plan) throws {
         guard p.changed else { return }
+        let lock = try meta(create:p.action == .install).lock("installer-lock")
+        defer { withExtendedLifetime(lock) {} }
+        try lock.check(in:meta())
         let currentReceipt = try receipt(p.agent)
         guard currentReceipt?.id == p.owner else { throw BridgeFailure.changed }
         // Never invent an agent installation; only a verified personal hook
@@ -182,11 +211,19 @@ public struct BridgeInstaller: Sendable {
         let store: BridgeDirectory
         switch p.action {
         case .install: (store,_) = try prepare(p.linkTargets)
-        case .uninstall: store = try receipts()
+        case .uninstall:
+            store = try receipts()
+            // Withdraw before changing the hook file. Failed uninstall
+            // attempts must not leave the old registration exposed.
+            try publish(status(revoking:p.agent))
         }
         let key = p.agent.rawValue + ".json", priorRecord = try store.read(key)
         if p.before != p.after {
-            let backupID = UUID()
+            let backupID: UUID
+            if p.action == .install && priorRecord == nil {
+                guard let installation = p.installation else { throw BridgeFailure.unowned }
+                backupID = installation
+            } else { backupID = UUID() }
             let backup = previous.map { _ in name+".adb-backup-"+backupID.uuidString }
             if let backup, let previous { try dir.put(previous.data,name:backup) }
             if p.action == .install && priorRecord == nil {
@@ -202,11 +239,16 @@ public struct BridgeInstaller: Sendable {
             // remove them in order to clean up a directory.
             _ = unlinkat(profile.fd, "hooks", AT_REMOVEDIR)
         }
-        try refreshStatus()
+        try publish(status())
         if p.action == .uninstall, try BridgeAgent.allCases.allSatisfy({ try receipt($0) == nil }) {
             let bin = try meta().child("bin",privateMode:true)
-            for name in ["adb-hook","adb-hooks"] {
-                try bin.removeStableLink(name:name,target:helpersDirectory.appendingPathComponent(name).path)
+            // An .app can move after installation. Compare to the last
+            // exact targets we published, not the current installer's path.
+            if let file = try store.read("helper-links.json") {
+                let managed = try BridgeJSON.decode([String:String].self,file.data)
+                guard Set(managed.keys) == Set(wantedLinks.keys) else { throw BridgeFailure.changed }
+                for (name,target) in managed { try bin.removeStableLink(name:name,target:target) }
+                try store.remove("helper-links.json",previous:file)
             }
         }
     }

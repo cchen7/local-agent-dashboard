@@ -25,8 +25,10 @@ world/group-writable inputs and unowned matching callbacks are refused. Backups
 beside the original files are private and are deliberately kept after uninstall.
 When nobody has edited the config since install, uninstall restores the original
 bytes (or removes an originally absent file). After other edits, it removes
-only its own callbacks. Stable links are removed after the last managed agent
-is uninstalled. The installer alone owns the small receipt under its private
+only its own callbacks. After the last managed agent is uninstalled, the
+installer compares stable links to its recorded targets so a moved App
+can be reinstalled. It leaves links with other targets in place.
+The installer alone owns the small receipt under its private
 `installer/` directory. The App and notification bridge contain no config
 editor. Do not use an ancestor-symlinked path for the spool.
 
@@ -38,10 +40,13 @@ customized handler that cannot be separated safely requires manual reconciliatio
 
 ## App integration
 
-`IslandSpool(directory:)` takes exactly the authorized product spool. Open
-`changes()`, then process the initial yield; drain `consumeEvents(limit:)`
-until `hasMore` is false. Each file has one consumer and is removed after
-reading. Store the rejection and unknown-version counts. `sessionSnapshot()`
+`IslandSpool(selectedDirectory:hostHome:)` pins the authorized spool. Acquire
+the exclusive reader lock before opening `changes()`; that lease owns
+consumption, snapshots, pruning and heartbeat updates. The heartbeat is a
+liveness signal. Its expiration does not let a second live process consume
+events while the first still holds the lock. The operating system releases
+the lock on process exit. Drain batches until `hasMore` is false and store
+the rejection and unknown-version counts. The snapshot
 recovers the latest persisted activity and lifecycle boundary after App
 relaunch; an ended session must not become a live card. The watcher also
 observes the installer's `installer-status.json`. If the selected spool is
@@ -54,6 +59,12 @@ The folder chooser opens the expected island folder for explicit confirmation.
 Confirming a parent or any other folder is rejected; after selection and
 relaunch, verify the scoped URL and the pinned directory identity.
 
+The installer places a registration ID in the installed command and status
+record. Reconciliation checks it on every event and partitions checkpoint
+directories by registration and session. Revocation clears live state, and
+installing again uses a fresh ID. A late callback bearing the previous ID
+cannot revive the old session or overwrite the new checkpoint.
+
 Each session has a private checkpoint directory. Concurrent helpers publish
 separate immutable checkpoints and remove superseded ones only after newer
 records exist. An end or a newer start without a hint clears the old terminal
@@ -64,11 +75,14 @@ skipped on subsequent batches until that filesystem object changes.
 
 The bridge drops unknown inputs, unbounded or slow stdin, and malformed session
 IDs. It stores no prompts, commands, transcript locations or configuration
-secrets; the index provides card text. A validated bundle ID is an app-level
-activation hint, not a reason to launch a shell or send keys. Sensitive paths
+secrets; the index provides card text. A bundle ID alone does not authorize
+Jump. The hook records the PID and kernel start time only when its same-user
+ancestry includes the matching App executable. Jump checks both before
+activation. The index's privacy verdict takes precedence over a hook's old
+directory, including for a Connected-only card. Sensitive paths
 are omitted before serialization. TTY, terminal-session ID and tmux pane
 metadata are optional. Store only the presence of a tmux session, not the
-socket path in its environment; a shell's parent PID is not a verified agent PID.
+socket path in its environment.
 Precise tab/split targeting still requires the separate signed Jump experiments.
 
 ## Reproduce

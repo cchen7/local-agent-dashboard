@@ -1,3 +1,4 @@
+import ADBridgeKit
 import ADCore
 import ADPrivacy
 import AppKit
@@ -22,11 +23,15 @@ import AppKit
         let info = app.bundleURL.flatMap(Bundle.init(url:))
         return .init(bundleID: bundleID, pid: app.processIdentifier, launched: launched,
                      build: info?.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
-                     version: info?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                     version: info?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+                     process: BridgeProcessIdentity.running(app.processIdentifier).map {
+                         .init(pid:$0.pid,startedAtMicros:$0.startedAtMicros)
+                     })
     }
 
     func activate(_ target: IslandJumpApp) async -> Bool {
-        guard let app = running(target.bundleID), app.processIdentifier == target.pid,
+        guard runningApp(bundleID:target.bundleID) == target,
+              let app = running(target.bundleID), app.processIdentifier == target.pid,
               app.launchDate == target.launched else { return false }
         func confirmFront() async -> Bool {
             for _ in 0..<24 {
@@ -55,6 +60,13 @@ import AppKit
     }
     func forget(_ session: SessionKey) { router.forget(session) }
     func forgetAll() { router.forgetAll() }
+
+    static func isFrontmost(_ terminal: IslandTerminalRecord) -> Bool {
+        guard let expected = terminal.process, let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier == terminal.bundleID,
+              let evidence = BridgeProcessIdentity.running(app.processIdentifier) else { return false }
+        return expected.startedAtMicros == evidence.startedAtMicros && expected.pid == evidence.pid
+    }
 
     /// Chooser and toast strings are presentation, never source selectors. Mask
     /// before limiting so a credential split at a display boundary stays masked.

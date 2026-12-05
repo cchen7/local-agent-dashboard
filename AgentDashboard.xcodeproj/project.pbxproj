@@ -249,6 +249,7 @@
 				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI",
 				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/BridgeInstaller.swift",
 				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/BridgeProtocol.swift",
+				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/BridgeProcessIdentity.swift",
 				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADHooksCLI/HookConfig.swift",
 				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/IslandSpool.swift",
 				"$(SRCROOT)/Packages/AgentDashKit/Sources/ADBridgeKit/SafeDirectory.swift",

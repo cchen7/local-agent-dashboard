@@ -74,11 +74,11 @@ func observeTracksOnlySeenTerminalRows() async throws {
         .event(.init(session:active,sequence:2,timestamp:3,kind:.assistant,text:"previous turn",dedupeKey:"a2")),
         .event(.init(session:active,sequence:3,timestamp:4,kind:.user,text:"current",dedupeKey:"a3"))])
     var updates = store.islandUpdates().makeAsyncIterator()
-    let initial = try #require(try await updates.next())
+    let initial = try #require(try await updates.next()).rows
     #expect(initial.map(\.id) == [active])
     #expect(initial.first?.prompt == "current")
     try store.write([.session(.init(key:active,sourceID:source,environment:"Local",lastEventAt:4,status:.completed))])
-    let end = try #require(try await updates.next())
+    let end = try #require(try await updates.next()).rows
     #expect(end.count == 1)
     #expect(end.first?.status == .completed)
     #expect(end.first?.lastReply == nil)
@@ -164,17 +164,17 @@ func confirmedBannerDoesNotReplayPreviousReplyWithSameSequence() async throws {
     try confirm(.running,"recentActivity")
     var updates = store.islandUpdates().makeAsyncIterator()
     let collected = try await updates.next()
-    let before = try #require(collected?.first)
+    let before = try #require(collected?.rows.first)
     let prompt = try #require(before.promptReference)
     #expect(prompt.key == "new-prompt")
     try store.write([.event(.init(session:id,sequence:8,timestamp:7000,kind:.toolResult,
                                  metadataJSON:#"{"success":true}"#,dedupeKey:"current-success"))])
     let pending = try await updates.next()
-    #expect(pending?.first?.statusConfirmed == false)
+    #expect(pending?.rows.first?.statusConfirmed == false)
     try confirm(.waiting,"waitingForReply")
     let completion = try await updates.next()
-    #expect(completion?.first?.turnEnded == true)
-    #expect(completion?.first?.lastReply == nil)
+    #expect(completion?.rows.first?.turnEnded == true)
+    #expect(completion?.rows.first?.lastReply == nil)
 
     try store.write([
         .event(.init(session:id,sequence:9,timestamp:7000,kind:.toolResult,text:"synthetic write failed",
@@ -184,7 +184,7 @@ func confirmedBannerDoesNotReplayPreviousReplyWithSameSequence() async throws {
     ])
     try confirm(.failed,"toolResultError")
     var failure: IndexedIslandSession?
-    while let row = try await updates.next()?.first {
+    while let row = try await updates.next()?.rows.first {
         if row.status == .failed && row.statusConfirmed { failure = row; break }
     }
     #expect(failure?.lastReply == "synthetic write failed")

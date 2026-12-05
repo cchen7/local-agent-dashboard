@@ -21,9 +21,10 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
     public let tty: String?
     public let terminalSessionID, iTermSessionID, tmuxPane: String?
     public let insideTmux: Bool?
+    public let process: BridgeProcessIdentity?
     enum CodingKeys: String, CodingKey {
         case bundleID = "bundle_id", cwd, tty, terminalSessionID = "terminal_session_id", iTermSessionID = "iterm_session_id",
-             tmuxPane = "tmux_pane", insideTmux = "inside_tmux"
+             tmuxPane = "tmux_pane", insideTmux = "inside_tmux", process
     }
     static let known: Set<String> = [
         "com.apple.Terminal","com.googlecode.iterm2","com.mitchellh.ghostty",
@@ -43,7 +44,7 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
               raw.dropFirst(8).utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) }) else { return nil }
         return raw
     }
-    static func capture(environment: [String:String], cwd: String?, tty: String?) -> Self? {
+    static func capture(environment: [String:String], cwd: String?, tty: String?, from parent: Int32?) -> Self? {
         let programs = ["Apple_Terminal":"com.apple.Terminal","iTerm.app":"com.googlecode.iterm2",
                         "ghostty":"com.mitchellh.ghostty","vscode":"com.microsoft.VSCode"]
         let explicit = environment["__CFBundleIdentifier"]
@@ -51,7 +52,8 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
         return .init(bundleID: bundle, cwd: cleanPath(cwd), tty: cleanTTY(tty),
                      terminalSessionID: cleanToken(environment["TERM_SESSION_ID"]),
                      iTermSessionID: cleanToken(environment["ITERM_SESSION_ID"]),
-                     tmuxPane: cleanPane(environment["TMUX_PANE"]), insideTmux: environment["TMUX"] != nil)
+                     tmuxPane: cleanPane(environment["TMUX_PANE"]), insideTmux: environment["TMUX"] != nil,
+                     process: parent.flatMap { BridgeProcessIdentity.ancestor(from:$0,bundleID:bundle) })
     }
     private static func cleanToken(_ s: String?) -> String? {
         guard let s, !s.isEmpty, s.utf8.count <= 128, SecretMasker.mask(s) == s,
@@ -66,18 +68,21 @@ public struct BridgeTerminal: Codable, Equatable, Sendable {
     }
     var valid: Bool { Self.known.contains(bundleID) && Self.cleanPath(cwd) == cwd && Self.cleanTTY(tty) == tty
         && Self.cleanToken(terminalSessionID) == terminalSessionID && Self.cleanToken(iTermSessionID) == iTermSessionID
-        && Self.cleanPane(tmuxPane) == tmuxPane }
+        && Self.cleanPane(tmuxPane) == tmuxPane && (process?.valid ?? true) }
 }
 public struct BridgeEvent: Identifiable, Codable, Equatable, Sendable {
     public let v: Int
     public let kind: String
     public let id: UUID
     public let agent: BridgeAgent
+    public let installationID: UUID
     public let event: BridgeEventKind
     public let sessionID: String
     public let timestamp: Date
     public let terminal: BridgeTerminal?
-    enum CodingKeys: String, CodingKey { case v,kind,id,agent,event,sessionID = "session_id",timestamp = "ts",terminal }
+    enum CodingKeys: String, CodingKey {
+        case v,kind,id,agent,event,sessionID = "session_id",timestamp = "ts",terminal,installationID = "installation_id"
+    }
     static func validID(_ s: String) -> Bool {
         !s.isEmpty && s.utf8.count <= 128 && s != "." && s != ".." && s.utf8.allSatisfy {
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45,46,95].contains($0)
@@ -96,13 +101,23 @@ public struct BridgeInstallRow: Codable, Sendable {
     public let agent: BridgeAgent
     public let state: BridgeInstallState
     public let configPath: String
-    package init(agent: BridgeAgent, state: BridgeInstallState, configPath: String) { self.agent = agent; self.state = state; self.configPath = configPath }
+    public let installationID: UUID?
+    package init(agent: BridgeAgent, state: BridgeInstallState, configPath: String, installationID: UUID? = nil) {
+        self.agent = agent; self.state = state; self.configPath = configPath; self.installationID = installationID
+    }
 }
 public struct BridgeInstallStatus: Codable, Sendable {
     public let v: Int
     public let updatedAt: Date
     public let agents: [BridgeInstallRow]
     package init(v: Int, updatedAt: Date, agents: [BridgeInstallRow]) { self.v = v; self.updatedAt = updatedAt; self.agents = agents }
+
+    public var installations: [BridgeAgent:UUID] {
+        Dictionary(uniqueKeysWithValues:agents.compactMap { row in
+            guard row.state == .installed, let id = row.installationID else { return nil }
+            return (row.agent,id)
+        })
+    }
 }
 package enum BridgeJSON {
     package static func encode<T: Encodable>(_ value: T) throws -> Data {
@@ -126,15 +141,17 @@ package enum BridgeJSON {
 /// Only observed lifecycle hooks are parsed. No tool arguments, prompts,
 /// transcript paths, free text or decisions are written to disk.
 public enum BridgeInput {
-    public static func event(agent: BridgeAgent, callback: String, input: Data,
-                             environment: [String:String], tty: String? = nil, now: Date = .now) throws -> BridgeEvent? {
+    public static func event(agent: BridgeAgent, installationID: UUID, callback: String, input: Data,
+                             environment: [String:String], tty: String? = nil, parent: Int32? = nil,
+                             now: Date = .now) throws -> BridgeEvent? {
         if agent == .claude, environment["GROK_SESSION_ID"] != nil || environment["GROK_HOOK_EVENT"] != nil { return nil }
         guard let index = agent.callbacks.firstIndex(of: callback) else { throw BridgeFailure.unsupported }
         guard input.count <= 256 * 1024, let p = try JSONSerialization.jsonObject(with: input) as? [String:Any],
               let sid = p[agent == .claude ? "session_id" : "sessionId"] as? String, BridgeEvent.validID(sid),
               agent != .claude || (p["hook_event_name"] as? String) == callback else { throw BridgeFailure.badConfiguration }
         let action: BridgeEventKind = [.sessionStart,.promptSubmit,.sessionEnd][index]
-        return .init(v: 1, kind: "event", id: UUID(), agent: agent, event: action, sessionID: sid,
-                     timestamp: now, terminal: action == .sessionStart ? .capture(environment: environment, cwd: p["cwd"] as? String, tty: tty) : nil)
+        return .init(v: 1, kind: "event", id: UUID(), agent: agent, installationID: installationID, event: action, sessionID: sid,
+                     timestamp: now, terminal: action == .sessionStart
+                        ? .capture(environment:environment,cwd:p["cwd"] as? String,tty:tty,from:parent) : nil)
     }
 }

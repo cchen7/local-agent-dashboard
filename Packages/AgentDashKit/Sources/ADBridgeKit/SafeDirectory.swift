@@ -40,6 +40,35 @@ package final class BridgeDirectory: @unchecked Sendable {
         return .init(device:Int64(f.st_dev), inode:UInt64(f.st_ino), born:Int64(f.st_birthtimespec.tv_sec),
                      nanos:Int64(f.st_birthtimespec.tv_nsec))
     }
+
+    /// Persistent inode; never unlink a lock file to release it. Retaining
+    /// its descriptor fences cooperating processes even if one is suspended.
+    package final class Lock: Sendable {
+        private let fd: Int32
+        private let name: String
+        fileprivate init(_ fd: Int32, _ name: String) { self.fd = fd; self.name = name }
+        deinit { close(fd) }
+
+        package func check(in directory: BridgeDirectory) throws {
+            var held = stat(), named = stat()
+            guard fstat(fd,&held) == 0,
+                  fstatat(directory.fd,name,&named,AT_SYMLINK_NOFOLLOW) == 0,
+                  held.st_dev == named.st_dev, held.st_ino == named.st_ino,
+                  held.st_mode & S_IFMT == S_IFREG, held.st_mode & 0o777 == 0o600,
+                  held.st_uid == getuid(), held.st_nlink == 1 else { throw BridgeFailure.changed }
+        }
+    }
+
+    package func lock(_ name: String) throws -> Lock {
+        try Self.name(name)
+        let file = openat(fd,name,O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK,0o600)
+        guard file >= 0 else { throw BridgeFailure.unsafeFile }
+        let held = Lock(file,name)
+        try held.check(in:self)
+        guard flock(file,LOCK_EX | LOCK_NB) == 0 else { throw BridgeFailure.changed }
+        try held.check(in:self)
+        return held
+    }
     package func touchHeartbeat(_ name: String, expected: File) throws {
         let f = openat(fd, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0)
         guard f >= 0 else { throw BridgeFailure.changed }

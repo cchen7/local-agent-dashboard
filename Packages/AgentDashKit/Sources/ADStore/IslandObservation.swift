@@ -52,19 +52,43 @@ public struct IndexedIslandSession: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct IslandIndexSnapshot: Equatable, Sendable {
+    public let rows: [IndexedIslandSession]
+    /// Permission verdict for the connected keys in this database snapshot.
+    /// A withheld key does not expose a path, title, or reason.
+    public let eligibleConnections: Set<SessionKey>
+    public let withheldConnections: Set<SessionKey>
+
+    package init(rows: [IndexedIslandSession], eligibleConnections: Set<SessionKey>, withheldConnections: Set<SessionKey> = []) {
+        self.rows = rows
+        self.eligibleConnections = eligibleConnections
+        self.withheldConnections = withheldConnections
+    }
+}
+
 public extension AgentStore {
     /// Running and waiting rows match the menu's source/archive filters, without its six-row
     /// preview limit. Terminal rows only track transitions after subscription; historical
     /// completions must not wake the island at launch. No raw source files or usage ledger.
-    func islandUpdates(including connected: Set<SessionKey> = []) -> some AsyncSequence<[IndexedIslandSession], any Error> & Sendable {
+    func islandUpdates(including connected: Set<SessionKey> = []) -> some AsyncSequence<IslandIndexSnapshot, any Error> & Sendable {
         // Retain IDs, never past content. When a live row disappears, inspect its actual
         // terminal state in the same snapshot even if its last event is hours old. A
         // bounded tail keeps a hovered banner responsive to exclusions and deletion.
         let tracked = Mutex<[Int64]>([])
         let connectionData = (try? JSONEncoder().encode(Array(connected))) ?? Data("[]".utf8)
         let attached = String(decoding: connectionData, as: UTF8.self)
+        let digests = Dictionary(grouping:connected,by:ArchiveRetentionStore.digest)
+        let checks = Array(digests.keys).sorted { $0.lexicographicallyPrecedes($1) }
         return ValueObservation.tracking { db in
             let previous = tracked.withLock { $0.map(String.init).joined(separator:",") }
+            var withheld = Set<SessionKey>()
+            for offset in stride(from:0,to:checks.count,by:256) {
+                let batch = checks[offset..<min(offset+256,checks.count)]
+                let marks = Array(repeating:"?",count:batch.count).joined(separator:",")
+                let denied = try Data.fetchAll(db,sql:"SELECT digest FROM session_exclusion_keys WHERE digest IN (\(marks))",
+                                               arguments:StatementArguments(batch))
+                for digest in denied { withheld.formUnion(digests[digest] ?? []) }
+            }
             let result = try Row.fetchAll(db, sql: """
                 SELECT s.id,s.agent,s.native_id,s.status,s.status_reason,s.status_dirty,s.display_title AS title,
                        coalesce(p.display_name,s.cwd) AS project,s.started_at,s.last_event_at,
@@ -99,7 +123,8 @@ public extension AgentStore {
             let live = result.filter { ["running","waiting"].contains($0["status"] as String) }
             let terminal = result.filter { ["failed","completed"].contains($0["status"] as String) }
             tracked.withLock { $0 = live.map { $0["id"] } + terminal.prefix(10).map { $0["id"] } }
-            return result.compactMap(IndexedIslandSession.init)
+            return IslandIndexSnapshot(rows:result.compactMap(IndexedIslandSession.init),
+                                       eligibleConnections:connected.subtracting(withheld),withheldConnections:withheld)
         }.removeDuplicates().values(in: databasePool, bufferingPolicy: .bufferingNewest(1))
     }
 }
