@@ -19,9 +19,12 @@ def run():
     parser.add_argument("--id", required=True, type=uuid.UUID)
     parser.add_argument("--session", default="qa-island-unindexed")
     parser.add_argument("--terminal", choices=["Terminal", "Ghostty"])
+    parser.add_argument("--precise-jump-fixture", action="store_true", help="use only the SyntheticQA mock driver stamp")
     opts = parser.parse_args()
     if not re.fullmatch(r"qa-[a-z0-9-]{1,64}", opts.session):
         parser.error("use a synthetic qa- session ID")
+    if opts.precise_jump_fixture and opts.terminal != "Ghostty":
+        parser.error("the precise fixture requires --terminal Ghostty")
     installation = str(opts.id).upper()
     leaf = "AgentDashboard-IslandQA-" + installation
     with ExitStack() as cleanup:
@@ -62,6 +65,8 @@ def run():
         if opts.terminal and opts.action in ("prepare","start"):
             event["terminal"] = {"bundle_id":{"Terminal":"com.apple.Terminal","Ghostty":"com.mitchellh.ghostty"}[opts.terminal],
                                  "cwd":"/example/island-demo","tty":"/dev/ttys990"}
+            if opts.precise_jump_fixture:
+                event["terminal"]["process"] = {"pid":4242,"startedAtMicros":1234567}
         journal_name = "claude-" + installation + "-" + base64.b32encode(opts.session.encode()).decode().rstrip("=").lower()
         try:
             os.mkdir(journal_name,mode=0o700,dir_fd=sessions)

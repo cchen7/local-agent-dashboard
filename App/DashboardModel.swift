@@ -56,6 +56,7 @@ final class DashboardModel {
     private(set) var islandPreferences: IslandPreferences
     let islandIntegration: IslandIntegration
     let islandSounds: IslandSoundPacks
+    let islandJump = IslandJumpService.forBuild()
     @ObservationIgnored var islandPreferencesChanged: (() -> Void)?
     @ObservationIgnored var openIslandDashboard: (() -> Void)?
     @ObservationIgnored var openIslandSettings: (() -> Void)?
