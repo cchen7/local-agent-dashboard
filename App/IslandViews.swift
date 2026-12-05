@@ -232,6 +232,7 @@ struct IslandSurface: View {
     let planPreview: IslandPlan?
     let approvalPreview: IslandApprovalDetails?
     let approvalQueue: IslandApprovalQueue?
+    let pendingQualificationCount: Int
     let qualificationPresentation: IslandQualificationPresentation?
     @State private var filter = IslandFilter.all
     @State private var resume: String?
@@ -256,17 +257,29 @@ struct IslandSurface: View {
             VStack(spacing:0) {
                 if open, let questionDraft {
                     #if AGENTDASH_SYNTHETIC_ONLY
-                    ears().foregroundStyle(.white).frame(height:top)
                     let question = qualificationPresentation.flatMap { $0.request.isQuestionFixture ? $0 : nil }
+                    let available = geometry.size.height-top
+                    let waiting = approvalQueue?.waitingCount ?? 0
+                    let showsWaiting = controller.questionEditor != screenID
+                        && IslandQuestionPreview.fitsWaiting(height:available,count:waiting)
+                    ears(foldedQueue:waiting > 0 && !showsWaiting ? waiting : nil).foregroundStyle(.white).frame(height:top)
                     IslandQuestionPreview(controller:controller,screen:screenID,draft:questionDraft,
-                                          available:geometry.size.height-top,presentation:question)
+                                          available:available,presentation:question,queue:approvalQueue,showsWaiting:showsWaiting)
                         .id(question?.epoch)
                     #endif
                 } else if open, let planPreview {
-                    ears().foregroundStyle(.white).frame(height:top)
                     let planRequest = qualificationPresentation.flatMap { $0.request.isPlanFixture ? $0 : nil }
-                    IslandPlanPreview(plan:planPreview,available:geometry.size.height-top,controller:controller,
-                                      presentation:planRequest)
+                    let available = geometry.size.height-top
+                    let waiting = approvalQueue?.waitingCount ?? 0
+                    #if AGENTDASH_SYNTHETIC_ONLY
+                    let editingFeedback = planRequest.map { controller.isEditingPlanFeedback($0) } ?? false
+                    #else
+                    let editingFeedback = false
+                    #endif
+                    let showsWaiting = !editingFeedback && IslandPlanPreview.fitsWaiting(height:available,count:waiting)
+                    ears(foldedQueue:waiting > 0 && !showsWaiting ? waiting : nil).foregroundStyle(.white).frame(height:top)
+                    IslandPlanPreview(plan:planPreview,available:available,controller:controller,
+                                      presentation:planRequest,queue:approvalQueue,showsWaiting:showsWaiting)
                         .id(planRequest?.epoch)
                 } else if open, let approvalPreview {
                     let available = geometry.size.height-top
@@ -414,7 +427,10 @@ struct IslandSurface: View {
         let compactEars = preferences.compactEars && !open && !banner
         return HStack(spacing:0) {
             HStack(spacing:4) {
-                if monitor.mode == .working && !open {
+                if !open && pendingQualificationCount > 0 {
+                    Image(systemName:"exclamationmark.circle.fill").font(.caption2).foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                } else if monitor.mode == .working && !open {
                     IslandSpinner().frame(width:9,height:9).accessibilityHidden(true)
                 } else {
                     Image(systemName: monitor.mode == .failed ? "exclamationmark.circle.fill" : monitor.mode == .done ? "checkmark.circle.fill" : "square.grid.2x2.fill")
@@ -435,6 +451,11 @@ struct IslandSurface: View {
                 } else if open {
                     if let v = fiveHours { Text(verbatim:"Codex 5h " + (v.usedPercent/100).formatted(.percent.precision(.fractionLength(0)))) }
                     else { Text(controller.model.islandIntegration.state == .connected ? "Connected" : "Observe").foregroundStyle(.secondary) }
+                } else if pendingQualificationCount > 0 {
+                    Text(verbatim:pendingQualificationCount.formatted()).lineLimit(1).minimumScaleFactor(0.65)
+                        .accessibilityLabel("Pending requests")
+                        .accessibilityValue(Text(verbatim:pendingQualificationCount.formatted()))
+                        .accessibilityIdentifier("island.approval.queue.collapsedCount")
                 } else {
                     switch compactEars ? .count : preferences.readout {
                     case .count: Text(verbatim:monitor.live.count.formatted()).lineLimit(1).minimumScaleFactor(0.65)
@@ -582,11 +603,57 @@ struct IslandSurface: View {
     }
 }
 
+private enum IslandQueueLayout {
+    static let rowHeight: CGFloat = 24
+
+    static func fits(count: Int, room: CGFloat) -> Bool {
+        count > 0 && room >= CGFloat(1+min(count,3))*rowHeight
+    }
+}
+
+private struct IslandQueuePosition: View {
+    let total: Int
+
+    var body: some View {
+        Text("1 of \(total)").monospacedDigit().foregroundStyle(.secondary)
+            .lineLimit(1).fixedSize(horizontal:true,vertical:false)
+            .accessibilityIdentifier("island.approval.queue.count")
+    }
+}
+
+private struct IslandQueueLabel: View {
+    let summary: IslandApprovalQueue.Summary
+
+    var body: some View {
+        HStack(spacing:8) {
+            Text(summary.agent.title).foregroundStyle(summary.agent.sessionColor)
+            if let project = summary.project { Text(verbatim:project).foregroundStyle(.secondary) }
+            if let tool = summary.tool { Text(verbatim:tool).monospaced() }
+        }.font(.caption2).lineLimit(1).truncationMode(.middle).accessibilityElement(children:.combine)
+    }
+}
+
+private struct IslandQueueWaitingRows: View {
+    let queue: IslandApprovalQueue
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:0) {
+            Text("Waiting requests").font(.caption.weight(.semibold)).frame(height:IslandQueueLayout.rowHeight)
+            ForEach(queue.waiting) { item in
+                IslandQueueLabel(summary:item).frame(height:IslandQueueLayout.rowHeight)
+                    .accessibilityIdentifier("island.approval.queue.waiting")
+            }
+        }.accessibilityElement(children:.contain).accessibilityIdentifier("island.approval.queue.rows")
+    }
+}
+
 struct IslandPlanPreview: View {
     let plan: IslandPlan
     let available: CGFloat
     let controller: IslandPanelController
     let presentation: IslandQualificationPresentation?
+    let queue: IslandApprovalQueue?
+    let showsWaiting: Bool
 
     #if AGENTDASH_SYNTHETIC_ONLY
     @State private var feedback = ""
@@ -596,17 +663,23 @@ struct IslandPlanPreview: View {
         height-IslandMonitorLayout.filters-IslandMonitorLayout.footer*(hasActions ? 2 : 1) >= 120
     }
 
+    static func fitsWaiting(height: CGFloat, count: Int) -> Bool {
+        IslandQueueLayout.fits(count:count,room:height-IslandMonitorLayout.filters-2*IslandMonitorLayout.footer-120)
+    }
+
     private var showsPlan: Bool {
         !plan.blocks.isEmpty && Self.fitsPlan(height:available,hasActions:presentation != nil)
     }
 
     var body: some View {
         VStack(spacing:0) {
-            Text(presentation == nil ? LocalizedStringKey("Plan preview") : "Test plan")
-                .font(.caption.weight(.semibold))
-                .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+            HStack {
+                Text(presentation == nil ? LocalizedStringKey("Plan preview") : "Test plan")
+                    .accessibilityIdentifier("island.plan.heading")
+                Spacer(minLength:6)
+                if let queue { IslandQueuePosition(total:queue.waitingCount+1) }
+            }.font(.caption.weight(.semibold)).padding(.horizontal,14)
                 .frame(height:IslandMonitorLayout.filters)
-                .accessibilityIdentifier("island.plan.heading")
             planContent
             if let presentation {
                 #if AGENTDASH_SYNTHETIC_ONLY
@@ -648,6 +721,7 @@ struct IslandPlanPreview: View {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:9) {
                     ForEach(plan.blocks.indices,id:\.self) { i in block(plan.blocks[i]) }
+                    if let queue, showsWaiting { IslandQueueWaitingRows(queue:queue) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
             }.accessibilityIdentifier("island.plan.body")
         } else {
@@ -757,7 +831,6 @@ private struct IslandApprovalPreview: View {
     let qualification: ApprovalQualification?
     let close, openDashboard: () -> Void
     private static let rowHeight: CGFloat = 20
-    private static let queueRowHeight: CGFloat = 24
 
     struct Layout {
         let headerHeight: CGFloat
@@ -776,8 +849,7 @@ private struct IslandApprovalPreview: View {
             }
             showsBody = details != .unavailable && bodyHeight >= minimumDetail
             let waitingCount = queue?.waitingCount ?? 0
-            let queueRoom = CGFloat(1+min(waitingCount,3))*IslandApprovalPreview.queueRowHeight
-            showsQueue = waitingCount > 0 && bodyHeight >= minimumDetail+queueRoom
+            showsQueue = IslandQueueLayout.fits(count:waitingCount,room:bodyHeight-minimumDetail)
             foldedCount = waitingCount > 0 && !showsQueue ? waitingCount : nil
         }
     }
@@ -797,14 +869,11 @@ private struct IslandApprovalPreview: View {
                         .accessibilityIdentifier("island.approval.heading")
                     Spacer(minLength:6)
                     if let queue {
-                        Text("1 of \(queue.waitingCount+1)").monospacedDigit().foregroundStyle(.secondary)
-                            .lineLimit(1).fixedSize(horizontal:true,vertical:false)
-                            .accessibilityIdentifier("island.approval.queue.count")
+                        IslandQueuePosition(total:queue.waitingCount+1)
+                    } else if let qualification {
+                        IslandQueuePosition(total:qualification.total)
                     }
                     if let qualification {
-                        Text("1 of \(qualification.total)").monospacedDigit().foregroundStyle(.secondary)
-                            .lineLimit(1).fixedSize(horizontal:true,vertical:false)
-                            .accessibilityIdentifier("island.approval.queue.count")
                         TimelineView(.periodic(from:.now,by:1)) { context in
                             Text("\(max(0,Int(ceil(qualification.request.expires.timeIntervalSince(context.date))))) s")
                                 .monospacedDigit().foregroundStyle(.secondary)
@@ -812,7 +881,7 @@ private struct IslandApprovalPreview: View {
                     }
                 }.font(.caption.weight(.semibold))
                 if let queue {
-                    requestLabel(queue.oldest.summary)
+                    IslandQueueLabel(summary:queue.oldest.summary)
                         .accessibilityIdentifier("island.approval.queue.current")
                 }
             }.padding(.horizontal,14).frame(height:layout.headerHeight)
@@ -820,17 +889,7 @@ private struct IslandApprovalPreview: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:8) {
                         if layout.showsBody { detailsView } else { summary.frame(height:24) }
-                        if let queue, layout.showsQueue {
-                            LazyVStack(alignment:.leading,spacing:0) {
-                                Text("Waiting requests").font(.caption.weight(.semibold))
-                                    .frame(height:Self.queueRowHeight)
-                                ForEach(queue.waiting) { request in
-                                    requestLabel(request).frame(height:Self.queueRowHeight)
-                                        .accessibilityIdentifier("island.approval.queue.waiting")
-                                }
-                            }.accessibilityElement(children:.contain)
-                                .accessibilityIdentifier("island.approval.queue.rows")
-                        }
+                        if let queue, layout.showsQueue { IslandQueueWaitingRows(queue:queue) }
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
                 }.accessibilityIdentifier("island.approval.body")
             } else {
@@ -870,14 +929,6 @@ private struct IslandApprovalPreview: View {
             .font(.caption).lineLimit(1).foregroundStyle(.secondary)
             .frame(maxWidth:.infinity)
             .accessibilityIdentifier("island.approval.summary")
-    }
-
-    private func requestLabel(_ summary: IslandApprovalQueue.Summary) -> some View {
-        HStack(spacing:8) {
-            Text(summary.agent.title).foregroundStyle(summary.agent.sessionColor)
-            if let project = summary.project { Text(verbatim:project).foregroundStyle(.secondary) }
-            if let tool = summary.tool { Text(verbatim:tool).monospaced() }
-        }.font(.caption2).lineLimit(1).truncationMode(.middle).accessibilityElement(children:.combine)
     }
 
     @ViewBuilder private var detailsView: some View {
@@ -928,12 +979,18 @@ struct IslandQuestionPreview: View {
     let draft: IslandQuestionDraft
     let available: CGFloat
     let presentation: IslandQualificationPresentation?
+    let queue: IslandApprovalQueue?
+    let showsWaiting: Bool
     @State private var other = ""
     private static let header: CGFloat = 56
     private static let row: CGFloat = 44
 
     static func fitsChoices(height: CGFloat) -> Bool {
         height >= header+IslandMonitorLayout.footer+2*row+IslandMonitorLayout.rowSpacing
+    }
+
+    static func fitsWaiting(height: CGFloat, count: Int) -> Bool {
+        IslandQueueLayout.fits(count:count,room:height-header-IslandMonitorLayout.footer-2*row-IslandMonitorLayout.rowSpacing)
     }
 
     private var editing: Bool { controller.questionEditor == screen }
@@ -955,6 +1012,7 @@ struct IslandQuestionPreview: View {
                     Text(presentation == nil ? LocalizedStringKey("Question preview") : "Test question")
                         .accessibilityIdentifier("island.question.heading")
                     Spacer(minLength:6)
+                    if let queue { IslandQueuePosition(total:queue.waitingCount+1) }
                     Text("\(draft.step+1) of \(draft.questions.count)").monospacedDigit()
                         .accessibilityIdentifier("island.question.step")
                 }.font(.caption.weight(.semibold))
@@ -999,6 +1057,7 @@ struct IslandQuestionPreview: View {
                                     .accessibilityIdentifier("island.question.other.remove")
                             }
                         }.font(.caption).padding(.vertical,4)
+                        if let queue, showsWaiting { IslandQueueWaitingRows(queue:queue) }
                     }.padding(.horizontal,14)
                 }.accessibilityIdentifier("island.question.body")
                     .id(draft.step)
@@ -1052,6 +1111,7 @@ struct IslandQuestionPreview: View {
                         Text(verbatim:(labels + [answer.other].compactMap { $0 }).joined(separator:", "))
                     }
                 }
+                if let queue, showsWaiting { IslandQueueWaitingRows(queue:queue) }
                 if !IslandPermissionQualification.canSend(draft) {
                     Text("Only the fixed test answer can be sent.").foregroundStyle(.secondary)
                 }

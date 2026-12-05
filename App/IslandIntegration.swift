@@ -33,6 +33,7 @@ import Observation
     private let preference: String?
     #if AGENTDASH_SYNTHETIC_ONLY
     private(set) var qualificationApprovals: [IslandPermissionQualification.Request] = []
+    private(set) var qualificationQueue: IslandApprovalQueue?
     private(set) var qualificationInFlight: UUID?
     @ObservationIgnored private var qualificationChannel: AsyncStream<IslandPermissionQualification.Intent>.Continuation?
     private static let qualifyPermission =
@@ -142,7 +143,7 @@ import Observation
     private func clear(_ next: State) {
         state = next; connectedFolder = nil; connections = .init(); statuses = [:]; registrations = [:]
         #if AGENTDASH_SYNTHETIC_ONLY
-        qualificationApprovals = []; qualificationInFlight = nil
+        qualificationApprovals = []; qualificationQueue = nil; qualificationInFlight = nil
         #endif
         lastEvent = nil; installerReport = nil; rejected = 0; unknownVersion = 0; changed?()
     }
@@ -176,9 +177,13 @@ import Observation
             })
             self.rejected = update.rejected; self.unknownVersion = update.unknownVersion
             #if AGENTDASH_SYNTHETIC_ONLY
-            self.qualificationApprovals = update.qualificationApprovals.sorted {
+            let approvals = update.qualificationApprovals.sorted {
                 if $0.issued != $1.issued { return $0.issued < $1.issued }
                 return $0.id.uuidString < $1.id.uuidString
+            }
+            if self.qualificationApprovals != approvals {
+                self.qualificationApprovals = approvals
+                self.qualificationQueue = IslandPermissionQualification.queue(for:approvals)
             }
             if let id = self.qualificationInFlight, !self.qualificationApprovals.contains(where:{$0.id == id}) {
                 self.qualificationInFlight = nil

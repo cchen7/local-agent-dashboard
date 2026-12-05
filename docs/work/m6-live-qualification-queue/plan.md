@@ -18,3 +18,11 @@ Independently verify idle pending rediscovery, and do not infer production
 readiness. Use the fixed disposable fixtures only. Do not alter ordinary
 App registration, the SDK/network or permissions. Merge only the independently
 reviewed exact head after the documented checks and signed runtime test.
+
+## Test design
+
+Use the existing synthetic Connected lifecycle records for Monitor activity,
+and independently pinned CLI `PermissionRequest` callbacks for the waiting
+side. Compare the displayed order to the live request IDs and keep pending
+clients unanswered across collapse, individual actions and scope release.
+The idle test has no Monitor events and constrains just the test viewport.

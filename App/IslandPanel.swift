@@ -429,6 +429,16 @@ struct IslandQualificationPresentation: Equatable {
     static func number(_ screen: NSScreen) -> UInt32 {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
     }
+    private var liveQualificationQueue: IslandApprovalQueue? {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        guard let queue = model.islandIntegration.qualificationQueue,
+              queue.oldest.summary.id == approvalSource?.id else { return nil }
+        return queue
+        #else
+        return nil
+        #endif
+    }
+
     private func render() {
         let active = model.islandPreferences.enabled ? screens : []
         let ids = Set(active.map(Self.number))
@@ -440,10 +450,11 @@ struct IslandQualificationPresentation: Equatable {
         if qualificationPresentation?.screen != expanded { qualificationPresentation = nil }
         #endif
         if let intent = jumpIntent, !isCurrent(intent) { cancelJump() }
-        for id in Array(panels.keys) where !ids.contains(id) || (monitor.mode == .idle && expanded != id && receiptScreen != id) {
+        let hasActivity = monitor.mode != .idle || liveQualificationQueue != nil
+        for id in Array(panels.keys) where !ids.contains(id) || (!hasActivity && expanded != id && receiptScreen != id) {
             removePanel(id)
         }
-        for screen in active where monitor.mode != .idle || expanded == Self.number(screen) || receiptScreen == Self.number(screen) {
+        for screen in active where hasActivity || expanded == Self.number(screen) || receiptScreen == Self.number(screen) {
             position(screen)
         }
         outsideClicks.observe(expanded.flatMap { panels[$0] }) { [weak self] in self?.close() }
@@ -491,7 +502,8 @@ struct IslandQualificationPresentation: Equatable {
         let ear: CGFloat = model.islandPreferences.compactEars ? 36 : 112
         let top = max(24,screen.safeAreaInsets.top)
         let receipt = !open && jumpConfirmation?.screen == id ? jumpConfirmation?.value : nil
-        let banner = monitor.banner != nil && !open && receipt == nil
+        let liveQueue = liveQualificationQueue
+        let banner = monitor.banner != nil && !open && receipt == nil && liveQueue == nil
         let qaLimit: CGSize?
         let planPreview: IslandPlan?
         let approvalPreview: IslandApprovalDetails?
@@ -507,11 +519,9 @@ struct IslandQualificationPresentation: Equatable {
             planPreview = nil
         }
         let showApproval = open && planPreview == nil && !showsQuestion
-        approvalQueue = showApproval && approval == nil ? Self.qaApprovalQueue : nil
+        approvalQueue = open ? liveQueue ?? (showApproval && approval == nil ? Self.qaApprovalQueue : nil) : nil
         if showApproval && approval?.isWriteFixture == true {
-            // This qualification protocol accepts exactly the fixture Write.
-            // Do not infer this description for a live or arbitrary tool.
-            approvalPreview = .command("Write synthetic-exp-marker.txt",directory:"Disposable test workspace")
+            approvalPreview = liveQueue?.oldest.details ?? .unavailable
         } else {
             approvalPreview = showApproval ? (approvalQueue?.oldest.details ?? Self.qaApproval) : nil
         }
@@ -552,7 +562,8 @@ struct IslandQualificationPresentation: Equatable {
         let surface = IslandSurface(controller:self,screenID:id,gap:gap,top:top,
                                     compact:compact,open:open,banner:banner,confirmation:receipt,
                                     planPreview:planPreview,approvalPreview:approvalPreview,
-                                    approvalQueue:approvalQueue,qualificationPresentation:qualification)
+                                    approvalQueue:approvalQueue,pendingQualificationCount:liveQueue.map { $0.waitingCount + 1 } ?? 0,
+                                    qualificationPresentation:qualification)
         let panel: OverlayPanel
         var replacedHoveredPanel = false
         if let old = panels[id], old.collectionBehavior == behavior {
@@ -977,7 +988,8 @@ struct IslandQualificationPresentation: Equatable {
             if let deadline = expiryAt {
                 remaining = max(.zero, ContinuousClock.now.duration(to:deadline)); expiryAt = nil; expiry?.cancel()
             }
-            guard model.islandPreferences.hover, expanded != id, monitor.banner == nil else { return }
+            guard model.islandPreferences.hover, expanded != id,
+                  monitor.banner == nil || liveQualificationQueue != nil else { return }
         } else {
             if monitor.banner != nil { scheduleExpiry() }
             guard expanded == id else { return }

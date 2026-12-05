@@ -902,6 +902,23 @@
         }
       }
     },
+    "Pending requests": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending requests"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待答请求"
+          }
+        }
+      }
+    },
     "Waiting requests": {
       "extractionState": "manual",
       "localizations": {
