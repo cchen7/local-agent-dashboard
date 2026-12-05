@@ -183,11 +183,17 @@ per event.
 | Original method repeated | 9.29 / 24.27 ms | 0 of 384 | 10.02 / 11.27 ms |
 
 All 1,728 valid calls exited silently and produced exactly their expected
-private records. Malformed, oversized, unregistered, wrong-registration
-and Grok-inherited inputs wrote no records. A valid payload with stdin
-held open returned silently without a record; the parent's measured wait
-was under 48 ms in all three runs. Each run restored the synthetic
-configuration on uninstall.
+private records. The timing runs' malformed and other negative samples
+produced no records. A valid payload with stdin held open returned silently
+without a record; the parent's measured wait was under 48 ms in all three
+runs. Each run restored the synthetic configuration on uninstall.
+
+Separate paired controls on the same package produced seven private records
+from seven accepted variants and none from the seven rejected variants.
+They covered the wrong registration ID, each Grok environment marker, an
+unsupported callback name, valid JSON at 256 KiB versus one byte over,
+stdin with and without EOF, and malformed JSON. Both members of each pair
+were silent.
 
 The original sequential run exceeded 50 ms at 67.61 ms and 157.09 ms.
 Neither overrun recurred. The instrumented repeat measured 5.79 ms p95
