@@ -387,9 +387,8 @@ struct IslandPreferences: Codable, Equatable {
     func openCard(_ card: IslandCard, on screen: UInt32, dashboardOnly: Bool) {
         guard expanded == screen else { return }
         cancelJump()
-        guard expanded == screen,
-              let current = monitor.live.first(where:{ $0.id == card.id }) ?? (monitor.banner?.id == card.id ? monitor.banner : nil)
-        else { return }
+        guard expanded == screen else { render(); return }
+        guard let current = monitor.live.first(where:{ $0.id == card.id }) ?? (monitor.banner?.id == card.id ? monitor.banner : nil) else { return }
         jumpUnavailable = false
         let bridge = model.islandIntegration
         let terminal = bridge.state == .connected && bridge.enabledAgents.contains(current.id.agent)
