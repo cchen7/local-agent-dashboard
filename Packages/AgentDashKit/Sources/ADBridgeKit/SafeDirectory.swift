@@ -214,7 +214,7 @@ package final class BridgeDirectory: @unchecked Sendable {
             }
         }
         guard fchmod(file, mode) == 0 else { throw BridgeFailure.io }
-        if let retention { RespondRetention.mark(retention,in:self,name:name,fd:file,data:data) }
+        if let retention { try RespondRetention.mark(retention,in:self,name:name,fd:file,data:data) }
         if let existing {
             guard let current = try read(name, limit: max(data.count, existing.data.count), privateMode: false),
                   current.inode == existing.inode, current.mode == existing.mode, current.data == existing.data else { throw BridgeFailure.changed }

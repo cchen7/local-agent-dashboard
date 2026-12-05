@@ -22,6 +22,19 @@ private final class RetentionFixture {
         try root.child(area.rawValue,create:true,privateMode:true)
     }
 
+    func request(_ id: UUID, version: Int = 4) throws -> Data {
+        try BridgeJSON.encode(BridgePermissionRequest(v:version,id:id,heartbeatOwner:UUID(),sessionID:"fixture",
+                              issued:.now,expires:Date.now.addingTimeInterval(60),
+                              writePreview:.init(target:"/private/tmp/synthetic.txt",directory:nil,contents:"fixture")))
+    }
+
+    func settings() throws -> Data {
+        let command = "exec '/QA.app/Contents/Helpers/adb-hook' '--respond-write' '\(path.path)' '\(UUID())'"
+        return try JSONSerialization.data(withJSONObject:["hooks":["PermissionRequest":[["matcher":"Write",
+            "hooks":[["type":"command","command":command,"timeout":RespondWriteLaunch.hookSeconds]]
+        ]]]])
+    }
+
     func prune(hours: TimeInterval = 25, ticks: UInt64 = 90_000_000_000_000,
                boot: UUID? = nil) -> Int {
         retention.prune(in:root,now:Date.now.addingTimeInterval(hours * 3600),
@@ -33,17 +46,28 @@ private final class RetentionFixture {
 func respondRetentionKeepsEditsAndUnknownFiles() throws {
     let f = try RetentionFixture()
     let requests = try f.directory(.requests), responses = try f.directory(.responses), invocations = try f.directory(.invocations)
-    let id = UUID().uuidString + ".json", edited = UUID().uuidString + ".json"
+    let requestID = UUID(), editedID = UUID(), unknownVersion = UUID(), replyID = UUID(), permitID = UUID()
+    let id = requestID.uuidString + ".json", edited = editedID.uuidString + ".json", newer = unknownVersion.uuidString + ".json"
     let untagged = UUID().uuidString + ".json", copied = UUID().uuidString + ".json"
-    let external = UUID().uuidString + ".json", alias = UUID().uuidString + ".json", linked = UUID().uuidString + ".json"
-    let stamp = UUID().uuidString, data = Data("owned bytes".utf8)
+    let external = UUID(), alias = UUID().uuidString + ".json", linked = UUID().uuidString + ".json"
+    let externalName = external.uuidString + ".json"
+    let data = try f.request(requestID), editedData = try f.request(editedID)
+    let reply = try JSONSerialization.data(withJSONObject:[
+        "v":4,"requestID":replyID.uuidString,"heartbeatOwner":UUID().uuidString,"action":"release"
+    ])
+    let permit = try JSONSerialization.data(withJSONObject:[
+        "v":1,"id":permitID.uuidString,"cliVersion":RespondClientIdentity.claudeVersion,
+        "launcher":["pid":2,"startedAtMicros":1],"session":UUID().uuidString,
+        "readerOwner":UUID().uuidString,"issued":100,"expires":200
+    ])
     try requests.put(data,name:id,retention:.init(.requests))
-    try responses.put(data,name:UUID().uuidString + ".json",retention:.init(.responses))
-    try invocations.put(data,name:stamp + ".json",retention:.init(.invocations))
-    try invocations.put(data,name:stamp + ".settings.json",retention:.init(.invocations))
-    try requests.put(data,name:edited,retention:.init(.requests))
-    try requests.put(data,name:untagged)
-    try requests.put(data,name:external,retention:.init(.requests))
+    try responses.put(reply,name:replyID.uuidString + ".json",retention:.init(.responses))
+    try invocations.put(permit,name:permitID.uuidString + ".json",retention:.init(.invocations))
+    try invocations.put(f.settings(),name:UUID().uuidString + ".settings.json",retention:.init(.invocations))
+    try requests.put(editedData,name:edited,retention:.init(.requests))
+    try requests.put(f.request(UUID()),name:untagged)
+    try requests.put(f.request(unknownVersion,version:5),name:newer,retention:.init(.requests))
+    try requests.put(f.request(external),name:externalName,retention:.init(.requests))
     let folder = f.path.appendingPathComponent("requests")
     let handle = try FileHandle(forWritingTo:folder.appendingPathComponent(edited))
     try handle.write(contentsOf:Data("EDIT".utf8))
@@ -51,15 +75,15 @@ func respondRetentionKeepsEditsAndUnknownFiles() throws {
     // copyfile can copy the stamp but creates a new inode and name.
     try FileManager.default.copyItem(at:folder.appendingPathComponent(id),to:folder.appendingPathComponent(copied))
     try FileManager.default.createSymbolicLink(at:folder.appendingPathComponent(alias),withDestinationURL:folder.appendingPathComponent(untagged))
-    try FileManager.default.linkItem(at:folder.appendingPathComponent(external),to:folder.appendingPathComponent(linked))
+    try FileManager.default.linkItem(at:folder.appendingPathComponent(externalName),to:folder.appendingPathComponent(linked))
 
     #expect(f.prune(hours:23) == 0)
     #expect(f.prune(ticks:1_000_000_000) == 0) // Wall time jumped; elapsed boot time did not.
     #expect(f.prune(boot:UUID()) == 4) // Files from a previous boot still need 24 hours on disk.
     #expect(try responses.names().isEmpty)
     #expect(try invocations.names().isEmpty)
-    #expect(Set(try requests.names()) == [edited,untagged,copied,external,alias,linked])
-    #expect(try requests.read(edited)?.data == Data("EDITd bytes".utf8))
+    #expect(Set(try requests.names()) == [edited,untagged,copied,externalName,alias,linked,newer])
+    #expect(try requests.read(edited)?.data == Data("EDIT".utf8) + editedData.dropFirst(4))
 }
 
 @Test("SEC-7: a live launcher keeps its generated settings even after the retention cutoff")
@@ -69,8 +93,8 @@ func respondRetentionPreservesLiveLaunch() throws {
     let running = try #require(BridgeProcessIdentity.running(getpid()))
     let reusedPID = BridgeProcessIdentity(pid:running.pid,startedAtMicros:running.startedAtMicros - 1)
     let liveSettings = token + ".settings.json", staleSettings = UUID().uuidString + ".settings.json"
-    try dir.put(Data([1]),name:liveSettings,retention:.init(.invocations,launcher:running))
-    try dir.put(Data([2]),name:staleSettings,retention:.init(.invocations,launcher:reusedPID))
+    try dir.put(f.settings(),name:liveSettings,retention:.init(.invocations,launcher:running))
+    try dir.put(f.settings(),name:staleSettings,retention:.init(.invocations,launcher:reusedPID))
     #expect(f.prune() == 1)
     #expect(try dir.names() == [liveSettings])
 }
@@ -78,7 +102,10 @@ func respondRetentionPreservesLiveLaunch() throws {
 @Test("SEC-7: the retention cursor advances through an overfull directory without deleting unknown files")
 func respondRetentionMakesBoundedProgress() throws {
     let f = try RetentionFixture(), dir = try f.directory(.requests)
-    for _ in 0..<137 { try dir.put(Data([1]),name:UUID().uuidString + ".json",retention:.init(.requests)) }
+    for _ in 0..<137 {
+        let id = UUID()
+        try dir.put(f.request(id),name:id.uuidString + ".json",retention:.init(.requests))
+    }
     try dir.put(Data([2]),name:"leave-me")
     let first = f.prune(), second = f.prune(), third = f.prune()
     #expect((127...128).contains(first))
@@ -89,7 +116,7 @@ func respondRetentionMakesBoundedProgress() throws {
 @Test("SEC-7: a busy queue and replaced private directory leave records untouched")
 func respondRetentionRejectsBusyQueueAndDirectoryReplacement() throws {
     let f = try RetentionFixture(), dir = try f.directory(.requests)
-    let name = UUID().uuidString + ".json", data = Data([9])
+    let id = UUID(), data = try f.request(id), name = id.uuidString + ".json"
     try dir.put(data,name:name,retention:.init(.requests))
     do {
         let lock = try f.root.lock(IslandPermissionMailbox.queueLockName)
@@ -107,7 +134,7 @@ func respondRetentionRejectsBusyQueueAndDirectoryReplacement() throws {
 @Test("SEC-7: replacement during retirement survives, and interrupted owned retirement is retried")
 func respondRetentionPreservesConcurrentReplacement() throws {
     let f = try RetentionFixture(), dir = try f.directory(.requests)
-    let name = UUID().uuidString + ".json", original = Data([10]), replacement = Data([11])
+    let id = UUID(), name = id.uuidString + ".json", original = try f.request(id), replacement = Data([11])
     let held = ".adb-retiring-" + UUID().uuidString + "-" + name
     try dir.put(original,name:name,retention:.init(.requests))
     let snapshot = try #require(try dir.read(name,limit:4096,readRetention:true))
@@ -122,8 +149,9 @@ func respondRetentionPreservesConcurrentReplacement() throws {
     #expect(try dir.read(name)?.data == replacement)
 
     // Start another owned file so we can exercise the restore collision.
-    let collision = UUID().uuidString + ".json"
-    try dir.put(original,name:collision,retention:.init(.requests))
+    let collisionID = UUID(), collision = collisionID.uuidString + ".json"
+    let collisionData = try f.request(collisionID)
+    try dir.put(collisionData,name:collision,retention:.init(.requests))
     let previous = try #require(try dir.read(collision,limit:4096,readRetention:true))
     let collisionHeld = ".adb-retiring-" + UUID().uuidString + "-" + collision
     checks = 0
@@ -142,11 +170,20 @@ func respondRetentionPreservesConcurrentReplacement() throws {
     }
     #expect(try dir.read(name)?.data == replacement)
     #expect(try dir.read(collision)?.data == replacement)
-    #expect(try dir.read(collisionHeld)?.data == Data([99]))
-    let recoverable = UUID().uuidString + ".json"
-    try dir.put(original,name:recoverable,retention:.init(.requests))
+    #expect(try dir.read(collisionHeld)?.data == Data([99]) + collisionData.dropFirst())
+    let recoverableID = UUID(), recoverable = recoverableID.uuidString + ".json"
+    try dir.put(f.request(recoverableID),name:recoverable,retention:.init(.requests))
     let interrupted = ".adb-retiring-" + UUID().uuidString + "-" + recoverable
     #expect(renameatx_np(dir.fd,recoverable,dir.fd,interrupted,UInt32(RENAME_EXCL)) == 0)
     #expect(f.prune() == 1)
     #expect(Set(try dir.names()) == [name,collision,collisionHeld])
+}
+
+@Test("SEC-7: a Respond publication without a cleanup mark leaves no new file")
+func respondRetentionRequiresCleanupMarkBeforePublishing() throws {
+    let f = try RetentionFixture(), dir = try f.directory(.requests)
+    #expect(throws: BridgeFailure.badConfiguration) {
+        try dir.put(Data([1]),name:"not-an-owned-record",retention:.init(.requests))
+    }
+    #expect(try dir.names().isEmpty)
 }

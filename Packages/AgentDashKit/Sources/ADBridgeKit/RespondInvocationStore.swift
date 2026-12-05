@@ -23,11 +23,13 @@ package struct RespondInvocationStore: Sendable {
 
         package var fileName: String { id.uuidString + ".json" }
 
-        fileprivate func active(at time: UInt64) -> Bool {
+        fileprivate var valid: Bool {
             v == 1 && cliVersion == RespondClientIdentity.claudeVersion && launcher.valid
-                && issued > 0 && issued <= time && time < expires
+                && issued > 0 && issued < expires
                 && expires - issued <= UInt64(RespondInvocationStore.maximumLifetime)*RespondInvocationStore.second
         }
+
+        fileprivate func active(at time: UInt64) -> Bool { valid && issued <= time && time < expires }
     }
 
     package struct Grant: Equatable, Sendable {
@@ -83,6 +85,25 @@ package struct RespondInvocationStore: Sendable {
         guard data.count <= RespondRetention.Area.settingsLimit else { throw BridgeFailure.tooLarge }
         try directory.put(data,name:RespondWriteLaunch.settingsName(permit.session),
                           retention:.init(.invocations,launcher:permit.launcher))
+    }
+
+    static func recognizesRetention(_ data: Data, name: String) -> Bool {
+        if !name.hasSuffix(".settings.json") {
+            guard let permit = try? BridgeJSON.decode(Permit.self,data) else { return false }
+            return permit.fileName == name && permit.valid && permit.readerOwner != nil
+        }
+        guard let settings = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
+              settings.count == 1, let hooks = settings["hooks"] as? [String:Any], hooks.count == 1,
+              let rows = hooks["PermissionRequest"] as? [[String:Any]], rows.count == 1, rows[0].count == 2,
+              rows[0]["matcher"] as? String == "Write",
+              let actions = rows[0]["hooks"] as? [[String:Any]], actions.count == 1, actions[0].count == 3,
+              actions[0]["type"] as? String == "command", actions[0]["timeout"] as? Int == RespondWriteLaunch.hookSeconds,
+              let command = actions[0]["command"] as? String, command.hasPrefix("exec '"),
+              command.contains("/Contents/Helpers/adb-hook' '--respond-write' '"),
+              command.hasSuffix("'"), command.count > 37,
+              UUID(uuidString:String(command.dropLast().suffix(36))) != nil
+        else { return false }
+        return true
     }
 
     private func fileName(_ id: UUID) -> String { id.uuidString + ".json" }

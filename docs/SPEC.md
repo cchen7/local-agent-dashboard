@@ -1494,8 +1494,9 @@ binds the folder and hourly after that, it examines bounded batches of abandoned
 Write requests, responses, permits and generated settings. It removes only
 unchanged files published by these components over 24 hours ago. Legacy,
 unmarked, replaced, and edited files are kept; a generated settings file is
-also kept while its original launcher generation still exists. This cleanup
-never touches the client's ordinary settings or changes a decision.
+also kept while its original launcher generation still exists. A Write record
+that cannot be marked for later cleanup is not published. This cleanup never
+touches the client's ordinary settings or changes a decision.
 
 Non-blocking hooks emit no stdout, exit 0 and do not wait for the App. Suppress
 duplicate Claude callbacks inherited by Grok. Blocking requires a live heartbeat

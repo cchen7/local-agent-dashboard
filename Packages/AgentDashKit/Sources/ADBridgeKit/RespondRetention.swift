@@ -32,6 +32,14 @@ final class RespondRetention: Sendable {
 
         static let settingsLimit = 16 * 1024
 
+        func recognizes(_ data: Data, name: String) -> Bool {
+            switch self {
+            case .requests: IslandPermissionMailbox.recognizesRetention(data,name:name,reply:false)
+            case .responses: IslandPermissionMailbox.recognizesRetention(data,name:name,reply:true)
+            case .invocations: RespondInvocationStore.recognizesRetention(data,name:name)
+            }
+        }
+
     }
 
     struct Clock: Codable, Equatable, Sendable {
@@ -86,16 +94,17 @@ final class RespondRetention: Sendable {
     }
 
     static func mark(_ publication: Publication, in directory: BridgeDirectory,
-                     name: String, fd: Int32, data: Data, clock: Clock? = .current) {
-        guard let clock, publication.area.ownsName(name),
-              let parent = try? directory.identity(), let file = try? BridgeDirectory.identity(of:fd) else { return }
-        let origin = Origin(area:publication.area.rawValue,name:name,directory:parent,file:file,
-                            clock:clock,launcher:publication.launcher)
-        guard let digest = try? digest(origin,data:data),
-              let mark = try? BridgeJSON.encode(Mark(clock:clock,launcher:origin.launcher,digest:digest)) else { return }
-        // An unavailable mark never authorizes deletion and cannot create
-        // a decision or change whether the file can be read by the CLI.
-        _ = mark.withUnsafeBytes { fsetxattr(fd,attribute,$0.baseAddress,$0.count,0,0) }
+                     name: String, fd: Int32, data: Data, clock: Clock? = .current) throws {
+        guard publication.area.ownsName(name) else { throw BridgeFailure.badConfiguration }
+        guard let clock else { throw BridgeFailure.io }
+        let origin = Origin(area:publication.area.rawValue,name:name,directory:try directory.identity(),
+                            file:try BridgeDirectory.identity(of:fd),clock:clock,launcher:publication.launcher)
+        let digest = try digest(origin,data:data)
+        let mark = try BridgeJSON.encode(Mark(clock:clock,launcher:origin.launcher,digest:digest))
+        // A file the reader cannot prove it owns must not become a new
+        // Respond publication. Let the client retain its native prompt.
+        guard mark.withUnsafeBytes({ fsetxattr(fd,attribute,$0.baseAddress,$0.count,0,XATTR_CREATE) }) == 0
+        else { throw BridgeFailure.io }
     }
 
     private static func expired(_ file: BridgeDirectory.File, name: String, area: Area,
@@ -108,7 +117,8 @@ final class RespondRetention: Sendable {
         else { return false }
         let origin = Origin(area:area.rawValue,name:name,directory:parent,file:file.identity,
                             clock:mark.clock,launcher:mark.launcher)
-        guard (try? digest(origin,data:file.data)) == mark.digest else { return false }
+        guard (try? digest(origin,data:file.data)) == mark.digest,
+              area.recognizes(file.data,name:name) else { return false }
         if let launcher = mark.launcher {
             // The CLI can retain its --settings path after its permit expires.
             // If identity is hidden and the PID exists, leave the file alone.

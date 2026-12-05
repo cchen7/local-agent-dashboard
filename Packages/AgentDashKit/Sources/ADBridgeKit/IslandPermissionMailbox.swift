@@ -29,11 +29,13 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
 
     package var kind: BridgePermissionKind? { .init(rawValue:v) }
 
-    fileprivate func isCurrent(at now: Date) -> Bool {
-        kind != nil && BridgeEvent.validID(sessionID) && issued <= now && now < expires
+    fileprivate var valid: Bool {
+        kind != nil && BridgeEvent.validID(sessionID) && issued < expires
             && expires.timeIntervalSince(issued) <= 120
             && (kind == .respondWrite ? writePreview?.valid == true : writePreview == nil)
     }
+
+    fileprivate func isCurrent(at now: Date) -> Bool { valid && issued <= now && now < expires }
 
     fileprivate var name: String { id.uuidString + ".json" }
 }
@@ -69,6 +71,10 @@ private struct PermissionResponse: Codable {
 
     func decision(for request: BridgePermissionRequest) -> BridgePermissionDecision? {
         guard v == request.v, let kind = request.kind else { return nil }
+        return decision(in:kind)
+    }
+
+    func decision(in kind: BridgePermissionKind) -> BridgePermissionDecision? {
         let answer: BridgePermissionDecision
         switch action {
         case .allowOnce:
@@ -113,6 +119,16 @@ package struct IslandPermissionMailbox: Sendable {
         self.lane = lane
         requests = try root.child("requests",privateMode:true)
         responses = try root.child("responses",privateMode:true)
+    }
+
+    static func recognizesRetention(_ data: Data, name: String, reply: Bool) -> Bool {
+        if reply {
+            guard let response = try? BridgeJSON.decode(PermissionResponse.self,data) else { return false }
+            return response.v == BridgePermissionKind.respondWrite.rawValue
+                && response.requestID.uuidString + ".json" == name && response.decision(in:.respondWrite) != nil
+        }
+        guard let request = try? BridgeJSON.decode(BridgePermissionRequest.self,data) else { return false }
+        return request.kind == .respondWrite && request.valid && request.name == name
     }
 
     /// Keep a private monotonic deadline; wall-clock metadata is only

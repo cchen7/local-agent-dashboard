@@ -1491,8 +1491,8 @@ delete a file. The packaged Write producer marks each atomic publication with
 a digest of its original bytes, file and directory identities, and its name
 and role. Cleanup verifies that mark and the 24-hour age, uses the reader and
 queue guards, and resumes a bounded directory scan at the next pass. It leaves
-unmarked files (including leftovers from older builds or a file system without
-extended attributes), changed files, and settings of a still-running launch.
-The mark is used only for cleanup, never for permission or as authentication
+unmarked files from older builds, changed files, and settings of a still-running
+launch. A new Write publication that cannot be marked is withheld so the CLI
+keeps its native prompt. The mark is only cleanup evidence, not authentication
 against the same user. Within a boot the elapsed clock also has to cross the
 retention boundary, so a wall-clock jump cannot prune a new decision.
