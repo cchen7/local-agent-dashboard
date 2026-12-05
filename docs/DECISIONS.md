@@ -1267,7 +1267,10 @@ replacement or invent a pending-request count for the non-blocking tier.
 
 The optional setting uses AppKit's full-screen collection behavior on each
 selected display. Collapsed activity and result banners use
-`fullScreenNone`; an explicitly opened Monitor uses `fullScreenAuxiliary`.
+`fullScreenPrimary` to stay out of other apps' full-screen Spaces; an
+explicitly opened Monitor uses `fullScreenAuxiliary`. The app's windows
+remain borderless and non-activating. In the native regular-app control,
+`fullScreenNone` did not keep a window out of other apps' full-screen Spaces.
 Build a new panel when the required behavior changes: modifying the flags
 of an existing window did not move it out of an already joined native
 full-screen Space in the signed probe. Neither the global foreground

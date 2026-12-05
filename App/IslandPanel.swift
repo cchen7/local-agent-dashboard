@@ -331,7 +331,7 @@ struct IslandPreferences: Codable, Equatable {
         let surface = IslandSurface(controller: self, screenID: id, gap: gap, top: top, compact: fit.compact, open: open, banner: banner)
         // AppKit selects the eligible Space independently for each display.
         let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
-        let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenNone
+        let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary
         let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, mode]
         let panel: OverlayPanel
         var replacedHoveredPanel = false
