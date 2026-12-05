@@ -93,7 +93,10 @@ supports it. Each independently acceptable work item gets its own branch and PR.
 
 The [signed fixture latency report](reports/M6-RESPOND-LATENCY.md) measures
 NFR-I2 for explicit Write, question and manual plan approval on the pinned
-CLI. It does not close the production Respond gate or the queued workload.
+CLI. It does not close the production Respond gate or the queued workload. The
+[packaged Write report](reports/M6-PACKAGED-WRITE-RESPOND.md) qualifies the
+explicit single-launch path with a fixed local provider; fault, retention and
+distribution acceptance remain separate.
 
 **I0 experiments.** Use invented sessions in an isolated test profile; publish
 only synthetic or sanitized fixtures. A public description, a replay or a process
