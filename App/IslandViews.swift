@@ -232,6 +232,7 @@ struct IslandSurface: View {
     let planPreview: IslandPlan?
     let approvalPreview: IslandApprovalDetails?
     let approvalQueue: IslandApprovalQueue?
+    let qualificationPresentation: IslandQualificationPresentation?
     @State private var filter = IslandFilter.all
     @State private var resume: String?
     @State private var turn: (card: IslandCard, readout: IslandTurnReadout)?
@@ -268,10 +269,10 @@ struct IslandSurface: View {
                     let layout = IslandApprovalPreview.Layout(details:approvalPreview,available:available,queue:approvalQueue)
                     #if AGENTDASH_SYNTHETIC_ONLY
                     let bridge = controller.model.islandIntegration
-                    let qualification = bridge.qualificationApprovals.first.map { request in
-                        ApprovalQualification(request:request,total:bridge.qualificationApprovals.count,
-                                              waitingForWrite:bridge.qualificationInFlight == request.id,
-                                              answer:{ bridge.answerQualification(request,$0) })
+                    let qualification = qualificationPresentation.map { presented in
+                        ApprovalQualification(presentation:presented,total:bridge.qualificationApprovals.count,
+                                              waitingForWrite:bridge.qualificationInFlight == presented.request.id,
+                                              answer:{ controller.answerQualification(presented,$0) })
                     }
                     #else
                     let qualification: ApprovalQualification? = nil
@@ -279,7 +280,7 @@ struct IslandSurface: View {
                     ears(foldedQueue:layout.foldedCount).foregroundStyle(.white).frame(height:top)
                     IslandApprovalPreview(details:approvalPreview,queue:approvalQueue,layout:layout,qualification:qualification,
                                           close:controller.close,openDashboard:{ controller.dashboard() })
-                        .id(qualification?.request.id)
+                        .id(qualification?.presentation.epoch)
                 } else if open {
                     let belowEars = geometry.size.height-top
                     let narrow = geometry.size.width<560
@@ -656,7 +657,8 @@ private struct IslandPlanPreview: View {
 }
 
 private struct ApprovalQualification {
-    let request: IslandPermissionQualification.Request
+    let presentation: IslandQualificationPresentation
+    var request: IslandPermissionQualification.Request { presentation.request }
     let total: Int
     let waitingForWrite: Bool
     let answer: (IslandPermissionQualification.Choice) -> Void

@@ -19,9 +19,10 @@ import Foundation
             let prefix = "AgentDashboard-IslandQA-"
             let appFixture = fixture.deletingLastPathComponent().path == "/private/tmp" && fixture.lastPathComponent.hasPrefix(prefix)
                 && UUID(uuidString:String(fixture.lastPathComponent.dropFirst(prefix.count))) != nil
-            guard home.lastPathComponent == "home", fixture.lastPathComponent.hasPrefix("mailbox-") || appFixture,
-                  fixture.resolvingSymlinksInPath().path == fixture.path
+            guard home.lastPathComponent == "home", fixture.lastPathComponent.hasPrefix("mailbox-") || appFixture
             else { throw BridgeFailure.unowned }
+            // Foundation can render the real /private/tmp path as /tmp.
+            // Decide path safety by the no-follow descriptor walk instead.
             let dir = try BridgeDirectory.anchor(fixture,privateMode:true)
             let heldHome = try dir.child("home",privateMode:true)
             let spool = home.appendingPathComponent(".agent-dashboard/island",isDirectory:true)

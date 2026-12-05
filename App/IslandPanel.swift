@@ -103,6 +103,12 @@ struct IslandPreferences: Codable, Equatable {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+struct IslandQualificationPresentation: Equatable {
+    let request: IslandPermissionQualification.Request
+    let screen: UInt32
+    let epoch = UUID()
+}
+
 @MainActor @Observable final class IslandPanelController: NSObject {
     let model: DashboardModel
     private(set) var monitor = IslandMonitor()
@@ -150,6 +156,7 @@ struct IslandPreferences: Codable, Equatable {
     #if AGENTDASH_SYNTHETIC_ONLY
     @ObservationIgnored private var reportedInitialSnapshot = false
     @ObservationIgnored private var lastPresentedQualification: UUID?
+    @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
     private(set) var questionDraft = IslandPanelController.qaQuestion
     private(set) var questionEditor: UInt32?
     @ObservationIgnored private weak var questionPriorWindow: NSWindow?
@@ -408,6 +415,9 @@ struct IslandPreferences: Codable, Equatable {
         if let receipt = jumpConfirmation, !ids.contains(receipt.screen) { clearJumpConfirmation() }
         let receiptScreen = jumpConfirmation?.screen
         if let expanded, !ids.contains(expanded) { self.expanded = nil; keyboardOrigin = nil }
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if qualificationPresentation?.screen != expanded { qualificationPresentation = nil }
+        #endif
         if let intent = jumpIntent, !isCurrent(intent) { cancelJump() }
         for id in Array(panels.keys) where !ids.contains(id) || (monitor.mode == .idle && expanded != id && receiptScreen != id) {
             removePanel(id)
@@ -501,13 +511,19 @@ struct IslandPreferences: Codable, Equatable {
             finishQuestionText(on:id)
         }
         #endif
-        let surface = IslandSurface(controller:self,screenID:id,gap:gap,top:top,
-                                    compact:compact,open:open,banner:banner,confirmation:receipt,
-                                    planPreview:planPreview,approvalPreview:approvalPreview,approvalQueue:approvalQueue)
         // AppKit selects the eligible Space independently for each display.
         let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary
         let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, mode]
+        #if AGENTDASH_SYNTHETIC_ONLY
+        let qualification = bindQualification(on:id,reusingPanel:panels[id]?.collectionBehavior == behavior)
+        #else
+        let qualification: IslandQualificationPresentation? = nil
+        #endif
+        let surface = IslandSurface(controller:self,screenID:id,gap:gap,top:top,
+                                    compact:compact,open:open,banner:banner,confirmation:receipt,
+                                    planPreview:planPreview,approvalPreview:approvalPreview,
+                                    approvalQueue:approvalQueue,qualificationPresentation:qualification)
         let panel: OverlayPanel
         var replacedHoveredPanel = false
         if let old = panels[id], old.collectionBehavior == behavior {
@@ -563,6 +579,7 @@ struct IslandPreferences: Codable, Equatable {
     }
     func close() {
         #if AGENTDASH_SYNTHETIC_ONLY
+        qualificationPresentation = nil
         if let questionEditor { finishQuestionText(on:questionEditor) }
         questionKeyboardWindow = nil
         #endif
@@ -577,6 +594,27 @@ struct IslandPreferences: Codable, Equatable {
     func toggleSound() { model.updateIsland { $0.sound.toggle() } }
 
     #if AGENTDASH_SYNTHETIC_ONLY
+    private func bindQualification(on screen: UInt32, reusingPanel: Bool) -> IslandQualificationPresentation? {
+        guard expanded == screen else { return nil }
+        guard let request = model.islandIntegration.qualificationApprovals.first else {
+            qualificationPresentation = nil; return nil
+        }
+        if reusingPanel, let current = qualificationPresentation, current.screen == screen, current.request == request {
+            return current
+        }
+        let next = IslandQualificationPresentation(request:request,screen:screen)
+        qualificationPresentation = next
+        return next
+    }
+
+    func answerQualification(_ presented: IslandQualificationPresentation, _ choice: IslandPermissionQualification.Choice) {
+        guard qualificationPresentation == presented, expanded == presented.screen,
+              model.islandPreferences.enabled, !model.changingPrivacy, !model.clearingIndex,
+              let panel = panels[presented.screen], panel.isVisible, panel.isOnActiveSpace
+        else { return }
+        model.islandIntegration.answerQualification(presented.request,choice)
+    }
+
     func beginQuestionText(on id: UInt32) {
         guard questionEditor == nil, expanded == id, questionDraft?.ready == false,
               NSApp.isActive, let panel = panels[id], panel.isVisible, panel.isOnActiveSpace,
