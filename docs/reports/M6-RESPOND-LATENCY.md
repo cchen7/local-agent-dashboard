@@ -1,8 +1,9 @@
 # M6: Native click to confirmed CLI response
 
 This measures the signed **SyntheticQA** path for the affirmative Write,
-question and manual plan approval cases. The NFR-I2 comparison is 500 ms at
-p95. The test did not enable production Respond.
+question and manual plan approval cases. The NFR-I2 comparison is 500 ms;
+this report lists both p95 and the maximum. The test did not enable production
+Respond.
 
 ## Measurement
 
