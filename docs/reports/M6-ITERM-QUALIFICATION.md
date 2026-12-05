@@ -61,6 +61,7 @@ behavior until the remaining signed-App gates pass.
 
 Apple Terminal's separate sandboxed fixture exposed a window ID and 11
 tab controls. A second fixture used the native **New Command** dialog
-to request an inert executable without a shell, but the new window
-still did not return a usable TTY. Apple Terminal is not qualified
-by the iTerm2 result.
+to request an inert executable without a shell. The subsequent read of
+the front window still did not return a usable TTY, and the fixture did
+not confirm that the executable started. Apple Terminal is not
+qualified by the iTerm2 result.
