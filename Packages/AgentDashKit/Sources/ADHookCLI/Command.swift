@@ -82,7 +82,8 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool, bound: Bool) t
             let answer: [String:Any]
             switch (tool,decision) {
             case (.write,.allowOnce): answer = ["behavior":"allow"]
-            case (.write,.deny): answer = ["behavior":"deny","message":"User denied this Write in Agent Dashboard."]
+            case (.write,.deny(let reason)):
+                answer = ["behavior":"deny","message":reason ?? "User denied this Write in Agent Dashboard."]
             case (.question,.answerQuestion(let selections)):
                 guard let updated = question?.updatedInput(selections) else { return }
                 answer = ["behavior":"allow","updatedInput":updated]

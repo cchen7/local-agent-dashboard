@@ -57,6 +57,10 @@ public enum IslandPermissionQualification {
         public var isWriteFixture: Bool { source.kind == .writeFixture }
         public var isRespondWrite: Bool { source.kind == .respondWrite }
         public var canAllowOnce: Bool { source.writePreview?.truncated != true }
+
+        public func acceptsWriteDenialReason(_ text: String) -> Bool {
+            isRespondWrite && RespondWriteDenial.protectedReason(text) != nil
+        }
     }
 
     public static func queue(for requests: [Request]) -> IslandApprovalQueue? {
@@ -117,6 +121,7 @@ public enum IslandPermissionQualification {
 
     public enum Choice: Sendable {
         case allowOnce, deny, release
+        case denyWithReason(String)
         case answerQuestion(IslandQuestionDraft)
         case approvePlan(PlanApprovalMode), planFeedback(String)
 
@@ -124,6 +129,8 @@ public enum IslandPermissionQualification {
             switch self {
             case .allowOnce: .allowOnce
             case .deny: .deny(nil)
+            case .denyWithReason(let text):
+                request.isRespondWrite ? RespondWriteDenial.protectedReason(text).map { .deny($0) } : nil
             case .release: .release
             case .answerQuestion(let draft): IslandPermissionQualification.selections(draft,for:request).map(BridgePermissionDecision.answerQuestion)
             case .approvePlan(let mode): .approvePlan(mode == .auto ? .auto : .manual)

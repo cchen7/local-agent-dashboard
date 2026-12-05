@@ -350,6 +350,32 @@ func respondWriteRefusesApprovalForAnIncompletePreview() throws {
     #expect(mailbox.poll(pending) == .released)
 }
 
+@Test("ISL-20: explicit Write denial masks the reason before publication and cannot allow Write")
+func respondWriteProtectsItsDenialReason() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquireRespondReader()
+    let mailbox = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    let owner = try #require(try mailbox.currentRespondOwner())
+    let preview = try #require(RespondWritePreview(target:"/example/start.txt",directory:nil,contents:"proposed"))
+    let waiting = try #require(try mailbox.open(sessionID:"fixture",islandSeconds:30,hookSeconds:45,
+                                               kind:.respondWrite,writePreview:preview,expectedOwner:owner))
+    let request = try #require(try reader.pendingPermissions().first)
+    for reason in ["  ", "Try a\nsecond line", "Invisible\u{202E}text", String(repeating:"界",count:342),
+                   String(repeating:"a",count:1010) + " Cookie: x"] {
+        #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(request,decision:.deny(reason)) }
+    }
+    #expect(try f.responseDir().names().isEmpty)
+    #expect(mailbox.poll(waiting) == .waiting)
+    let reason = "改用测试文件。 Authorization: Bearer synthetic-only"
+    try reader.answerOldestPermission(request,decision:.deny(reason))
+    let published = try #require(try f.responseDir().read(request.id.uuidString + ".json")).data
+    let reply = try #require(try JSONSerialization.jsonObject(with:published) as? [String:Any])
+    #expect(reply["action"] as? String == "deny")
+    #expect(reply["reason"] as? String == "改用测试文件。 Authorization: ••••••")
+    #expect(!String(decoding:published,as:UTF8.self).contains("synthetic-only"))
+    #expect(mailbox.poll(waiting) == .decided(.deny("改用测试文件。 Authorization: ••••••")))
+}
+
 @Test("SEC-9: ambiguous Write paths and hidden control bytes must be reviewed in terminal")
 func respondWriteDoesNotApproveAlteredDisplayBytes() throws {
     let path = try #require(RespondWritePreview(target:"/example/two  spaces.txt",directory:nil,contents:"hello"))

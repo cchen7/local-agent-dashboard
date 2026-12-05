@@ -110,8 +110,14 @@ private struct PermissionResponse: Codable {
             guard reason == nil, selections == nil, mode == nil else { return nil }
             answer = .allowOnce
         case .deny:
-            guard selections == nil, mode == nil, reason.map({ $0.utf8.count <= 1024 }) != false else { return nil }
-            answer = .deny(reason.map(SecretMasker.mask))
+            guard selections == nil, mode == nil,
+                  reason.map({ $0.utf8.count <= RespondWriteDenial.reasonByteLimit }) != false else { return nil }
+            if kind == .respondWrite, let reason {
+                guard let protected = RespondWriteDenial.protectedReason(reason) else { return nil }
+                answer = .deny(protected)
+            } else {
+                answer = .deny(reason.map(SecretMasker.mask))
+            }
         case .answerQuestion:
             guard reason == nil, mode == nil, let selections else { return nil }
             answer = .answerQuestion(selections)
@@ -351,9 +357,15 @@ package struct IslandPermissionMailbox: Sendable {
         case .approvePlan(let selection): action = .approvePlan; mode = selection
         case .planFeedback(let text): action = .planFeedback; reason = text
         case .deny(let input):
-            guard input.map({ $0.utf8.count <= 1024 }) != false else { throw BridgeFailure.tooLarge }
-            action = .deny; reason = input.map(SecretMasker.mask)
-            guard reason.map({ $0.utf8.count <= 1024 }) != false else { throw BridgeFailure.tooLarge }
+            action = .deny
+            if kind == .respondWrite, let input {
+                guard let protected = RespondWriteDenial.protectedReason(input) else { throw BridgeFailure.badConfiguration }
+                reason = protected
+            } else {
+                guard input.map({ $0.utf8.count <= RespondWriteDenial.reasonByteLimit }) != false else { throw BridgeFailure.tooLarge }
+                reason = input.map(SecretMasker.mask)
+                guard reason.map({ $0.utf8.count <= RespondWriteDenial.reasonByteLimit }) != false else { throw BridgeFailure.tooLarge }
+            }
         }
         let data = try BridgeJSON.encode(PermissionResponse(v:request.v,requestID:request.id,heartbeatOwner:owner,
                                                             action:action,reason:reason,selections:selections,mode:mode))

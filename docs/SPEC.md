@@ -1413,7 +1413,10 @@ ID, use inference for gaps, and label unmatched hook sessions “live, not index
 request first, the number queued, agent, project and raw tool name. Show a
 masked numbered diff (200 lines then Open in Dashboard), full command and cwd,
 or MCP server/tool and formatted arguments (40 lines). The user can Allow,
-Deny with optional reason, or Answer in terminal. Offer Allow for this session
+Deny with optional reason, or Answer in terminal. For a qualified Claude
+Write, a separate editor accepts one line of plain text up to 1 KB and sends
+it only on explicit denial. Mask recognized secrets before the reason enters
+the private spool. Offer Allow for this session
 only for a verified matching permission scope. A request opens directly, sounds
 once, and remains pending if the view collapses. Default timeout 60 s (choices
 30/60/120); cap it at the agent hook deadline minus 5 s and at the launch
