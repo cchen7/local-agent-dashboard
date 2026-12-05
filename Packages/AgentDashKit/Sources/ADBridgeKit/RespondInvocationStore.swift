@@ -95,15 +95,14 @@ package struct RespondInvocationStore: Sendable {
         let id = UUID()
         var timing: Timing?
         if let hook {
-            let data = try settingsData(hook:hook,tool:tool,id:id,timeout:reviewTimeout ?? .standard)
+            let timeout = reviewTimeout ?? .standard
+            let data = try settingsData(hook:hook,tool:tool,id:id,timeout:timeout)
             try checkDirectory()
             let identity = try directory.put(data,name:RespondWriteLaunch.settingsName(session),
                                              retention:.init(.invocations,launcher:launcher))
-            if let reviewTimeout {
-                // Pin the original publication via its open descriptor. A
-                // replacement before the first callback must also fail.
-                timing = .init(timeout:reviewTimeout,settingsIdentity:identity,settingsDigest:Self.digest(data))
-            }
+            // Pin the original publication via its open descriptor. A
+            // replacement before the first callback must also fail.
+            timing = .init(timeout:timeout,settingsIdentity:identity,settingsDigest:Self.digest(data))
         }
         let version = if timing != nil { 4 } else { switch tool { case .write: 1; case .question: 2; case .plan: 3 } }
         let permit = Permit(v:version,id:id,cliVersion:RespondClientIdentity.claudeVersion,
@@ -117,7 +116,7 @@ package struct RespondInvocationStore: Sendable {
     }
 
     private func settingsData(hook: URL, tool: RespondTool, id: UUID, timeout: RespondReviewTimeout) throws -> Data {
-        let command = "exec " + [hook.path,tool.entry,path,id.uuidString]
+        let command = "exec " + [hook.path,tool.boundEntry,path,id.uuidString]
             .map(RespondWriteLaunch.quote).joined(separator:" ")
         let config = ["hooks":["PermissionRequest":[["matcher":tool.rawValue,"hooks":[
             ["type":"command","command":command,"timeout":timeout.hookSeconds]
@@ -134,6 +133,7 @@ package struct RespondInvocationStore: Sendable {
         let hookSeconds: Int
         let spool: String
         let permitID: UUID
+        let bound: Bool
 
         init?(_ data: Data) {
             guard let settings = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
@@ -144,12 +144,14 @@ package struct RespondInvocationStore: Sendable {
                   actions[0]["type"] as? String == "command", let hookSeconds = actions[0]["timeout"] as? Int,
                   RespondReviewTimeout.allCases.contains(where:{ $0.hookSeconds == hookSeconds }),
                   let command = actions[0]["command"] as? String,
-                  let target = RespondWriteLaunch.settingsCommandTarget(command,tool:tool)
+                  let target = RespondWriteLaunch.settingsCommandTarget(command,tool:tool),
+                  target.bound || hookSeconds == RespondReviewTimeout.standard.hookSeconds
             else { return nil }
             self.tool = tool
             self.hookSeconds = hookSeconds
             spool = target.spool
             permitID = target.id
+            bound = target.bound
         }
     }
 
@@ -168,12 +170,13 @@ package struct RespondInvocationStore: Sendable {
     }
 
     /// A valid signature alone cannot authorize a different invocation.
-    package func authorize(id: UUID, sessionID: String, tool: RespondTool = .write) throws -> Grant? {
+    package func authorize(id: UUID, sessionID: String, tool: RespondTool = .write, bound: Bool = false) throws -> Grant? {
         try checkDirectory()
         let name = fileName(id)
         guard let file = try directory.read(name,limit:Self.limit),
               let permit = try? BridgeJSON.decode(Permit.self,file.data), permit.id == id,
-              permit.active(at:Self.now()), permit.tool == tool, permit.launcher.pid == getppid(),
+              permit.active(at:Self.now()), permit.tool == tool, (permit.timing != nil) == bound,
+              permit.launcher.pid == getppid(),
               sessionID.utf8.elementsEqual(permit.session.uuidString.lowercased().utf8),
               RespondClientIdentity.directCaller() == permit.launcher
         else { return nil }
@@ -189,7 +192,7 @@ package struct RespondInvocationStore: Sendable {
         if let timing = permit.timing {
             guard let original = try settingsFile(for:permit), original.identity == timing.settingsIdentity,
                   Self.digest(original.data) == timing.settingsDigest, let settings = Settings(original.data),
-                  settings.tool == tool, settings.hookSeconds == timing.timeout.hookSeconds,
+                  settings.bound, settings.tool == tool, settings.hookSeconds == timing.timeout.hookSeconds,
                   settings.spool.utf8.elementsEqual(path.utf8), settings.permitID == id else { return nil }
             settingsBytes = original.data
         }
@@ -217,6 +220,6 @@ package struct RespondInvocationStore: Sendable {
     /// Validate again before publishing a later decision, against the same
     /// record that was accepted, not a new record with the same name.
     package func stillAuthorized(_ grant: Grant, sessionID: String) throws -> Bool {
-        try authorize(id:grant.permit.id,sessionID:sessionID,tool:grant.permit.tool) == grant
+        try authorize(id:grant.permit.id,sessionID:sessionID,tool:grant.permit.tool,bound:grant.permit.timing != nil) == grant
     }
 }

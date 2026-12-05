@@ -7,9 +7,9 @@ import Foundation
 // Shared lifecycle registrations stay silent. A separate tool-specific
 // launch entry is admitted only by a live, opted-in reader.
 func notify(home: URL, arguments args: [String]) throws {
-    if args.count == 3, let tool = RespondTool(entry:args[0]), args[1].hasPrefix("/"),
+    if args.count == 3, let callback = RespondTool.callback(args[0]), args[1].hasPrefix("/"),
        let permit = UUID(uuidString:args[2]) {
-        try respond(spool:URL(fileURLWithPath:args[1],isDirectory:true),permit:permit,tool:tool)
+        try respond(spool:URL(fileURLWithPath:args[1],isDirectory:true),permit:permit,tool:callback.tool,bound:callback.bound)
         return
     }
     guard args.count == 6, args[0] == "--agent", let agent = BridgeAgent(rawValue:args[1]),
@@ -26,7 +26,7 @@ func notify(home: URL, arguments args: [String]) throws {
     try spool.registeredWriter().record(event)
 }
 
-private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
+private func respond(spool: URL, permit: UUID, tool: RespondTool, bound: Bool) throws {
     let callbackStart = ContinuousClock.now
     let env = ProcessInfo.processInfo.environment
     guard env["GROK_SESSION_ID"] == nil, env["GROK_HOOK_EVENT"] == nil,
@@ -40,7 +40,7 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
           let session = input["session_id"] as? String, let arguments = input["tool_input"] as? [String:Any]
     else { return }
     let store = try RespondInvocationStore(root:spool)
-    guard let grant = try store.authorize(id:permit,sessionID:session,tool:tool),
+    guard let grant = try store.authorize(id:permit,sessionID:session,tool:tool,bound:bound),
           grant.permit.readerOwner == owner else { return }
 
     var question: RespondQuestion?, write: RespondWritePreview?, plan: RespondPlan?

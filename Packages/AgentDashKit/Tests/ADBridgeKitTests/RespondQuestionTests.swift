@@ -84,5 +84,6 @@ func questionLaunchScopeIsExplicitAndRetainable() throws {
     let target = try #require(RespondWriteLaunch.settingsCommandTarget(command,tool:.question))
     #expect(target.spool == folder.path)
     #expect(target.id == id)
+    #expect(!target.bound)
     #expect(RespondWriteLaunch.settingsCommandTarget(command,tool:.write) == nil)
 }
