@@ -1460,8 +1460,11 @@ app-level Jump if that turn still has a trusted Connected target; otherwise
 keep Open in Dashboard. On failure show the error and Jump / Copy resume
 command where supported. Synthesize the built-in sounds locally (≤1.5 s);
 offer per-event toggles, volume/mute and default suppression when that terminal
-is frontmost. With the keyboard-opened panel shown and its originating app
-still frontmost, ⇧⌘M toggles Island sounds. Hover and pointer-only expansion
+is frontmost. A pending approval uses this suppression only when a verified
+session start binds the requesting CLI generation to the exact frontmost
+terminal process. An unverified binding leaves the sound enabled. Silencing
+the first display does not queue a sound for later. With the keyboard-opened
+panel shown and its originating app still frontmost, ⇧⌘M toggles Island sounds. Hover and pointer-only expansion
 do not bind the chord. Use a local needs-you notification if the island is hidden.
 Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
 malformed packs). Choose the folder in Island Settings. Example UTF-8 manifest:

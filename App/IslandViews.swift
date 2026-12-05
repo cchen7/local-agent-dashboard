@@ -62,6 +62,7 @@ struct IslandSettingsPane: View {
                 Toggle("Mute while the session’s terminal is frontmost",isOn:.init(
                     get:{model.islandPreferences.suppressFrontmostSound != false},
                     set:{flag in model.updateIsland { $0.suppressFrontmostSound = flag }}))
+                    .accessibilityIdentifier("island.settings.suppressFrontmostSound")
                 Slider(value:binding(\.volume),in:0...1) { Text("Volume") }
                 IslandSoundPackControls(model:model.islandSounds)
             }
