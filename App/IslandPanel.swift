@@ -531,7 +531,7 @@ struct IslandPreferences: Codable, Equatable {
     func open(_ id: UInt32, keyboard: Bool = false) {
         #if AGENTDASH_SYNTHETIC_ONLY
         if let questionEditor { finishQuestionText(on:questionEditor) }
-        questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.identifier?.rawValue == "dashboardWindow"
+        questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.accessibilityIdentifier() == "dashboardWindow"
             ? NSApp.keyWindow : nil
         #endif
         pendingBannerJump = nil
@@ -561,7 +561,7 @@ struct IslandPreferences: Codable, Equatable {
     func beginQuestionText(on id: UInt32) {
         guard questionEditor == nil, expanded == id, questionDraft?.ready == false,
               NSApp.isActive, let panel = panels[id], panel.isVisible, panel.isOnActiveSpace,
-              let origin = NSApp.keyWindow, origin.identifier?.rawValue == "dashboardWindow"
+              let origin = NSApp.keyWindow, origin.accessibilityIdentifier() == "dashboardWindow"
         else { return }
         hoverTask?.cancel()
         questionPriorWindow = origin
