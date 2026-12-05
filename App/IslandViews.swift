@@ -754,7 +754,7 @@ struct IslandPlanPreview: View {
     }
 
     @ViewBuilder private var planContent: some View {
-        if let presentation, controller.isEditingPlanFeedback(presentation) {
+        if showsPlan, let presentation, controller.isEditingPlanFeedback(presentation) {
             VStack(alignment:.leading,spacing:8) {
                 IslandResponseTextField(text:$feedback,submit:nil,label:String(localized:"Plan feedback"),
                                         identifier:"island.plan.feedback.field").frame(height:24)
@@ -800,27 +800,33 @@ struct IslandPlanPreview: View {
     private func planActions(_ presented: IslandQualificationPresentation) -> some View {
         let waiting = controller.model.islandIntegration.qualificationInFlight == presented.request.id
         return VStack(spacing:0) {
-            if controller.isEditingPlanFeedback(presented) {
-                HStack {
-                    Spacer()
-                    Button("Cancel") { controller.cancelPlanFeedback(presented) }
-                        .accessibilityIdentifier("island.plan.feedback.cancel")
-                    Button("Send feedback") { controller.sendPlanFeedback(presented,text:feedback) }
-                        .disabled(!showsPlan || !presented.request.acceptsFeedback(feedback))
-                        .accessibilityIdentifier("island.plan.feedback.send")
-                }.frame(height:IslandMonitorLayout.footer)
-            } else {
-                ViewThatFits(in:.horizontal) {
+            if showsPlan {
+                if controller.isEditingPlanFeedback(presented) {
                     HStack {
-                        planChoices(presented)
                         Spacer()
-                    }.fixedSize(horizontal:true,vertical:false)
-                    Menu("Plan choices") { planChoices(presented) }
-                        .frame(maxWidth:.infinity,alignment:.leading)
-                }.disabled(!showsPlan).frame(maxWidth:.infinity,alignment:.leading)
-                    .frame(height:IslandMonitorLayout.footer)
+                        Button("Cancel") { controller.cancelPlanFeedback(presented) }
+                            .accessibilityIdentifier("island.plan.feedback.cancel")
+                        Button("Send feedback") { controller.sendPlanFeedback(presented,text:feedback) }
+                            .disabled(!presented.request.acceptsFeedback(feedback))
+                            .accessibilityIdentifier("island.plan.feedback.send")
+                    }.frame(height:IslandMonitorLayout.footer)
+                } else {
+                    ViewThatFits(in:.horizontal) {
+                        HStack {
+                            planChoices(presented)
+                            Spacer()
+                        }.fixedSize(horizontal:true,vertical:false)
+                        Menu("Plan choices") { planChoices(presented) }
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                        .frame(height:IslandMonitorLayout.footer)
+                }
             }
             HStack {
+                if !showsPlan {
+                    Button("Open Dashboard") { controller.dashboard() }
+                        .accessibilityIdentifier("island.plan.dashboard")
+                }
                 Button("Answer in terminal") { controller.releasePlan(presented) }
                     .accessibilityIdentifier("island.plan.terminal")
                 Spacer()
@@ -1018,9 +1024,14 @@ private struct IslandApprovalPreview: View {
                             .accessibilityIdentifier("island.approval.deny")
                         Button("Answer in terminal") { qualification.answer(.release) }
                             .accessibilityIdentifier("island.approval.release")
-                        Button("Allow once") { qualification.answer(.allowOnce) }
-                            .disabled(qualification.request.isRespondWrite && (!layout.showsBody || !qualification.request.canAllowOnce))
-                            .accessibilityIdentifier("island.approval.allow")
+                        if qualification.request.isRespondWrite && !layout.showsBody {
+                            Button("Open Dashboard",action:openDashboard)
+                                .accessibilityIdentifier("island.approval.dashboard")
+                        } else {
+                            Button("Allow once") { qualification.answer(.allowOnce) }
+                                .disabled(qualification.request.isRespondWrite && !qualification.request.canAllowOnce)
+                                .accessibilityIdentifier("island.approval.allow")
+                        }
                     }.disabled(qualification.waitingForWrite || qualification.request.expires <= context.date)
                 }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
                     .frame(height:IslandMonitorLayout.footer)
