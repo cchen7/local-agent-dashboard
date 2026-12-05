@@ -7,7 +7,7 @@ package struct RespondPlanDirectory: Codable, Equatable, Sendable {
     private let path: String
     private let identity: BridgeSpoolIdentity
 
-    package static func bind(home: URL, environment: [String:String]) throws -> Self {
+    package static func captureConfiguredProfile(home: URL, environment: [String:String]) throws -> Self {
         guard home.isFileURL, home.path != "/" else { throw BridgeFailure.invalidPath }
         let base = environment["CLAUDE_CONFIG_DIR"] ?? home.appendingPathComponent(".claude",isDirectory:true).path
         let parts = base.split(separator:"/")
@@ -106,7 +106,9 @@ package struct RespondPlanPreview: Codable, Equatable, Sendable {
             var next = start + 1
             guard skipWhitespace(&next) else { return false }
             guard next < bytes.count else { continue }
-            if bytes[next] == 92, next+1 < bytes.count, bytes[next+1] == 34 { return false }
+            // An escaped object may contain multiple encoding layers.
+            // Do not publish a representation we cannot decode safely.
+            if bytes[next] == 92 { return false }
             guard bytes[next] == 34 else { continue }
 
             var stack = [Context(close:125)], quote: Int?, escaped = false, complete = false

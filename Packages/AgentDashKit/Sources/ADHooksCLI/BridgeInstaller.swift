@@ -180,7 +180,7 @@ public struct BridgeInstaller: Sendable {
         guard let owner = try mailbox.currentRespondOwner() else { throw BridgeFailure.unowned }
         let store = try RespondInvocationStore(root:spool,preparing:true)
         let directory = tool == .plan
-            ? try RespondPlanDirectory.bind(home:home,environment:ProcessInfo.processInfo.environment)
+            ? try RespondPlanDirectory.captureConfiguredProfile(home:home,environment:ProcessInfo.processInfo.environment)
             : nil
         let permit = try store.prepare(executable:executable,session:session,lifetimeSeconds:600,readerOwner:owner,
                                        tool:tool,planDirectory:directory)

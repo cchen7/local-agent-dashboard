@@ -737,7 +737,7 @@ struct IslandPlanPreview: View {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:9) {
                     if let fullText {
-                        Text(verbatim:fullText).font(.system(.caption,design:.monospaced))
+                        Text(verbatim:fullText).font(.caption.monospaced())
                             .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                             .accessibilityIdentifier("island.plan.fullText")
                     } else {

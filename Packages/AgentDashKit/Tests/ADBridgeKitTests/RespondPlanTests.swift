@@ -22,7 +22,7 @@ private final class PlanFixture {
     deinit { try? FileManager.default.removeItem(at:root) }
 
     func binding() throws -> RespondPlanDirectory {
-        try .bind(home:root,environment:["CLAUDE_CONFIG_DIR":profile.path])
+        try .captureConfiguredProfile(home:root,environment:["CLAUDE_CONFIG_DIR":profile.path])
     }
 
     func put(_ text: String) throws {
@@ -126,7 +126,12 @@ func respondPlanPreviewAdmitsCompleteReadableMarkdown() throws {
     #expect(RespondPlanPreview(protecting:#"Fenced payload: {"password":"synthetic-not-for-spool""#) == nil)
     #expect(RespondPlanPreview(protecting:#"Fenced payload: {"password":"synthetic-not-for-spool",}"#) == nil)
     #expect(RespondPlanPreview(protecting:#"Fenced payload: {"password":"synthetic-not-for-spool","password":null}"#) == nil)
-    #expect(RespondPlanPreview(protecting:#"Fenced payload: {\"password\":\"synthetic-not-for-spool\"}"#) == nil)
+    for count in [1,2,3,7] {
+        let escape = String(repeating:"\\",count:count)
+        let encoded = "Fenced payload: {" + escape + "\"password" + escape + "\":" + escape
+            + "\"synthetic-not-for-spool" + escape + "\"}"
+        #expect(RespondPlanPreview(protecting:encoded) == nil)
+    }
     #expect(RespondPlanPreview(protecting:"Unfinished prose [\" leading characters before the JSON\n"+embedded) == nil)
     #expect(RespondPlanPreview(protecting:"# Review\n\n```json\n{\"status\":\"ready\"}\n```") != nil)
     #expect(RespondPlanPreview(protecting:"Review\n<!-- hidden\nprivate -->") == nil)
