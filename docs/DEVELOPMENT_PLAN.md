@@ -95,6 +95,10 @@ The [current built-in cadence report](reports/M6-CURRENT-BUILTIN-CADENCE.md)
 measures NFR-I5 in both ear layouts on the tested 60 Hz notched display.
 It does not replace the remaining ISL-87 display matrix.
 
+The [constrained viewport report](reports/M6-ISLAND-VIEWPORT-FIT.md) checks
+Monitor, Write, Plan and Question in two signed test viewports. It records
+the display and Dock geometry tests separately from native window evidence.
+
 The [current Connected idle report](reports/M6-CURRENT-CONNECTED-IDLE.md)
 measures NFR-I4 on one signed build with the Island disabled, in Observe,
 and Connected to an empty disposable spool. It separates early idle after
