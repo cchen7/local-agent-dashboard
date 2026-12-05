@@ -1427,8 +1427,8 @@ once, and remains pending if the view collapses. Its deciding controls
 accept only input that began after they were visible for the user's
 double-click interval (0.5–1.5 s); a new head, a reopened panel, or a choice
 that replaces another in place re-arms, while Answer in terminal is immediate.
-Returning to the head after an
-earlier request leaves the queue does not replay the sound. Default timeout 60 s (choices
+Returning to the head after an earlier request leaves the queue does not
+replay the sound. Default timeout 60 s (choices
 30/60/120); cap it at the agent hook deadline minus 5 s and at the launch
 permit's expiry. Changing the setting affects only newly copied Claude launch
 commands. Commands copied before this setting was available keep 60 s.

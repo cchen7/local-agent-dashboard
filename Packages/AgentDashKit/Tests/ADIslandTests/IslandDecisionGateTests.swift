@@ -34,10 +34,26 @@ func decisionGateRearmsReplacedControls() {
     #expect(!gate.accepts(full,inputBegan:20.3))
     #expect(!gate.accepts(summary,inputBegan:30))
     #expect(gate.accepts(full,inputBegan:20.5))
+    let question = IslandDecisionGate.Surface(presentation:second,stage:.request)
     let prepared = IslandDecisionGate.Surface(presentation:second,stage:.preparedAnswers)
-    gate.present(prepared,at:40,delay:0.5)        // "Prepare answers" → "Send answers"
+    gate.present(question,at:30,delay:0.5)
+    let readied = gate.present(prepared,at:40,delay:0.5)   // "Prepare answers" → "Send answers"
+    #expect(readied)
     #expect(!gate.accepts(prepared,inputBegan:40.2))
+    #expect(!gate.accepts(question,inputBegan:45))
     #expect(gate.accepts(prepared,inputBegan:40.6))
+}
+
+@Test("ISL-82: a layout change that replaces a fallback with a decision re-arms")
+func decisionGateRearmsWhenControlsAppear() {
+    var gate = IslandDecisionGate()
+    let fallback = IslandDecisionGate.Surface(presentation:first,stage:.request,controlsShown:false)
+    let shown = IslandDecisionGate.Surface(presentation:first,stage:.request,controlsShown:true)
+    gate.present(fallback,at:1,delay:0.5)
+    let changed = gate.present(shown,at:10,delay:0.5)   // "Open Dashboard" → "Allow once"
+    #expect(changed)
+    #expect(!gate.accepts(shown,inputBegan:10.2))
+    #expect(gate.accepts(shown,inputBegan:10.5))
 }
 
 @Test("ISL-22: re-rendering the same surface keeps its arming time")

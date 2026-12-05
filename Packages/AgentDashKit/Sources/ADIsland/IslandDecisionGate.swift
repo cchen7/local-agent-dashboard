@@ -11,9 +11,13 @@ public struct IslandDecisionGate: Equatable, Sendable {
         public enum Stage: Hashable, Sendable { case request, fullPlan, preparedAnswers }
         public let presentation: UUID
         public let stage: Stage
-        public init(presentation: UUID, stage: Stage) {
+        /// Whether the deciding controls fit. A layout change that swaps a
+        /// fallback (Open Dashboard) for a decision in place is a new surface.
+        public let controlsShown: Bool
+        public init(presentation: UUID, stage: Stage, controlsShown: Bool = true) {
             self.presentation = presentation
             self.stage = stage
+            self.controlsShown = controlsShown
         }
     }
 

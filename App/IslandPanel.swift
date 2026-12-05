@@ -40,7 +40,11 @@ struct IslandPreferences: Codable, Equatable {
     override var canBecomeKey: Bool { editingResponseText }
     override var canBecomeMain: Bool { false }
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown { lastPrimaryPress = event.timestamp }
+        // Date a rapid click series from its first press, so repeated clicks
+        // cannot outlast the arming delay that a double-click cannot.
+        if event.type == .leftMouseDown, event.clickCount <= 1 || lastPrimaryPress == nil {
+            lastPrimaryPress = event.timestamp
+        }
         if event.type == .leftMouseUp { lastPrimaryRelease = event.timestamp }
         super.sendEvent(event)
     }
@@ -723,7 +727,20 @@ struct IslandWriteDenialEditor: Equatable {
             presented.request.isPlan && fullPlanReview == presented ? .fullPlan
             : presented.request.isQuestion && questionDraft?.ready == true ? .preparedAnswers
             : .request
-        return .init(presentation:presented.epoch,stage:stage)
+        return .init(presentation:presented.epoch,stage:stage,controlsShown:decisionControlsShown(presented))
+    }
+
+    private func decisionControlsShown(_ presented: IslandQualificationPresentation) -> Bool {
+        guard let panel = panels[presented.screen], let screen = panel.screen else { return false }
+        let height = panel.frame.height-max(24,screen.safeAreaInsets.top)
+        if presented.request.isPlan {
+            return currentPlan?.blocks.isEmpty == false && IslandPlanPreview.fitsPlan(height:height,hasActions:true)
+        }
+        if presented.request.isQuestion { return IslandQuestionPreview.fitsChoices(height:height) }
+        if presented.request.isRespondWrite {
+            return liveQualificationQueue.map { IslandSurface.canReviewWrite(height:height,queue:$0) } ?? false
+        }
+        return true
     }
 
     private func syncDecisionArming() {
@@ -734,7 +751,8 @@ struct IslandWriteDenialEditor: Equatable {
         armingDecision = surface
         guard let surface else { return }
         decisionArmingTask = Task { [weak self] in
-            try? await Task.sleep(for:.seconds(delay))
+            // Uptime, like the gate, does not advance while the Mac sleeps.
+            try? await Task.sleep(for:.seconds(delay),clock:.suspending)
             guard let self, !Task.isCancelled, self.armingDecision == surface else { return }
             self.armingDecision = nil
         }
