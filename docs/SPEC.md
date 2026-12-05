@@ -1377,6 +1377,11 @@ agent evidence or the user's consent.
 | Connected (non-blocking hooks) | Precise events and terminal hints; Jump to the app; a reminder when the user is needed. | Hooks return immediately; the terminal remains responsible for its own prompt. |
 | Respond (additional opt-in) | The user can explicitly answer a verified request in the island. | Require verified decision **and fallback** on that agent/client/version. With no proof, do not install a blocking hook. |
 
+An explicit Codex CLI 0.173.0 launch can instead show a six-second local
+reminder for a verified native shell prompt. The callback exits without
+answering or waiting for the App; the record has no operation text or
+decision controls. The app does not infer that a prompt remains open.
+
 **Agent coverage.** Claude Code is targeted for permission, question and plan;
 Codex CLI/app for permission; Copilot CLI/app for Connected, with permission
 only on a verified surface. Test desktop apps separately: if personal hooks
@@ -1507,6 +1512,11 @@ version. Log only counts and error codes, including in both helpers.
 The explicit Claude launch commands bind one verified tool (Write,
 AskUserQuestion, or ExitPlanMode) to one CLI launch; the unselected tools
 stay in the CLI.
+
+The Codex reminder copy command configures one local CLI invocation.
+The helper verifies its exact signed process and launch arguments against
+the opted-in reader's permit. It publishes only a short-lived notice;
+it cannot answer a request and makes no permanent hook or trust entry.
 For a supported questionnaire, the helper keeps the original questions in
 memory and publishes the masked display copy. The App sends only the
 explicitly reviewed positions and eligible Other text. The helper maps those

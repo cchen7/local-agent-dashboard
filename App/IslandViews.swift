@@ -131,10 +131,13 @@ struct IslandSettingsPane: View {
         }
         LabeledContent("Codex") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.codex")
         LabeledContent("Grok Build") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.grok")
-        if bridge.canEnableRespond || bridge.respondEnabled {
+        if bridge.canEnableRespond || bridge.respondEnabled || bridge.codexShellEnabled {
             Toggle("Review Claude requests",isOn:.init(get:{ bridge.respondEnabled },
                                                               set:{ bridge.setRespondEnabled($0) }))
                 .accessibilityIdentifier("island.respond.enabled")
+            Toggle("Show Codex terminal reminders",isOn:.init(get:{ bridge.codexShellEnabled },
+                                                               set:{ bridge.setCodexShellEnabled($0) }))
+                .accessibilityIdentifier("island.codexShell.enabled")
         }
         if bridge.respondEnabled {
             Text("Choose what to review in one Claude Code 2.1.337 session. Reviews turn off when you disconnect or quit.")
@@ -154,6 +157,11 @@ struct IslandSettingsPane: View {
                 .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyQuestion")
             Button("Copy plan launch command") { bridge.copyRespondLaunchCommand(.plan) }
                 .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyPlan")
+        } else if bridge.codexShellEnabled {
+            Text("Show brief reminders in one Codex CLI 0.173.0 session (Homebrew). Review and answer requests in its terminal.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Copy Codex reminder launch command") { bridge.copyCodexShellCommand() }
+                .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.codexShell.copyLaunch")
         } else {
             Text("Approvals stay in the terminal.").font(.caption).foregroundStyle(.secondary)
         }
@@ -310,6 +318,18 @@ struct IslandSurface: View {
                     IslandPlanPreview(plan:planPreview,available:available,controller:controller,
                                       presentation:planRequest,queue:approvalQueue,showsWaiting:showsWaiting)
                         .id(planRequest?.epoch)
+                } else if open, qualificationPresentation?.request.isCodexShellNotice == true {
+                    ears().foregroundStyle(.white).frame(height:top)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("Check Codex in Terminal").font(.headline)
+                            .accessibilityIdentifier("island.codexShell.notice")
+                        Text("Review this request in the Codex terminal.").font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Spacer()
+                            Button("Collapse",action:controller.close)
+                                .buttonStyle(.borderless).accessibilityIdentifier("island.codexShell.notice.close")
+                        }
+                    }.padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                 } else if open, let approvalPreview {
                     let available = geometry.size.height-top
                     let editor = qualificationPresentation.flatMap { controller.writeDenialEditor(for:$0) }

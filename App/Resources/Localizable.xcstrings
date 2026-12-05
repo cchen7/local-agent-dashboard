@@ -36,6 +36,41 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "有一条待处理的请求。" } }
       }
     },
+    "Show Codex terminal reminders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Show Codex terminal reminders" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "显示 Codex 终端提醒" } }
+      }
+    },
+    "Show brief reminders in one Codex CLI 0.173.0 session (Homebrew). Review and answer requests in its terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Show brief reminders in one Codex CLI 0.173.0 session (Homebrew). Review and answer requests in its terminal." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在一个 Codex CLI 0.173.0 会话（Homebrew）中显示短暂提醒。请在该终端审核并处理请求。" } }
+      }
+    },
+    "Copy Codex reminder launch command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Copy Codex reminder launch command" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "复制 Codex 提醒启动命令" } }
+      }
+    },
+    "Check Codex in Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Check Codex in Terminal" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在终端查看 Codex" } }
+      }
+    },
+    "Review this request in the Codex terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Review this request in the Codex terminal." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请在 Codex 终端审核此请求。" } }
+      }
+    },
     "Deny with reason…": {
       "extractionState": "manual",
       "localizations": {

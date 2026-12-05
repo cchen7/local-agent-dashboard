@@ -350,6 +350,63 @@ func respondWriteRefusesApprovalForAnIncompletePreview() throws {
     #expect(mailbox.poll(pending) == .released)
 }
 
+@Test("Codex notices cannot accept or consume an approval decision")
+func codexNoticeIsOnlyAReaderHint() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquireCodexShellReader()
+    let codex = try IslandPermissionMailbox(directory:f.root,lane:.codexShell)
+    let claude = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    let owner = try #require(try codex.currentRespondOwner())
+    let process = try #require(BridgeProcessIdentity.running(getpid()))
+    #expect(try claude.currentRespondOwner() == nil)
+    let notice = try #require(try codex.open(sessionID:"fixture",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,
+                                           expectedOwner:owner,sourceProcess:process))
+    let record = try #require(try reader.pendingPermissions().first)
+    let file = try #require(try BridgeDirectory.anchor(f.root).child("codex-notices").read("notice.json"))
+    let object = try #require(try JSONSerialization.jsonObject(with:file.data) as? [String:Any])
+    #expect(Set(object.keys) == ["v","id","heartbeatOwner","sessionID","issued","expires","sourceProcess"])
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(record,decision:.allowOnce) }
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(record,decision:.deny(nil)) }
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(record,decision:.release) }
+    #expect(try f.responseDir().names().isEmpty)
+    #expect(codex.poll(notice,instant:notice.deadline) == .released)
+}
+
+@Test("Repeated Codex notices replace one owned slot and never accumulate in Claude's queue")
+func codexNoticesStayOutOfClaudeInventory() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let process = try #require(BridgeProcessIdentity.running(getpid()))
+    let root = try BridgeDirectory.anchor(f.root,privateMode:true)
+    do {
+        let reader = try f.readerSpool.acquireCodexShellReader()
+        let codex = try IslandPermissionMailbox(directory:f.root,lane:.codexShell)
+        let owner = try #require(try codex.currentRespondOwner())
+        var newest: UUID?
+        for _ in 0..<130 {
+            newest = try #require(try codex.open(sessionID:"fixture",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,
+                                                expectedOwner:owner,sourceProcess:process)).request.id
+        }
+        #expect(try reader.pendingPermissions().map(\.id) == [newest].compactMap { $0 })
+        let slot = try root.child("codex-notices")
+        #expect(try slot.names() == ["notice.json"])
+        #expect(try root.child("requests").names().isEmpty)
+        let owned = try #require(try slot.read("notice.json"))
+        let slotPath = f.root.appendingPathComponent("codex-notices/notice.json").path
+        #expect(removexattr(slotPath,RespondRetention.attribute,0) == 0)
+        #expect(try codex.open(sessionID:"fixture",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,
+                               expectedOwner:owner,sourceProcess:process) == nil)
+        #expect(try slot.read("notice.json")?.identity == owned.identity)
+        #expect(try slot.read("notice.json")?.data == owned.data)
+        let unowned = Data("a user file the bridge must not replace".utf8)
+        try slot.put(unowned,name:"notice.json",existing:owned)
+        #expect(try codex.open(sessionID:"fixture",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,
+                               expectedOwner:owner,sourceProcess:process) == nil)
+        #expect(try slot.read("notice.json")?.data == unowned)
+    }
+    let claude = try f.readerSpool.acquireRespondReader()
+    #expect(try claude.pendingPermissions().isEmpty)
+}
+
 @Test("ISL-20: explicit Write denial masks the reason before publication and cannot allow Write")
 func respondWriteProtectsItsDenialReason() throws {
     let f = try PermissionFixture(); defer { f.cleanup() }
