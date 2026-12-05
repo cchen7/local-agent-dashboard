@@ -1441,7 +1441,20 @@ command where supported. Synthesize the built-in sounds locally (≤1.5 s);
 offer per-event toggles, volume/mute and default suppression when that terminal
 is frontmost. Use a local needs-you notification if the island is hidden.
 Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
-malformed packs). Island settings control displays, expansion, readout, sounds
+malformed packs). Choose the folder in Island Settings. Example manifest:
+
+```json
+{"version":1,"name":"Soft sounds","sounds":{"done":"done.wav","failed":"failed.aiff"}}
+```
+
+Use the keys `approval`, `question`, `planReady`, `done`, `failed` and
+`started`. Only enabled events in the current tier can play. Omitted events
+use built-in sounds. References are file names in the selected local folder,
+with no symlinks or subfolders. A valid import is copied into the App container;
+changing or deleting the source does not affect it. An invalid replacement
+leaves the active pack intact; Settings can restore built-in sounds.
+
+Island settings control displays, expansion, readout, sounds
 and response timeout; Respond is off until eligible hooks exist and the user opts in.
 Show per-agent hook status, trust/error, config path and a **copy command**
 action. Read installer status from the spool and show last event/pending count.
