@@ -265,7 +265,7 @@ Automation from the ordinary App. See the [M6 gates](DEVELOPMENT_PLAN.md#m6-dyna
 | EXP-I4 · Signed sandbox and consent | PR #52 verified explicit folder selection, bookmark restore, and rejection of a replaced directory in the signed SyntheticQA App. The distribution helper signature check was a separate run. This qualifies the selected-spool path; the ordinary App has no Apple Events grant or precise Jump qualification. |
 | EXP-I5 · Desktop callback consumers | Unqualified. Codex and Copilot desktop hook delivery was not established by the CLI/helper checks. Where desktop logs are supported they can feed Observe; do not install a blocking registration on the assumption that only the CLI consumes it. |
 | EXP-I6 · Terminal selection | PR #52 verified app-level activation of the originally recorded Ghostty process and refusal of a later process of the same bundle. The code tests TTY matching and Ghostty ambiguity synthetically. [Draft #54](https://github.com/cchen7/local-agent-dashboard/pull/54) qualifies chooser behavior only in SyntheticQA. The ordinary App has not qualified precise selection or denied-consent fallback for Ghostty, Terminal or iTerm2. |
-| EXP-I7 · Local Claude limit sample | No Claude on-disk rate-limit record is qualified for display. This is not a claim that none exists. The separate Codex `token_count.payload.rate_limits` decoder does not establish a Claude counterpart. No usage API is called. |
+| EXP-I7 · Local Claude limit sample | The bounded on-disk check below found no matching record. Claude rate limits remain unqualified for display. The separate Codex `token_count.payload.rate_limits` decoder does not establish a Claude counterpart. No usage API is called. |
 | EXP-I8 · Automatic crowded-menu detection (optional) | Unqualified. Standard and Compact ears remain manual choices; do not request Screen Recording access to infer menu crowding. |
 
 | Surface | Available in the merged implementation |
@@ -279,5 +279,22 @@ Automation from the ordinary App. See the [M6 gates](DEVELOPMENT_PLAN.md#m6-dyna
 To change an unqualified row, record the exact client or terminal build and
 the tested surface, retain sanitized success and failure evidence, and pass
 the applicable [SPEC §19](SPEC.md#19-dynamic-island-fr-001-v03-m6) gate.
-The [capture comparison](reports/M6-CAPTURE.md) qualifies only its stated
-app-filtered recording mode, not every recorder or the entire display matrix.
+The [capture comparison](reports/M6-CAPTURE.md) qualifies only its scoped
+app-filtered recording and controlled display-source stream, not every
+recorder or the entire display matrix.
+
+### EXP-I7 · Bounded on-disk sample
+
+On one host, a read-only check with networking disabled inspected up to the
+last 128 KiB of each of 32 recent primary Claude project JSONL files
+(1,482 complete JSON objects) plus the local `stats-cache.json`. It found no
+`rate_limit_event` or recognized limit field in the checked record, usage
+and typed payload fields. It retained only schema and aggregate counts.
+None of the sampled rows was stamped with the installed CLI version
+(2.1.336), so this is not coverage of that version or of other files and
+profiles.
+
+The official [status line input](https://code.claude.com/docs/en/statusline)
+and [Agent SDK events](https://code.claude.com/docs/en/agent-sdk/python#ratelimitevent)
+describe live metadata. Those interfaces do not establish that the same
+fields are saved in the project transcripts or the stats cache.
