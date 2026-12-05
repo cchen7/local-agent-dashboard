@@ -361,12 +361,6 @@ struct IslandPreferences: Codable, Equatable {
         panel.sharingType = model.islandPreferences.allowCapture ? .readOnly : .none
         panel.place(fit,on:screen)
         if !panel.isVisible { panel.orderFrontRegardless() }
-        #if AGENTDASH_SYNTHETIC_ONLY
-        if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
-            FileHandle.standardOutput.write(Data(
-                "synthetic-island: panel \(id) number \(panel.windowNumber) flags \(panel.collectionBehavior.rawValue) active \(panel.isOnActiveSpace)\n".utf8))
-        }
-        #endif
         if replacedHoveredPanel && open && panel.isOnActiveSpace && panel.frame.contains(NSEvent.mouseLocation) {
             // An expanded replacement can receive mouse exit without a new
             // arrival when its tracking area is created under the pointer.
