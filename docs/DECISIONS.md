@@ -1216,3 +1216,13 @@ window and return the original event unchanged. Stop both observers on
 collapse or screen removal; neither observer handles keys or collects
 click details. This changes presentation only and does not request access,
 answer a request, or change the Done timer.
+
+## DEV-120 — Bind failure Jump to that turn's terminal (ISL-61)
+
+Offer Jump only when a permitted Connected start is strictly older than
+the failed turn's indexed prompt and has a process identity. Capture the
+scope when the banner is made. An end, newer start or loss of eligibility
+removes the action; refreshing the old banner cannot give it a replacement
+target. Recheck that scope and the running instance before activating.
+This action activates the app only. A missing process leaves the error and
+the Dashboard action visible.

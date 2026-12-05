@@ -164,6 +164,14 @@ struct IslandSurface: View {
                         }
                         HStack {
                             Button("Open in Dashboard") { controller.dashboard(card.id) }
+                            if let target = controller.failureJump(on:screenID) {
+                                Button("Jump to Terminal") { controller.jumpFromFailure(target,on:screenID) }
+                                    .accessibilityIdentifier("island.banner.jump")
+                                if controller.unavailableFailureJump == target.id {
+                                    Text("Terminal unavailable").lineLimit(1).foregroundStyle(.secondary)
+                                        .accessibilityIdentifier("island.banner.terminalUnavailable")
+                                }
+                            }
                             if card.status == .failed, resume != nil {
                                 Button("Copy Resume Command") { copyResume(card.id) }
                             }

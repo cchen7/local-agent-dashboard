@@ -375,6 +375,23 @@
         }
       }
     },
+    "Jump to Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jump to Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳转到终端"
+          }
+        }
+      }
+    },
     "Terminal unavailable": {
       "extractionState": "manual",
       "localizations": {
