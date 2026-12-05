@@ -822,25 +822,38 @@ struct IslandWriteDenialEditor: Equatable {
             case .planFeedback: planInputUnavailable = true
             case .writeDenial: writeDenialInputUnavailable = true
             }
+        } else if case .writeDenial = editor {
+            NotificationCenter.default.addObserver(self,selector:#selector(writeDenialLostFocus(_:)),
+                                                   name:NSWindow.didResignKeyNotification,object:panel)
         }
+    }
+
+    @objc private func writeDenialLostFocus(_ notification: Notification) {
+        guard case .writeDenial(let editor) = responseEditor,
+              let window = notification.object as? NSWindow, window === panels[editor.presentation.screen]
+        else { return }
+        finishResponseText(on:editor.presentation.screen,restoreFocus:false)
     }
 
     func finishQuestionText(on id: UInt32) {
         if questionEditor == id { finishResponseText(on:id) }
     }
 
-    private func finishResponseText(on id: UInt32) {
-        guard responseEditor?.screen == id else { return }
+    private func finishResponseText(on id: UInt32, restoreFocus: Bool = true) {
+        guard let editor = responseEditor, editor.screen == id else { return }
         responseEditor = nil
         let origin = responsePriorWindow
         responsePriorWindow = nil
+        if case .writeDenial = editor {
+            NotificationCenter.default.removeObserver(self,name:NSWindow.didResignKeyNotification,object:panels[id])
+        }
         if let panel = panels[id] {
             _ = panel.makeFirstResponder(nil)
             let wasKey = panel.isKeyWindow
             panel.editingResponseText = false
             if wasKey {
                 panel.resignKey()
-                if NSApp.isActive, origin?.isVisible == true, origin?.isOnActiveSpace == true {
+                if restoreFocus, NSApp.isActive, origin?.isVisible == true, origin?.isOnActiveSpace == true {
                     origin?.makeKey()
                 }
             }

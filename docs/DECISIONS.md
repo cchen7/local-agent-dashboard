@@ -1566,7 +1566,8 @@ a permission decision; the original Claude prompt remains available.
 
 The existing Deny action still needs no text. A separate reason editor
 holds key focus only while editing an explicitly chosen Write request.
-Canceling, closing the panel or changing the request discards its draft.
+Canceling, losing key focus, closing the panel or changing the request
+discards its draft.
 Return is kept inside the editor. The panel and mailbox recheck the active
 request and the bridge sends the protected reason only for a valid explicit
 denial. No new hook or response format is needed.
