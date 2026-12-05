@@ -33,13 +33,34 @@ target ID and TTY current in the window. No ordinal was used for that
 selection. This is one actual reorder on the same isolated iTerm2 build
 and does not qualify every reorder, cross-window move or disappearance.
 
-This qualifies native selection and readback inside the tested iTerm2
-fixture. It does not qualify the ordinary App, foreground handoff,
-TTY reuse, or denied and revoked consent. With the
+## Native TTY reuse
+
+A separate signed metadata probe kept the ordinary App's frozen sandbox
+entitlements. It could `lstat` a disposable, owned PTY without opening
+the endpoint, while a known synthetic file outside the sandbox remained
+unreadable. Eight controlled reallocations reused the PTY name and
+device number; all eight had different inodes. The creation timestamp
+alone did not distinguish those pairs.
+
+In another isolated iTerm2 run, the signed host closed an inert test
+session and waited for its original PTY to be released or replaced.
+After opening two replacement tabs, one had reused the old TTY name
+with a different device fingerprint and native session ID. Reading the
+old ID still failed; the host did not send selection to it.
+
+This demonstrates one native reuse case and the metadata available to
+the sandbox. It does not show that a metadata check alone makes an
+Apple Events selection atomic, or that every TTY is distinguishable
+under every reuse sequence.
+
+The fixture tests do not qualify the ordinary App, foreground handoff,
+or denied and revoked consent. With the
 restoration server enabled, the isolated launch did not advance to a
 testable session. Keep application-level activation as the product
 behavior until the remaining signed-App gates pass.
 
 Apple Terminal's separate sandboxed fixture exposed a window ID and 11
-tab controls but did not expose a usable terminal TTY. It is not
-qualified by the iTerm2 result.
+tab controls. A second fixture used the native **New Command** dialog
+to request an inert executable without a shell, but the new window
+still did not return a usable TTY. Apple Terminal is not qualified
+by the iTerm2 result.
