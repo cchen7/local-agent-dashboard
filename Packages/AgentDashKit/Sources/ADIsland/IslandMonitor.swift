@@ -10,6 +10,7 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
     public let status: SessionStatus
     public let title, project, prompt, tool, reply: String?
     public let started, activity, promptTime: Int64?
+    public let promptReference: IslandPromptReference?
 
     public init(_ row: IndexedIslandSession) {
         func preview(_ text: String?, limit: Int) -> String? {
@@ -28,14 +29,19 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
             tool = nil
         }
         reply = preview(row.lastReply, limit: 300)
-        started = row.started; activity = row.activity; promptTime = row.promptTime
+        started = row.started; activity = row.activity; promptTime = row.promptTime; promptReference = row.promptReference
     }
 }
 
 public struct IslandMonitor: Sendable {
     public private(set) var live: [IslandCard] = []
     public private(set) var banner: IslandCard?
-    private struct Seen: Sendable { var status: SessionStatus; var ended: Bool }
+    private struct Seen: Sendable {
+        var status: SessionStatus
+        var finished: Bool
+        var prompt: IslandPromptReference?
+        var wasLive: Bool { status == .running || status == .waiting }
+    }
     private var previous: [SessionKey: Seen] = [:]
     public private(set) var seeded = false
 
@@ -48,19 +54,40 @@ public struct IslandMonitor: Sendable {
     @discardableResult public mutating func ingest(_ rows: [IndexedIslandSession]) -> Bool {
         let visible = rows.filter { $0.status == .running || $0.status == .waiting }
         live = visible.map(IslandCard.init)
-        defer { previous = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, Seen(status:$0.status, ended:$0.turnEnded)) }); seeded = true }
+        defer {
+            var next: [SessionKey:Seen] = [:]
+            for row in rows {
+                if row.statusConfirmed {
+                    next[row.id] = Seen(status:row.status,finished:Self.finished(row),prompt:row.promptReference)
+                } else if let prior = previous[row.id] {
+                    // The index has new records but still has the old inferred status.
+                    next[row.id] = prior
+                } else if row.status == .running || row.status == .waiting {
+                    next[row.id] = Seen(status:row.status,finished:false,prompt:row.promptReference)
+                }
+            }
+            previous = next; seeded = true
+        }
         guard seeded else { return false }
-        if let banner, !rows.contains(where: { $0.id == banner.id && $0.status != .running }) { self.banner = nil }
+        if let banner, !rows.contains(where: {
+            $0.id == banner.id && $0.status != .running && $0.promptReference?.key == banner.promptReference?.key
+        }) { self.banner = nil }
         let finished = rows.filter { row in
-            guard let prior = previous[row.id] else { return false }
-            let wasLive = prior.status == .running || prior.status == .waiting
-            if row.status == .failed { return wasLive }
-            return wasLive && !prior.ended && (row.status == .completed || row.turnEnded)
+            guard row.statusConfirmed, Self.finished(row), let prior = previous[row.id] else { return false }
+            if row.promptReference?.key == prior.prompt?.key {
+                return prior.wasLive && (row.status == .failed || !prior.finished)
+            }
+            // GRDB can coalesce the intermediate running snapshot of a fast turn.
+            guard let prompt = row.promptReference else { return false }
+            return prior.prompt.map { prompt.follows($0) } ?? true
         }
         guard let chosen = (finished.first { $0.status == .failed } ?? finished.first) else { return false }
         if banner?.status == .failed, chosen.status != .failed { return false }
         banner = IslandCard(chosen)
         return true
+    }
+    private static func finished(_ row: IndexedIslandSession) -> Bool {
+        row.status == .failed || row.status == .completed || row.turnEnded
     }
     public mutating func dismissBanner() { banner = nil }
 }
@@ -76,5 +103,19 @@ public struct IslandFit: Equatable, Sendable {
         let x = min(max(left, center - width / 2), right - width)
         frame = CGRect(x: x, y: display.maxY - height, width: width, height: height)
         compact = display.height < 760 || availableHeight < 330
+    }
+}
+
+public enum IslandMonitorLayout {
+    public static let filters: CGFloat = 34
+    public static let footer: CGFloat = 38
+    public static let rowSpacing: CGFloat = 5
+
+    public static func rowHeight(compact: Bool) -> CGFloat { compact ? 44 : 70 }
+
+    /// Height below the ears, including a complete first row and fixed controls.
+    public static func height(cardCount: Int, compact: Bool) -> CGFloat {
+        let rows = CGFloat(min(5, max(1, cardCount)))
+        return filters + footer + rows * rowHeight(compact:compact) + (rows - 1) * rowSpacing
     }
 }

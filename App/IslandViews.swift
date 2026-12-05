@@ -52,7 +52,7 @@ struct IslandSurface: View {
     let compact: Bool, open: Bool, banner: Bool
     @State private var filter = IslandFilter.all
     @State private var resume: String?
-    @State private var turn: IslandTurnReadout?
+    @State private var turn: (card: IslandCard, readout: IslandTurnReadout)?
     private var monitor: IslandMonitor { controller.monitor }
     private var rows: [IslandCard] {
         switch filter { case .all: monitor.live; case .running: monitor.live.filter { $0.status == .running }; case .needs: [] }
@@ -68,20 +68,20 @@ struct IslandSurface: View {
             VStack(spacing:0) {
                 if open {
                     ears.foregroundStyle(.white).frame(height:top)
-                    filters.padding(.horizontal,12).frame(height:34)
-                    if geometry.size.height < top+125 {
+                    filters.padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
+                    if geometry.size.height < top+IslandMonitorLayout.height(cardCount:1,compact:compact) {
                         Text("Open Dashboard to see all sessions").font(.caption).frame(maxHeight:.infinity)
                     } else if rows.isEmpty {
                         Text(filter == .needs ? "No requests in Observe" : "No active sessions")
                             .foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else {
                         ScrollView {
-                            LazyVStack(spacing:5) {
+                            LazyVStack(spacing:IslandMonitorLayout.rowSpacing) {
                                 ForEach(rows) { card in cardRow(card,narrow:geometry.size.width < 560) }
                             }.padding(.horizontal,12)
                         }
                     }
-                    footer.frame(height:38)
+                    footer.frame(height:IslandMonitorLayout.footer)
                 } else if banner, let card = monitor.banner {
                     ears.frame(height:top)
                     VStack(alignment:.leading,spacing:5) {
@@ -93,7 +93,8 @@ struct IslandSurface: View {
                             Text(card.status == .failed ? "Failed" : "Done").font(.caption)
                         }
                         if let project = card.project { Text(verbatim:project).font(.caption2).foregroundStyle(.secondary) }
-                        if let turn {
+                        if let evidence = turn, evidence.card == card {
+                            let turn = evidence.readout
                             HStack(spacing:6) {
                                 Text(Duration.seconds(turn.elapsed).formatted(.units(allowed:[.hours,.minutes,.seconds],maximumUnitCount:2)))
                                 if let tokens = turn.tokens { Text(verbatim:tokens.formatted(.number.notation(.compactName)) + " tok") }
@@ -102,7 +103,11 @@ struct IslandSurface: View {
                                 if let added = turn.addedLines, let removed = turn.removedLines { Text(verbatim:"+\(added) / −\(removed)") }
                             }.font(.caption2).foregroundStyle(.secondary).help("Since the last indexed prompt")
                         }
-                        if let reply = card.reply { Text(verbatim:reply).font(.caption).lineLimit(2) }
+                        if let reply = card.reply {
+                            Text(verbatim:reply).font(.caption).lineLimit(2)
+                        } else if card.status == .failed {
+                            Text("No error details were indexed.").font(.caption).foregroundStyle(.secondary)
+                        }
                         HStack {
                             Button("Open in Dashboard") { controller.dashboard(card.id) }
                             if card.status == .failed, resume != nil {
@@ -112,9 +117,12 @@ struct IslandSurface: View {
                     }.padding(.horizontal,16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                     .task(id:card) {
                         turn = nil
-                        if let start = card.promptTime, let end = card.activity, let store = controller.model.store {
-                            let readout = try? await Task.detached(priority:.utility) { try store.islandTurnReadout(card.id,from:start,through:end) }.value
-                            if !Task.isCancelled { turn = readout }
+                        if let start = card.promptTime, let end = card.activity, let prompt = card.promptReference,
+                           let store = controller.model.store {
+                            let readout = try? await Task.detached(priority:.utility) {
+                                try store.islandTurnReadout(card.id,from:start,through:end,promptEventID:prompt.eventID)
+                            }.value
+                            if !Task.isCancelled { turn = readout.map { (card,$0) } }
                         }
                         await checkResume(card.id)
                     }
@@ -211,7 +219,7 @@ struct IslandSurface: View {
                 if !compact, let prompt = card.prompt { Text(verbatim:prompt).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 if let tool = card.tool { Text(verbatim:tool).font(.caption.monospaced()).lineLimit(1) }
             }.padding(.horizontal,10).padding(.vertical,5)
-            .frame(maxWidth:.infinity,alignment:.leading).frame(height:compact ? 44 : 70,alignment:.leading)
+            .frame(maxWidth:.infinity,alignment:.leading).frame(height:IslandMonitorLayout.rowHeight(compact:compact),alignment:.leading)
             .background(Color.white.opacity(0.075),in:RoundedRectangle(cornerRadius:12))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("island.card."+card.id.nativeID)

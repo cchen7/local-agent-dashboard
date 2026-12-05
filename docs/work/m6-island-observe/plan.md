@@ -18,6 +18,11 @@ tool. No terminal app is guessed. On a Done/Failed banner, usage and recorded
 file edits are scoped to the latest indexed prompt; coarse counts and unknown
 prices are omitted. No session-wide aggregate is presented as a turn total.
 
+Use the indexed prompt to identify a turn, even when the observation skips an
+intermediate Running snapshot. Wait for status inference to catch up with the
+new index records before showing a completion. A reply or failure preview must
+follow that prompt in file order (sequence, then event ID).
+
 The isolated SyntheticQA build accepts its usual `--synthetic` and
 `--synthetic-showcase` flags; enable this overlay with
 `AGENTDASH_SYNTHETIC_ISLAND=1`. Other synthetic launches leave it disabled.

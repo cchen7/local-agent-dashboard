@@ -225,11 +225,10 @@ struct IslandPreferences: Codable, Equatable {
         let ear: CGFloat = model.islandPreferences.compactEars ? 36 : 112
         let top = max(24,screen.safeAreaInsets.top)
         let banner = monitor.banner != nil && !open
-        let maxCards = min(5,max(1,monitor.live.count))
         let available = min(screen.frame.height * 0.8, screen.frame.maxY-screen.visibleFrame.minY-12)
         let compact = screen.frame.height < 760 || available < 330
         let ideal = CGSize(width: open ? 660 : banner ? 600 : 2*ear+gap,
-                           height: open ? top+72+CGFloat(maxCards)*(compact ? 49 : 75)-5 : banner ? top+124 : top)
+                           height: open ? top+IslandMonitorLayout.height(cardCount:monitor.live.count,compact:compact) : banner ? top+124 : top)
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
         let surface = IslandSurface(controller: self, screenID: id, gap: gap, top: top, compact: fit.compact, open: open, banner: banner)
         let panel: OverlayPanel

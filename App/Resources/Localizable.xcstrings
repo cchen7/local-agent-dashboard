@@ -460,6 +460,23 @@
         }
       }
     },
+    "No error details were indexed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No error details were indexed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "索引中没有错误详情。"
+          }
+        }
+      }
+    },
     "No requests in Observe": {
       "extractionState": "manual",
       "localizations": {

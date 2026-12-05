@@ -33,6 +33,18 @@ func maskToolTargetBeforeJoiningTheToolName() {
     #expect(monitor.mode == .idle)
 }
 
+@Test func oneCompactCardFitsWithFixedControlsOnTheSmallestDisplay() {
+    let display = CGRect(x:0, y:0, width:1024, height:640)
+    let visible = CGRect(x:0, y:64, width:1024, height:552)
+    let earsHeight: CGFloat = 24
+    let ideal = earsHeight + IslandMonitorLayout.height(cardCount:1,compact:true)
+    let fit = IslandFit(display:display, visible:visible, center:display.midX, desired:.init(width:660,height:ideal))
+    #expect(fit.compact)
+    // Keep 34 pt filters + 44 pt card + 38 pt footer below the ears.
+    #expect(fit.frame.height - earsHeight == 116)
+    #expect(fit.frame.height - earsHeight >= IslandMonitorLayout.height(cardCount:1,compact:fit.compact))
+}
+
 @Test func frameFitsRealDisplayCoordinatesIncludingLeftAndBottomDock() {
     for size in [CGSize(width: 1024, height: 640), CGSize(width: 2560, height: 1440)] {
         let display = CGRect(origin: .init(x: -size.width, y: 105), size: size)
@@ -87,6 +99,81 @@ func waitingForNextPromptFinishesExactlyOnce() {
     let rerun = state.ingest([row(.completed)])
     #expect(!rerun)
     #expect(state.mode == .done)
+}
+
+@Test("Coalesced turns show the new completion once, after its status is confirmed")
+func coalescedTurnDoesNotInheritThePreviousCompletion() {
+    let id = SessionKey(agent:.copilot,nativeID:"synthetic")
+    func row(_ prompt: Int64, status: SessionStatus, ended: Bool = false,
+             confirmed: Bool = true) -> IndexedIslandSession {
+        .init(id:id,status:status,title:nil,project:nil,prompt:"same words",tool:nil,lastReply:nil,started:nil,activity:100,
+              promptTime:100,turnEnded:ended,promptReference:.init(sequence:7,eventID:prompt,key:"fixture-\(prompt)"),
+              statusConfirmed:confirmed)
+    }
+    var monitor = IslandMonitor()
+    let initial = monitor.ingest([row(1,status:.running)])
+    let first = monitor.ingest([row(1,status:.waiting,ended:true)])
+    #expect(!initial && first)
+    #expect(monitor.banner?.promptReference?.eventID == 1)
+
+    // The parser inserted a prompt and reply, and the previous status is
+    // still waitingForReply. There is no intervening observed running row.
+    let dirty = monitor.ingest([row(2,status:.waiting,ended:true,confirmed:false)])
+    #expect(!dirty)
+    #expect(monitor.banner == nil)
+    let second = monitor.ingest([row(2,status:.waiting,ended:true)])
+    #expect(second)
+    #expect(monitor.banner?.promptReference?.eventID == 2)
+    let repeatCompletion = monitor.ingest([row(2,status:.completed)])
+    #expect(!repeatCompletion)
+}
+
+@Test("A confirmed banner reads only the current turn's reply or failed tool evidence", .timeLimit(.minutes(1)))
+func confirmedBannerDoesNotReplayPreviousReplyWithSameSequence() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("island-reply-"+UUID().uuidString)
+    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:dir) }
+    let store = try AgentStore(databaseURL:dir.appendingPathComponent("index.sqlite"))
+    let source = try store.upsertSource(.init(agent:.codex,label:"Synthetic",rootURL:dir))
+    let id = SessionKey(agent:.codex,nativeID:"same-sequence")
+    func confirm(_ status: SessionStatus, _ reason: String) throws {
+        let item = try #require(try store.statusWork(at:100_000).first)
+        _ = try store.applyStatuses([.init(id:item.id,revision:item.revision,status:status,reason:reason,nextAt:nil)])
+    }
+    try store.write([
+        .session(.init(key:id,sourceID:source,environment:"Local",startedAt:1,lastEventAt:7000,status:.running)),
+        .event(.init(session:id,sequence:7,timestamp:7000,kind:.assistant,text:"previous turn",dedupeKey:"older-reply")),
+        .event(.init(session:id,sequence:7,timestamp:7000,kind:.user,text:"new prompt",dedupeKey:"new-prompt"))
+    ])
+    try confirm(.running,"recentActivity")
+    var updates = store.islandUpdates().makeAsyncIterator()
+    let collected = try await updates.next()
+    let before = try #require(collected?.first)
+    let prompt = try #require(before.promptReference)
+    #expect(prompt.key == "new-prompt")
+    try store.write([.event(.init(session:id,sequence:8,timestamp:7000,kind:.toolResult,
+                                 metadataJSON:#"{"success":true}"#,dedupeKey:"current-success"))])
+    let pending = try await updates.next()
+    #expect(pending?.first?.statusConfirmed == false)
+    try confirm(.waiting,"waitingForReply")
+    let completion = try await updates.next()
+    #expect(completion?.first?.turnEnded == true)
+    #expect(completion?.first?.lastReply == nil)
+
+    try store.write([
+        .event(.init(session:id,sequence:9,timestamp:7000,kind:.toolResult,text:"synthetic write failed",
+                     metadataJSON:#"{"success":false}"#,dedupeKey:"failed-result")),
+        .event(.init(session:id,sequence:10,timestamp:7000,kind:.toolResult,text:"ignore successful output",
+                     metadataJSON:#"{"success":true}"#,dedupeKey:"successful-result"))
+    ])
+    try confirm(.failed,"toolResultError")
+    var failure: IndexedIslandSession?
+    while let row = try await updates.next()?.first {
+        if row.status == .failed && row.statusConfirmed { failure = row; break }
+    }
+    #expect(failure?.lastReply == "synthetic write failed")
+    #expect(try store.islandTurnReadout(id,from:7000,through:7000,promptEventID:prompt.eventID) != nil)
+    #expect(try store.islandTurnReadout(id,from:7000,through:7000,promptEventID:prompt.eventID-1) == nil)
 }
 
 @Test("Banner totals come from this session after this prompt; coarse usage never masquerades as a turn")
