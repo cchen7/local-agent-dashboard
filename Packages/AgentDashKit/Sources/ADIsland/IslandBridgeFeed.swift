@@ -25,8 +25,7 @@ public enum IslandPermissionQualification {
             if isQuestionFixture { return IslandPermissionQualification.questionDraft }
             guard let preview = source.questionPreview else { return nil }
             let questions = preview.questions.compactMap { item -> IslandQuestionDraft.Question? in
-                let options = item.options.compactMap { IslandQuestionDraft.Option(title:$0.label,detail:$0.description) }
-                guard options.count == item.options.count else { return nil }
+                let options = item.options.map { IslandQuestionDraft.Option(protectedTitle:$0.label,protectedDetail:$0.description) }
                 return .init(prompt:item.prompt,options:options,multiple:item.multiple)
             }
             guard questions.count == preview.questions.count else { return nil }

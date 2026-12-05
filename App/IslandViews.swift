@@ -1101,6 +1101,13 @@ struct IslandQuestionPreview: View {
                                     .accessibilityIdentifier("island.question.other.remove")
                             }
                         }.font(.caption).padding(.vertical,4)
+                        if controller.questionInputUnavailable {
+                            HStack {
+                                Text("Open Dashboard to enter Other, or answer in terminal.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Button("Open Dashboard") { controller.dashboard() }.font(.caption)
+                            }
+                        }
                         if let queue, showsWaiting { IslandQueueWaitingRows(queue:queue) }
                     }.padding(.horizontal,14)
                 }.accessibilityIdentifier("island.question.body")

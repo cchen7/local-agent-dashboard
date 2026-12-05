@@ -165,6 +165,7 @@ struct IslandQualificationPresentation: Equatable {
         }
     }
     private var responseEditor: ResponseEditor?
+    private(set) var questionInputUnavailable = false
     var questionEditor: UInt32? {
         if case .question(let screen) = responseEditor { return screen }
         return nil
@@ -331,6 +332,7 @@ struct IslandQualificationPresentation: Equatable {
             approvalSource = approval
             if let responseEditor { finishResponseText(on:responseEditor.screen) }
             questionKeyboardWindow = nil
+            questionInputUnavailable = false
             questionDraft = approval == nil ? Self.qaQuestion : approval?.questionDraft
         }
         let arrival = approval?.id != lastPresentedQualification
@@ -580,6 +582,7 @@ struct IslandQualificationPresentation: Equatable {
     }
     func open(_ id: UInt32, keyboard: Bool = false) {
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
+        questionInputUnavailable = false
         questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.accessibilityIdentifier() == "dashboardWindow"
             ? NSApp.keyWindow : nil
         pendingBannerJump = nil
@@ -708,17 +711,27 @@ struct IslandQualificationPresentation: Equatable {
 
     private func beginResponseText(_ editor: ResponseEditor) {
         let id = editor.screen
-        guard responseEditor == nil, expanded == id,
-              NSApp.isActive, let panel = panels[id], panel.isVisible, panel.isOnActiveSpace,
-              let origin = NSApp.keyWindow, origin.accessibilityIdentifier() == "dashboardWindow"
-        else { return }
+        guard responseEditor == nil, expanded == id, NSApp.modalWindow == nil,
+              let panel = panels[id], panel.isVisible, panel.isOnActiveSpace else { return }
+        let origin = NSApp.isActive ? NSApp.keyWindow : nil
+        switch editor {
+        case .question:
+            questionInputUnavailable = false
+        case .planFeedback:
+            guard origin?.accessibilityIdentifier() == "dashboardWindow" else { return }
+        }
         hoverTask?.cancel()
         responsePriorWindow = origin
         responseEditor = editor
         refreshPanelKeyboard()
+        // The non-activating panel takes key focus only for this explicit
+        // action. Another app can remain the foreground application.
         panel.editingResponseText = true
         panel.makeKey()
-        if !panel.isKeyWindow { finishResponseText(on:id) }
+        if !panel.isKeyWindow {
+            finishResponseText(on:id)
+            if case .question = editor { questionInputUnavailable = true }
+        }
     }
 
     func finishQuestionText(on id: UInt32) {
@@ -750,8 +763,8 @@ struct IslandQualificationPresentation: Equatable {
     }
 
     func saveQuestionOther(_ text: String, on id: UInt32) {
-        guard questionEditor == id, acceptsQuestionOther(text),
-              (panels[id]?.firstResponder as? NSTextView)?.hasMarkedText() != true,
+        guard questionEditor == id, acceptsQuestionOther(text), let panel = panels[id], panel.isKeyWindow,
+              (panel.firstResponder as? NSTextView)?.hasMarkedText() != true,
               questionDraft?.saveOther(text) == true else { return }
         finishQuestionText(on:id)
     }

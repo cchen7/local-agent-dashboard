@@ -13,6 +13,13 @@ public struct IslandQuestionDraft: Equatable, Sendable {
             self.title = title
             self.detail = detail.flatMap { IslandQuestionDraft.display($0, limit: 400) }
         }
+
+        /// The Respond helper has already masked and validated this copy.
+        /// Preserve its intended line breaks rather than flattening the detail.
+        package init(protectedTitle: String, protectedDetail: String) {
+            title = protectedTitle
+            detail = protectedDetail.isEmpty ? nil : protectedDetail
+        }
     }
 
     public struct Question: Equatable, Sendable {

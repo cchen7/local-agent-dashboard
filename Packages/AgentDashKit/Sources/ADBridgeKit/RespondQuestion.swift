@@ -87,10 +87,16 @@ package struct RespondQuestionPreview: Codable, Equatable, Sendable {
     }
 
     fileprivate static func description(_ raw: String) -> String? {
-        guard raw.utf8.count <= 8 * 1024 else { return nil }
-        let masked = SecretMasker.approvalText(raw)
-        let cleaned = removingControls(masked).split(whereSeparator:\.isWhitespace).joined(separator:" ")
-        let safe = SecretMasker.approvalText(cleaned)
+        // Preserve meaningful whitespace. A removed newline or hidden
+        // formatting scalar can change what an option is understood to do.
+        guard raw.utf8.count <= 8 * 1024, raw.unicodeScalars.allSatisfy({ scalar in
+            if scalar.value == 9 || scalar.value == 10 { return true }
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return false
+            default: return true
+            }
+        }) else { return nil }
+        let safe = SecretMasker.approvalText(raw)
         guard safe.count <= 400, safe.utf8.count <= 768 else { return nil }
         return safe
     }

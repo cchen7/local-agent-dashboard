@@ -51,6 +51,16 @@ func questionWireRejectsUnsafeShapes() throws {
     options[0]["preview"] = "Review the difference in the terminal."
     withPreview["options"] = options
     #expect(RespondQuestion(tool([withPreview])) == nil)
+    // A description's line breaks survive into the review; hidden
+    // directionality cannot silently change what a displayed choice means.
+    var explained = question()
+    var details = try #require(explained["options"] as? [[String:Any]])
+    details[0]["description"] = "Safe steps\nRollback steps"
+    explained["options"] = details
+    #expect(RespondQuestion(tool([explained]))?.preview.questions[0].options[0].description == "Safe steps\nRollback steps")
+    details[0]["description"] = "Hidden\u{202e} steps"
+    explained["options"] = details
+    #expect(RespondQuestion(tool([explained])) == nil)
     let parsed = try #require(RespondQuestion(tool([question()])))
     #expect(parsed.updatedInput([.init(optionIndexes:[0],other:"Different, but split")]) == nil)
     #expect(parsed.updatedInput([.init(optionIndexes:[],other:"build check")]) == nil)

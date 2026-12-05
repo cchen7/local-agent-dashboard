@@ -1140,6 +1140,23 @@
         }
       }
     },
+    "Open Dashboard to enter Other, or answer in terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Dashboard to enter Other, or answer in terminal."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请打开仪表板填写其他答案，或在终端回答。"
+          }
+        }
+      }
+    },
     "Test question": {
       "extractionState": "manual",
       "localizations": {
