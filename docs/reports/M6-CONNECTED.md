@@ -80,7 +80,8 @@ IDs. It stores no prompts, commands, transcript locations or configuration
 secrets; the index provides card text. A bundle ID alone does not authorize
 Jump. The hook records the PID and kernel start time only when its same-user
 ancestry includes the matching App executable. Jump checks both before
-activation. The index's privacy verdict takes precedence over a hook's old
+activation. A same-real-user macOS login process can provide a kernel parent
+link, but is never a target itself. The index's privacy verdict takes precedence over a hook's old
 directory, including for a Connected-only card. Sensitive paths
 are omitted before serialization. TTY, terminal-session ID and tmux pane
 metadata are optional. Store only the presence of a tmux session, not the

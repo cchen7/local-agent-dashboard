@@ -295,13 +295,17 @@ struct IslandPreferences: Codable, Equatable {
             ? bridge.connections.terminal(for:current.id,now:.now) : nil
         guard !dashboardOnly, let terminal, let bundle = terminal.bundleID,
               let process = terminal.process, current.terminal == terminal else {
+            IslandJumpService.trace("no current jump target")
             if current.indexed { dashboard(current.id) } else { jumpUnavailable = true }
             return
         }
         let hint = IslandJumpHint(session:current.id,bundleID:bundle,tty:terminal.tty,cwd:terminal.directory,process:process)
         Task { [weak self] in
             guard let self, self.monitor.live.contains(where: { $0.id == current.id && $0.terminal == terminal }),
-                  bridge.connections.terminal(for:current.id,now:.now) == terminal else { return }
+                  bridge.connections.terminal(for:current.id,now:.now) == terminal else {
+                IslandJumpService.trace("connection no longer current")
+                return
+            }
             switch await self.jump.jump(hint) {
             case .activated, .focused: self.close()
             case .unavailable, .choose: self.jumpUnavailable = true

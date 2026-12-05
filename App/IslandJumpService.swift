@@ -12,14 +12,23 @@ import AppKit
                   (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
                       || byte == 45 || byte == 46
               }), let app = NSRunningApplication(processIdentifier:process.pid),
-              !app.isTerminated, app.bundleIdentifier == identifier, app.activationPolicy != .prohibited,
-              let stamp = BridgeProcessIdentity.running(process.pid),
-              stamp.startedAtMicros == process.startedAtMicros else { return nil }
+              !app.isTerminated, app.bundleIdentifier == identifier, app.activationPolicy != .prohibited else {
+            IslandJumpService.trace("application unavailable")
+            return nil
+        }
+        guard let stamp = BridgeProcessIdentity.running(process.pid),
+              stamp.startedAtMicros == process.startedAtMicros else {
+            IslandJumpService.trace("process identity unavailable or changed")
+            return nil
+        }
         return app
     }
 
     func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp? {
-        guard let app = running(bundleID,matching:process), let launched = app.launchDate else { return nil }
+        guard let app = running(bundleID,matching:process) else { return nil }
+        // AppKit doesn't always supply launchDate for a separately started
+        // terminal. Derive it from the exact kernel stamp we just verified.
+        let launched = Date(timeIntervalSince1970:Double(process.startedAtMicros) / 1_000_000)
         let info = app.bundleURL.flatMap(Bundle.init(url:))
         return .init(bundleID: bundleID, pid: app.processIdentifier, launched: launched,
                      build: info?.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
@@ -29,21 +38,26 @@ import AppKit
 
     func activate(_ target: IslandJumpApp) async -> Bool {
         guard let process = target.process, runningApp(bundleID:target.bundleID,matching:process) == target,
-              let app = running(target.bundleID,matching:process), app.processIdentifier == target.pid,
-              app.launchDate == target.launched else { return false }
+              let app = running(target.bundleID,matching:process), app.processIdentifier == target.pid else { return false }
         func confirmFront() async -> Bool {
             for _ in 0..<24 {
                 if Task.isCancelled || app.isTerminated { return false }
                 if let front = NSWorkspace.shared.frontmostApplication,
-                   front.processIdentifier == target.pid, front.launchDate == target.launched { return true }
+                   front.processIdentifier == target.pid, front.bundleIdentifier == target.bundleID,
+                   running(target.bundleID,matching:process) != nil { return true }
                 try? await Task.sleep(for: .milliseconds(25))
             }
             return false
         }
         // LaunchServices may start a replacement if a target quits between
         // checking its PID and opening a folder URL. Only activate this instance.
-        guard !app.isTerminated, app.activate(options: []) else { return false }
-        return await confirmFront()
+        guard !app.isTerminated, app.activate(options: []) else {
+            IslandJumpService.trace("activation declined")
+            return false
+        }
+        let focused = await confirmFront()
+        IslandJumpService.trace(focused ? "focus confirmed" : "focus not confirmed")
+        return focused
     }
 }
 
@@ -58,6 +72,13 @@ import AppKit
     }
     func forget(_ session: SessionKey) { router.forget(session) }
     func forgetAll() { router.forgetAll() }
+
+    static func trace(_ outcome: String) {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        guard ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" else { return }
+        FileHandle.standardOutput.write(Data("synthetic-island-jump: \(outcome)\n".utf8))
+        #endif
+    }
 
     static func isFrontmost(_ terminal: IslandTerminalRecord) -> Bool {
         guard let expected = terminal.process, let app = NSWorkspace.shared.frontmostApplication,
