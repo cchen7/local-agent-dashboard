@@ -47,6 +47,7 @@ public struct IslandSpool: Sendable {
         private let owner: UUID
         private let permissionLease: BridgeDirectory.Lock?
         private let mailbox: IslandPermissionMailbox?
+        private let retention = RespondRetention()
 
         fileprivate init(spool: IslandSpool, lease: BridgeDirectory.Lock, owner: UUID,
                          permissionLease: BridgeDirectory.Lock?, mailbox: IslandPermissionMailbox?) {
@@ -61,7 +62,12 @@ public struct IslandSpool: Sendable {
         public func snapshot(for installations: [BridgeAgent:UUID], now: Date = .now) throws -> [BridgeEvent] {
             try spool.sessionSnapshot(now:now,installations:installations,lease:lease)
         }
-        public func prune() throws { _ = try spool.prune(lease:lease) }
+        public func prune() throws {
+            let root = try spool.checkReader(lease)
+            let now = Date.now
+            _ = try spool.prune(now:now,lease:lease)
+            _ = retention.prune(in:root,now:now) { _ = try self.spool.checkReader(self.lease) }
+        }
         package func pendingPermissions() throws -> [BridgePermissionRequest] {
             try permissionMailbox().list(owner:owner,lease:lease)
         }

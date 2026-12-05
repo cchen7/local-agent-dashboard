@@ -343,3 +343,22 @@ func respondWriteDoesNotApproveAlteredDisplayBytes() throws {
     #expect(masked.contents == "API_TOKEN=••••••")
     #expect(!masked.truncated)
 }
+
+@Test("SEC-9: JSON expansion cannot publish a Write request the reader cannot consume")
+func permissionMailboxRejectsOversizeEncodedPreview() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquireRespondReader()
+    let mailbox = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    let owner = try #require(try mailbox.currentRespondOwner())
+    let quotes = String(repeating:"\"",count:1400)
+    let target = "/" + String(repeating:"\"",count:510)
+    let directory = "/" + String(repeating:"\"",count:120)
+    let preview = try #require(RespondWritePreview(target:target,directory:directory,contents:quotes))
+    #expect(preview.contents == quotes)
+    #expect(throws: BridgeFailure.tooLarge) {
+        _ = try mailbox.open(sessionID:"fixture",islandSeconds:30,hookSeconds:75,kind:.respondWrite,
+                             writePreview:preview,expectedOwner:owner)
+    }
+    #expect(try reader.pendingPermissions().isEmpty)
+    #expect(try BridgeDirectory.anchor(f.root).child("requests").names().isEmpty)
+}
