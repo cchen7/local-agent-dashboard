@@ -89,9 +89,14 @@ public final class SourceFileReader: Sendable {
         descriptor = file
     }
 
-    public static func directoryIdentity(root: URL) throws -> DirectoryIdentity {
+    public static func directoryIdentity(root: URL, requiringLocalVolume: Bool = false) throws -> DirectoryIdentity {
         let descriptor = try openDirectory(root: root, components: [])
         defer { close(descriptor) }
+        if requiringLocalVolume {
+            var filesystem = statfs()
+            guard fstatfs(descriptor, &filesystem) == 0,
+                  filesystem.f_flags & UInt32(MNT_LOCAL) != 0 else { throw Failure.invalidRoot }
+        }
         return try directoryIdentity(descriptor: descriptor)
     }
 
