@@ -495,12 +495,17 @@ private enum IslandFilter: String,CaseIterable {
 private struct IslandSpinner: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
-        TimelineView(.animation(minimumInterval:0.25,paused:reduced)) { tick in
-            let step = reduced ? 0 : Int(tick.date.timeIntervalSince1970 * 4) % 4
+        TimelineView(.animation(paused:reduced)) { tick in
+            let seconds = tick.date.timeIntervalSinceReferenceDate
+            let phase = reduced ? 0 : 4 * (seconds - floor(seconds))
+            let step = Int(phase)
+            let fraction = phase - Double(step)
             Canvas { ctx,_ in
                 for i in 0..<4 {
-                    let x = [0,5,5,0][i], y = [0,0,5,5][i]
-                    ctx.fill(Path(CGRect(x:x,y:y,width:4,height:4)),with:.color(.green.opacity(i == step ? 1 : 0.36)))
+                    let x = i == 1 || i == 2 ? 5 : 0
+                    let y = i >= 2 ? 5 : 0
+                    let emphasis = i == step ? 1 - fraction : i == (step + 1) % 4 ? fraction : 0
+                    ctx.fill(Path(CGRect(x:x,y:y,width:4,height:4)),with:.color(.green.opacity(0.36 + 0.64 * emphasis)))
                 }
             }
         }.frame(width:9,height:9).accessibilityHidden(true)
