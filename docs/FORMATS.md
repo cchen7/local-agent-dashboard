@@ -258,6 +258,12 @@ tmux flag, carry a tmux pane, or report a tmux environment stay at
 application level, as do bare Apple Terminal TTY names.
 This keeps the v1 records unchanged and does not enable a driver.
 
+For non-blocking callbacks the helper publishes the recovery and queue
+copies before maintenance. It checks at most 16 journal entries per
+callback for superseded records. A backlog can be cleaned across multiple
+calls; the App still reads the complete journal when recovering state and
+keeps the existing 24-hour pruning.
+
 ### M6 capability evidence (I0)
 
 This table applies to the merged Observe and Connected implementation.

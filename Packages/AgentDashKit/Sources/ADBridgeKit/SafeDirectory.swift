@@ -173,17 +173,20 @@ package final class BridgeDirectory: @unchecked Sendable {
               previous.inode == current.inode, previous.mode == current.mode, previous.data == current.data else { throw BridgeFailure.changed }
         guard unlinkat(fd, name, 0) == 0 else { throw BridgeFailure.io }
     }
-    package func names() throws -> [String] {
+    package func names(upTo limit: Int = .max) throws -> [String] {
+        guard limit > 0 else { return [] }
         let descriptor = openat(fd, ".", Self.dirFlags, 0)
         guard descriptor >= 0 else { throw BridgeFailure.io }
         guard let dir = fdopendir(descriptor) else { close(descriptor); throw BridgeFailure.io }
         defer { closedir(dir) }
-        var answer: [String] = []
-        while let ent = readdir(dir) {
+        var answer: [String] = [], remaining = limit
+        while remaining > 0, let ent = readdir(dir) {
             let name = withUnsafePointer(to: &ent.pointee.d_name) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(validatingCString: $0) }
             }
-            if let name, name != ".", name != ".." { answer.append(name) }
+            if name == "." || name == ".." { continue }
+            remaining -= 1 // Invalid names count toward the scan budget too.
+            if let name { answer.append(name) }
         }
         return answer
     }

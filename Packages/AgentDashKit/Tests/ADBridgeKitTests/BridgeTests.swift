@@ -205,6 +205,39 @@ private func installerFixture(_ root: URL) throws -> BridgeInstaller {
     #expect(afterExpiry.first?.terminal == nil)
 }
 
+@Test("BR-2: a recovery backlog does not require full cleanup before publishing")
+func recoveryBacklogConvergesAcrossCallbacksWithoutLosingTiedStarts() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at: root) }
+    let spool = try spoolFixture(root)
+    let now = Date.now.addingTimeInterval(-2)
+    let tied = try (1...3).map { try event("SessionStart",at:now.addingTimeInterval(-1),cwd:"/demo/start-\($0)") }
+    let journal = try BridgeDirectory.anchor(root,privateMode:true).child("sessions",privateMode:true)
+        .child(IslandSpool.sessionName(tied[0]),create:true,privateMode:true)
+    let older = try (1...96).map {
+        try event($0 == 1 ? "SessionEnd" : "UserPromptSubmit",at:now.addingTimeInterval(-4 + Double($0)/100))
+    }
+    for entry in older + tied {
+        try journal.put(BridgeJSON.encode(entry),name:IslandSpool.eventName(entry))
+    }
+
+    let incoming = try event("UserPromptSubmit",at:now)
+    try spool.record(incoming)
+    #expect(try spool.consumeEvents().events.map(\.id) == [incoming.id])
+    let after = try journal.names().count
+    #expect(after > older.count / 2 && after < older.count + tied.count + 1)
+
+    let startIDs = Array(tied.map(\.id).sorted { $0.uuidString < $1.uuidString }.suffix(2))
+    #expect(try spool.sessionSnapshot().map(\.id) == startIDs + [incoming.id])
+
+    var latest = incoming
+    for i in 1...12 {
+        latest = try event("UserPromptSubmit",at:now.addingTimeInterval(Double(i)/100))
+        try spool.record(latest)
+    }
+    #expect(try journal.names().count == 3)
+    #expect(try spool.sessionSnapshot().map(\.id) == startIDs + [latest.id])
+}
+
 @Test func undeletableDirectoryDoesNotStarveQueueOrLoop() throws {
     let root=try temp();defer {try? FileManager.default.removeItem(at:root)}
     let spool=try spoolFixture(root), events=root.appendingPathComponent("events")
