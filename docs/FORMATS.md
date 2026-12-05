@@ -290,9 +290,9 @@ contained backend 0.171.0-alpha.13.2. In an isolated offline stdio test,
 that backend listed `SessionStart` and `UserPromptSubmit` from a
 disposable personal `hooks.json` as untrusted. Neither an absent file
 nor the same file with the profile's hooks feature off returned entries.
-Empty-thread creation showed no hook execution, including a trial that
-trusted only the inert SessionStart fixture. No desktop UI or model turn
-was started.
+No fixture receipt was observed after empty-thread creation, including
+the bounded trial that trusted only the inert SessionStart fixture.
+No desktop UI or model turn was started.
 
 The GitHub Copilot desktop 1.6.2 package declares SDK extension callbacks
 such as `onSessionStart`; it was not run to test personal CLI hook files.
