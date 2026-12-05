@@ -129,6 +129,7 @@ struct IslandPreferences: Codable, Equatable {
 
     private func configure() {
         let p = model.islandPreferences
+        if !p.enabled || !p.sound || p.volume <= 0 { tones.stop() }
         let next = p.enabled && !model.changingPrivacy && !model.clearingIndex ? model.store : nil
         let integration = model.islandIntegration
         integration.configure(hostPath:model.projectPathHome,active:next != nil)
@@ -198,12 +199,12 @@ struct IslandPreferences: Codable, Equatable {
             }, unavailable: { [weak self] in self?.usage = nil })
         }
     }
-    private func play(_ event: IslandTones.Event, for id: SessionKey) {
+    private func play(_ event: IslandSoundEvent, for id: SessionKey) {
         let bridge = model.islandIntegration
         if model.islandPreferences.suppressFrontmostSound != false, bridge.enabledAgents.contains(id.agent),
            let terminal = bridge.connections.terminal(for:id,now:.now),
            IslandJumpService.isFrontmost(terminal) { return }
-        tones.play(event,prefs:model.islandPreferences)
+        tones.play(event,prefs:model.islandPreferences,imported:model.islandSounds.pack?.audio(for:event))
     }
 
     @objc private func screensChanged() { render() }
@@ -456,17 +457,54 @@ struct IslandPreferences: Codable, Equatable {
 }
 
 @MainActor private final class IslandTones {
-    enum Event { case done,failed,started }
     private var playback: (AVAudioEngine,AVAudioPlayerNode)?
+    private var importedPlayback: AVAudioPlayer?
     private var cleanup: Task<Void,Never>?
-    func play(_ event: Event, prefs: IslandPreferences) {
-        guard prefs.sound,prefs.volume > 0, (event == .done ? prefs.doneSound : event == .failed ? prefs.failedSound : prefs.startSound) else { return }
-        cleanup?.cancel(); playback?.0.stop(); playback = nil
+
+    func stop() {
+        cleanup?.cancel(); cleanup = nil
+        playback?.0.stop(); playback = nil
+        importedPlayback?.stop(); importedPlayback = nil
+    }
+
+    func play(_ event: IslandSoundEvent, prefs: IslandPreferences, imported: Data?) {
+        let enabled = switch event {
+        case .done: prefs.doneSound
+        case .failed: prefs.failedSound
+        case .started: prefs.startSound
+        case .approval,.question,.planReady: true
+        }
+        guard prefs.sound,prefs.volume > 0,enabled else { return }
+        stop()
+        if let imported, let player = try? AVAudioPlayer(data:imported) {
+            player.volume = Float(min(prefs.volume,1))
+            if player.play() {
+                importedPlayback = player
+                #if AGENTDASH_SYNTHETIC_ONLY
+                if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
+                    FileHandle.standardOutput.write(Data("synthetic-island: imported sound playing\n".utf8))
+                }
+                #endif
+                cleanup = Task { [weak self] in
+                    try? await Task.sleep(for:.milliseconds(2100))
+                    guard !Task.isCancelled else { return }
+                    self?.importedPlayback?.stop(); self?.importedPlayback = nil
+                }
+                return
+            }
+        }
         let rate = 22_050.0
         guard let format = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1),
               let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:4410), let samples = buffer.floatChannelData?[0] else { return }
         buffer.frameLength = buffer.frameCapacity
-        let notes: [Double] = event == .done ? [523.25,783.99] : event == .failed ? [392,246.94] : [440,523.25]
+        let notes: [Double] = switch event {
+        case .done: [523.25,783.99]
+        case .failed: [392,246.94]
+        case .started: [440,523.25]
+        case .approval: [659.25,523.25]
+        case .question: [440,659.25]
+        case .planReady: [587.33,783.99]
+        }
         for n in 0..<Int(buffer.frameLength) {
             let t = Double(n)/rate
             let envelope = min(1,t*120) * min(1,(0.2-t)*35)

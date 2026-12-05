@@ -1227,7 +1227,17 @@ target. Recheck that scope and the running instance before activating.
 This action activates the app only. A missing process leaves the error and
 the Dashboard action visible.
 
-## DEV-121 — Share terminal proof between Done and Failed banners (ISL-60)
+## DEV-121 — Import one private sound snapshot (ISL-64)
+
+Validate a versioned manifest and bounded regular audio files against a
+pinned, local folder selected in Settings. Copy only validated bytes into
+one atomic App container snapshot after releasing the source grant; keep
+no source path or bookmark. Pin each storage directory without following
+symlinks before opening or replacing the leaf. Use the existing folder
+picker and sandbox entitlements. Missing clips and a failed playback fall
+back to built-in sounds under the same sound preferences.
+
+## DEV-122 — Share terminal proof between Done and Failed banners (ISL-60)
 
 The confirmed Done banner uses the same earlier-start and current-scope
 checks as Failed. Changing from waiting for reply to completed for the same

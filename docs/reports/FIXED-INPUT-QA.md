@@ -21,16 +21,24 @@ The ordinary SwiftUI search binding and index code stay the production path.
 Only a launch with the synthetic test flag can supply fixture query text. The
 default `SmokeTests` uses no simulated keyboard input. The guardrails reject
 input-source selection, enumeration, permission requests and unguarded key
-events in the app and UI tests. Only the fixed-input test driver may read the
-selected source and post a key to the synthetic App.
+events in the App and UI test targets. In those targets, only the fixed-input
+test driver may read the selected source and post a guarded key to the synthetic
+App.
 
-For a deliberately requested native keyboard run, start from the documented
-[signed test build](M0-FOUNDATION.md). The separate runner checks only the
-selected input source, uses access already granted to the test runner, and sends
-only hardware-position events to the foreground synthetic Dashboard PID. It
-never selects, enables or restores a source. A mismatch or absent access reports
-a skip, without requesting permissions. Keep the same Apple source for the
-entire run; do not automate switching sources between cases.
+For an authorized native keyboard run, start from the documented
+[signed test build](M0-FOUNDATION.md). The source can be selected manually or
+by a dedicated desktop QA runner outside the App and Xcode test targets. On an
+unlocked desktop, the runner records the original source and looks up only the
+specific, already enabled Apple source for the run. It verifies selection,
+keeps it fixed during the run, then restores and verifies the original source
+on exit if its selection is still active. If the user switches sources, stop
+sending keys and leave that selection alone. No enabling or disabling sources
+or requesting input permissions.
+
+The fixed-input driver still sends only guarded hardware-position events to
+the foreground synthetic Dashboard PID. A mismatch, unverified focus or
+absent existing access leaves the case unverified. Run ABC and Pinyin in
+separate invocations.
 
 ```zsh
 # Routine QA: no key events, including the Chinese search and match tests.
@@ -54,4 +62,4 @@ The commands cover only the cases implemented in `FixedKeyboardTests`; use the
 matrix for the remaining native cases. Manual typing on the synthetic App with
 the already selected Apple input source is also valid. It needs no automation
 permission. If the source or automation access cannot be verified, skip key
-events without changing the desktop or interrupting the unattended run.
+events and carry on with the unattended checks.
