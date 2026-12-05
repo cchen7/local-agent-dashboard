@@ -137,6 +137,33 @@ timestamps to the fixture in the English Settings UI. All enabled samples
 were below 0.5% CPU and 30 MB added memory. These idle runs used no real hooks
 or agent profiles and did not measure active cards, Respond or other hardware.
 
+## Packaged Developer ID helpers (BR-1)
+
+The arm64 Release package built from `c673ddaf878b707676bf0b80a4bd4f2114d2aee4`
+passed strict signature verification after extraction. The App and its two
+helpers had matching Developer ID Team IDs, Hardened Runtime and secure
+timestamps. The helper IDs, entitlement sets, system-only dynamic linkage,
+and extracted executable bytes matched the package checks.
+
+The extracted helper binaries then ran unchanged inside a disposable home
+with real-profile reads, writes outside the fixture and network access
+blocked. A synthetic counterexample confirmed that the process could not
+read or overwrite a sibling file. A separate path test confirmed that
+Foundation resolved the chosen fixture home to the exact private directory.
+
+| Case | Observed result |
+|---|---|
+| Dry-run and decline | Both proposed profiles; neither changed the fixture. |
+| Install and repeat | Installed Claude Code and Copilot CLI lifecycle hooks. Repeating install preserved bytes, inodes and modification times. |
+| Bridge through installed link | Start, prompt and end for each profile exited silently and produced exactly six private records. |
+| Uninstall | Restored the original Claude bytes, removed the originally absent Copilot hook file and the owned helper links, and preserved the unrelated file. |
+| Symlinked home spelling | The same signed installer refused a fixture resolved through the `/tmp` symlink and wrote nothing. |
+
+These are packaged-helper results on macOS 27.2.1 using synthetic profiles
+in a non-aliased directory. No real agent was invoked, and the ordinary App
+was not launched. This is separate from notarization, Gatekeeper assessment,
+and running the full App in a clean macOS account.
+
 ## Reproduce
 
 `swift test --package-path Packages/AgentDashKit --filter ADBridgeKitTests`
