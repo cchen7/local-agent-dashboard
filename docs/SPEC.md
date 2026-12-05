@@ -1515,6 +1515,9 @@ config must be restored byte for byte. The installer reports required agent trus
 | Performance (NFR-I1–I6) | p95 hook event → visible ≤300 ms; click → agent unblocked ≤500 ms; non-blocking bridge exit ≤50 ms. Island idle CPU <0.5%, added memory <30 MB, animations at display refresh rate. Verify uninterrupted terminal input, no duplicate sounds, 30 live sessions and 10 queued requests. |
 | Failure and privacy | Exercise App absent, graceful quit mid-request, crash/stale heartbeat, deadline, malformed payload, full disk and deleted spool. Each supported blocking client must visibly prompt with no tool execution. Verify default capture exclusion with a real recording; a window setting alone is not evidence. |
 
+The collapsed Working indicator uses the system animation schedule to fade
+between its marks. Reduce Motion keeps the indicator static.
+
 The [M6 development gates](DEVELOPMENT_PLAN.md#m6-dynamic-island) define the
 I0 experiments and required evidence before implementing the matching feature.
 Use unit tests for state priority, queue/timers, masking, layout, Markdown and

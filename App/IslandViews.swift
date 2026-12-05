@@ -4,6 +4,7 @@ import ADIsland
 import ADIngest
 import ADStore
 import AppKit
+import QuartzCore
 import SwiftUI
 
 struct IslandSettingsPane: View {
@@ -338,7 +339,7 @@ struct IslandSurface: View {
             HStack(spacing:4) {
                 if !controller.model.islandPreferences.compactEars || open {
                     if monitor.mode == .working && !open {
-                        IslandSpinner()
+                        IslandSpinner().frame(width:9,height:9).accessibilityHidden(true)
                     } else {
                         Image(systemName: monitor.mode == .failed ? "exclamationmark.circle.fill" : monitor.mode == .done ? "checkmark.circle.fill" : "square.grid.2x2.fill")
                             .font(.caption2).foregroundStyle(monitor.mode == .failed ? .red : .green)
@@ -492,17 +493,63 @@ private enum IslandFilter: String,CaseIterable {
 }
 
 
-private struct IslandSpinner: View {
+private struct IslandSpinner: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduced
-    var body: some View {
-        TimelineView(.animation(minimumInterval:0.25,paused:reduced)) { tick in
-            let step = reduced ? 0 : Int(tick.date.timeIntervalSince1970 * 4) % 4
-            Canvas { ctx,_ in
-                for i in 0..<4 {
-                    let x = [0,5,5,0][i], y = [0,0,5,5][i]
-                    ctx.fill(Path(CGRect(x:x,y:y,width:4,height:4)),with:.color(.green.opacity(i == step ? 1 : 0.36)))
-                }
-            }
-        }.frame(width:9,height:9).accessibilityHidden(true)
+
+    func makeNSView(context: Context) -> IslandSpinnerMarks { .init(reduced:reduced) }
+    func updateNSView(_ view: IslandSpinnerMarks, context: Context) { view.setReducedMotion(reduced) }
+    static func dismantleNSView(_ view: IslandSpinnerMarks, coordinator: ()) { view.setReducedMotion(true) }
+}
+
+@MainActor private final class IslandSpinnerMarks: NSView {
+    private let marks = (0..<4).map { _ in CALayer() }
+    private var reduced: Bool
+
+    init(reduced: Bool) {
+        self.reduced = reduced
+        super.init(frame:CGRect(x:0,y:0,width:9,height:9))
+        wantsLayer = true
+        for (i, mark) in marks.enumerated() {
+            let x = i == 1 || i == 2 ? 5 : 0
+            let y = i < 2 ? 5 : 0
+            mark.frame = CGRect(x:x,y:y,width:4,height:4)
+            mark.backgroundColor = NSColor(Color.green).cgColor
+            layer?.addSublayer(mark)
+        }
+        updateMarks()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateMarks()
+    }
+
+    func setReducedMotion(_ value: Bool) {
+        guard reduced != value else { return }
+        reduced = value
+        updateMarks()
+    }
+
+    private func updateMarks() {
+        let start = CACurrentMediaTime()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, mark) in marks.enumerated() {
+            mark.removeAnimation(forKey:"working-cycle")
+            mark.opacity = i == 0 ? 1 : 0.36
+            guard !reduced, window != nil else { continue }
+            let pulse = CAKeyframeAnimation(keyPath:"opacity")
+            pulse.keyTimes = [0,0.25,0.5,0.75,1]
+            pulse.values = (0...4).map { $0 % 4 == i ? 1.0 : 0.36 }
+            pulse.calculationMode = .linear
+            pulse.timingFunction = CAMediaTimingFunction(name:.linear)
+            pulse.duration = 1
+            pulse.repeatCount = .infinity
+            pulse.beginTime = mark.convertTime(start,from:nil)
+            mark.add(pulse,forKey:"working-cycle")
+        }
+        CATransaction.commit()
     }
 }
