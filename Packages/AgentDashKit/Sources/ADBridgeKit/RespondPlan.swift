@@ -57,7 +57,8 @@ package struct RespondPlanPreview: Codable, Equatable, Sendable {
         markdown = protected
         guard valid, Self.acceptableMarkdown(normalized), Self.acceptableMarkdown(protected),
               let native = Self.visible(normalized), !native.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-              let maskedView = Self.visible(protected), !maskedView.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+              let maskedView = Self.visible(protected), !maskedView.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              Self.hasOnlyProtectedJSON(in:protected), Self.hasOnlyProtectedJSON(in:maskedView)
         else { return nil }
         let expected = SecretMasker.approvalText(native)
         // Do not publish raw Markdown when formatting reveals a credential
@@ -68,8 +69,8 @@ package struct RespondPlanPreview: Codable, Equatable, Sendable {
     }
 
     private static func acceptableMarkdown(_ text: String) -> Bool {
-        text.range(of:#"<[!/?A-Za-z][^>\n]*>"#,options:.regularExpression) == nil
-            && text.range(of:#"(?m)^[ \t]*\[[^\]\n]+\]:\s"#,options:.regularExpression) == nil
+        text.range(of:#"<[!/?A-Za-z]"#,options:.regularExpression) == nil
+            && text.range(of:#"(?m)^[ \t]*\[[^\]\n]+\]:"#,options:.regularExpression) == nil
             && text.unicodeScalars.allSatisfy {
                 if $0.value == 9 || $0.value == 10 { return true }
                 switch $0.properties.generalCategory {
@@ -77,6 +78,50 @@ package struct RespondPlanPreview: Codable, Equatable, Sendable {
                 default: return true
                 }
             }
+    }
+
+    /// Approval text masks complete JSON documents. Markdown can contain
+    /// embedded JSON, including fenced blocks, instead. If a valid embedded
+    /// object still needs masking, keep the plan in Claude rather than
+    /// distorting its code or publishing a credential. Bound nested work.
+    private static func hasOnlyProtectedJSON(in text: String) -> Bool {
+        let bytes = Array(text.utf8)
+        var remaining = bytes.count * 8
+        // Start at each plausible object, so surrounding Markdown or
+        // malformed braces cannot conceal a nested valid object. A total
+        // scan budget also covers pathological overlapping fragments.
+        for start in bytes.indices where bytes[start] == 123 {
+            var next = start + 1
+            while next < bytes.count, [9,10,13,32].contains(bytes[next]) {
+                guard remaining > 0 else { return false }
+                remaining -= 1; next += 1
+            }
+            guard next < bytes.count, bytes[next] == 34 else { continue }
+            var stack: [UInt8] = [125], quoted = false, escaped = false
+            for index in next..<bytes.count {
+                guard remaining > 0 else { return false }
+                remaining -= 1
+                let byte = bytes[index]
+                if quoted {
+                    if escaped { escaped = false }
+                    else if byte == 92 { escaped = true }
+                    else if byte == 34 { quoted = false }
+                } else if byte == 34 {
+                    quoted = true
+                } else if byte == 123 || byte == 91 {
+                    guard stack.count < 32 else { return false }
+                    stack.append(byte == 123 ? 125 : 93)
+                } else if byte == 125 || byte == 93 {
+                    guard stack.popLast() == byte else { break }
+                    if stack.isEmpty {
+                        let fragment = String(decoding:bytes[start...index],as:UTF8.self)
+                        guard fragment.utf8.elementsEqual(SecretMasker.approvalText(fragment).utf8) else { return false }
+                        break
+                    }
+                }
+            }
+        }
+        return true
     }
 
     private static func visible(_ text: String) -> String? {
@@ -146,6 +191,14 @@ package final class RespondPlan {
               try Self.snapshot(name,in:directory) == file else { return false }
         let (confirmed, _) = try binding.open()
         return try confirmed.identity() == initialDirectory
+    }
+
+    /// Recheck the named inode after the other authorization reads without
+    /// reopening its body. The earlier full read already verified its bytes.
+    package func hasOriginalRevision() throws -> Bool {
+        let (directory, currentPath) = try binding.open()
+        guard path.utf8.elementsEqual(currentPath.utf8), try directory.identity() == initialDirectory else { return false }
+        return try Self.revision(name,in:directory) == file.revision
     }
 
     private struct Revision: Equatable {

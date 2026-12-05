@@ -137,6 +137,19 @@ package struct RespondInvocationStore: Sendable {
         return .init(permit:permit,directoryIdentity:directoryIdentity,fileIdentity:file.identity,originalBytes:file.data)
     }
 
+    /// Fast recheck for a grant already authenticated in this callback.
+    /// This does not substitute for validating the caller's code signature.
+    package func isUnchanged(_ grant: Grant) throws -> Bool {
+        try checkDirectory()
+        let permit = grant.permit
+        guard try directory.identity() == grant.directoryIdentity,
+              let file = try directory.read(permit.fileName,limit:Self.limit),
+              file.identity == grant.fileIdentity, file.data == grant.originalBytes,
+              permit.active(at:Self.now()), permit.launcher.pid == getppid(),
+              BridgeProcessIdentity.running(permit.launcher.pid) == permit.launcher else { return false }
+        return true
+    }
+
     /// Validate again before publishing a later decision, against the same
     /// record that was accepted, not a new record with the same name.
     package func stillAuthorized(_ grant: Grant, sessionID: String) throws -> Bool {

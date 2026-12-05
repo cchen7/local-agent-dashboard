@@ -681,6 +681,11 @@ struct IslandPlanPreview: View {
         !plan.blocks.isEmpty && Self.fitsPlan(height:available,hasActions:presentation != nil)
     }
 
+    private var fullText: String? {
+        guard let presentation, controller.fullPlanReview == presentation else { return nil }
+        return presentation.request.protectedPlanSource
+    }
+
     var body: some View {
         VStack(spacing:0) {
             HStack {
@@ -689,6 +694,10 @@ struct IslandPlanPreview: View {
                     .accessibilityIdentifier("island.plan.heading")
                 Spacer(minLength:6)
                 if let queue { IslandQueuePosition(total:queue.waitingCount+1) }
+                if let presentation, fullText != nil {
+                    Button("Formatted view") { controller.showFormattedPlanReview(presentation) }
+                        .buttonStyle(.borderless).accessibilityIdentifier("island.plan.formatted")
+                }
             }.font(.caption.weight(.semibold)).padding(.horizontal,14)
                 .frame(height:IslandMonitorLayout.filters)
             planContent
@@ -727,7 +736,13 @@ struct IslandPlanPreview: View {
         if showsPlan {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:9) {
-                    ForEach(plan.blocks.indices,id:\.self) { i in block(plan.blocks[i]) }
+                    if let fullText {
+                        Text(verbatim:fullText).font(.system(.caption,design:.monospaced))
+                            .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                            .accessibilityIdentifier("island.plan.fullText")
+                    } else {
+                        ForEach(plan.blocks.indices,id:\.self) { i in block(plan.blocks[i]) }
+                    }
                     if presentation?.request.isRespondPlan == true {
                         Text("Use the terminal for other approval choices.").font(.caption).foregroundStyle(.secondary)
                         if controller.planInputUnavailable {
@@ -736,7 +751,7 @@ struct IslandPlanPreview: View {
                     }
                     if let queue, showsWaiting { IslandQueueWaitingRows(queue:queue) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
-            }.accessibilityIdentifier("island.plan.body")
+            }.accessibilityIdentifier("island.plan.body").id(fullText != nil)
         } else {
             Text(plan.isOversized ? "Plan is too large to preview." : "Plan preview unavailable here.")
                 .font(.caption).lineLimit(1).foregroundStyle(.secondary)
@@ -782,8 +797,13 @@ struct IslandPlanPreview: View {
             Button("Approve and use Auto mode") { controller.approvePlan(presented,mode:.auto) }
                 .accessibilityIdentifier("island.plan.approve.auto")
         }
-        Button("Approve and review edits") { controller.approvePlan(presented,mode:.manual) }
-            .accessibilityIdentifier("island.plan.approve.manual")
+        if presented.request.isRespondPlan && fullText == nil {
+            Button("Review full plan to approve") { controller.showFullPlanReview(presented) }
+                .accessibilityIdentifier("island.plan.source")
+        } else {
+            Button("Approve and review edits") { controller.approvePlan(presented,mode:.manual) }
+                .accessibilityIdentifier("island.plan.approve.manual")
+        }
         Button("Tell Claude what to change") {
             feedback = ""
             controller.beginPlanFeedback(presented)

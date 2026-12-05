@@ -1501,7 +1501,9 @@ unrepresentable or ambiguous questionnaire stays in the CLI.
 For ExitPlanMode, the helper binds the CLI configuration root at preparation
 and reads only the named plan file in its conventional plans directory.
 It publishes a complete masked preview of up to 300 lines, without the
-original filename or path. It rechecks the original file and directory
+original filename or path. The native formatted reader is available for
+browsing; manual approval is enabled only while the full protected plan text
+is visible, because Markdown formatting can omit details. It rechecks the original file and directory
 identity and contents immediately before delivering a decision. A manual
 approval keeps review of subsequent edits; explicit feedback keeps Plan mode.
 The pinned client's callback does not report whether it offered Auto, so

@@ -167,6 +167,7 @@ struct IslandQualificationPresentation: Equatable {
     private var responseEditor: ResponseEditor?
     private(set) var questionInputUnavailable = false
     private(set) var planInputUnavailable = false
+    private(set) var fullPlanReview: IslandQualificationPresentation?
     @ObservationIgnored private var currentPlan: IslandPlan?
     var questionEditor: UInt32? {
         if case .question(let screen) = responseEditor { return screen }
@@ -336,6 +337,7 @@ struct IslandQualificationPresentation: Equatable {
             questionKeyboardWindow = nil
             questionInputUnavailable = false
             planInputUnavailable = false
+            fullPlanReview = nil
             questionDraft = approval == nil ? Self.qaQuestion : approval?.questionDraft
             currentPlan = approval?.plan
         }
@@ -588,6 +590,7 @@ struct IslandQualificationPresentation: Equatable {
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
         questionInputUnavailable = false
         planInputUnavailable = false
+        fullPlanReview = nil
         questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.accessibilityIdentifier() == "dashboardWindow"
             ? NSApp.keyWindow : nil
         pendingBannerJump = nil
@@ -600,6 +603,7 @@ struct IslandQualificationPresentation: Equatable {
     }
     func close() {
         qualificationPresentation = nil
+        fullPlanReview = nil
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
         questionKeyboardWindow = nil
         pendingBannerJump = nil
@@ -679,8 +683,18 @@ struct IslandQualificationPresentation: Equatable {
         return IslandPlanPreview.fitsPlan(height:panel.frame.height-max(24,screen.safeAreaInsets.top),hasActions:true)
     }
 
+    func showFullPlanReview(_ presented: IslandQualificationPresentation) {
+        guard presented.request.protectedPlanSource != nil, canReadPlan(presented), responseEditor == nil else { return }
+        fullPlanReview = presented
+    }
+
+    func showFormattedPlanReview(_ presented: IslandQualificationPresentation) {
+        if fullPlanReview == presented { fullPlanReview = nil }
+    }
+
     func approvePlan(_ presented: IslandQualificationPresentation, mode: IslandPermissionQualification.PlanApprovalMode) {
-        guard canReadPlan(presented), responseEditor == nil, mode == .manual || presented.request.isPlanFixture else { return }
+        guard canReadPlan(presented), responseEditor == nil, mode == .manual || presented.request.isPlanFixture,
+              !presented.request.isRespondPlan || fullPlanReview == presented else { return }
         answerQualification(presented,.approvePlan(mode))
     }
 

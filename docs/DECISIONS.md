@@ -1514,7 +1514,9 @@ unrepresentable responses stay in the native questionnaire.
 A plan launch binds the conventional plans source under the same-user CLI
 configuration root and its original directory identity. The helper holds the
 raw file details in memory and publishes only a complete protected display
-copy. It verifies the path, file identity, revision and original bytes again
+copy. A user can browse rendered Markdown, but must open the full protected
+plan text before approving so formatting cannot silently omit details. It
+verifies the path, file identity, revision and original bytes again
 before sending the decision. A custom plans path, alias, unsupported display
 or altered file keeps review in the terminal. The approval is not an atomic
 lock on subsequent CLI access to the plan file.

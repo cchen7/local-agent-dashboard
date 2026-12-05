@@ -121,6 +121,12 @@ func respondPlanPreviewAdmitsCompleteReadableMarkdown() throws {
     #expect(checked.markdown == full)
     #expect(RespondPlanPreview(protecting:full+"Extra\n") == nil)
     #expect(RespondPlanPreview(protecting:"See [sample](https://example.test/hidden)") == nil)
+    let embedded = "# Review\n\n```json\n{\"password\":\"synthetic-not-for-spool\"}\n```"
+    #expect(RespondPlanPreview(protecting:embedded) == nil)
+    #expect(RespondPlanPreview(protecting:"Unfinished prose [\" leading characters before the JSON\n"+embedded) == nil)
+    #expect(RespondPlanPreview(protecting:"# Review\n\n```json\n{\"status\":\"ready\"}\n```") != nil)
+    #expect(RespondPlanPreview(protecting:"Review\n<!-- hidden\nprivate -->") == nil)
+    #expect(RespondPlanPreview(protecting:"Review\n[id]:https://example.test/hidden") == nil)
     #expect(RespondPlanPreview(protecting:"Hidden <details> instructions") == nil)
     #expect(RespondPlanPreview(protecting:"Hidden\u{202e} action") == nil)
     #expect(RespondPlanPreview(protecting:"sk-aaaaaaaa**bbbbbbbbbb**") == nil)

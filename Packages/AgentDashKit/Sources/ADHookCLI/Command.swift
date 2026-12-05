@@ -87,9 +87,14 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
             }
             let output = ["hookSpecificOutput":["hookEventName":"PermissionRequest","decision":answer]] as [String:Any]
             let data = try JSONSerialization.data(withJSONObject:output,options:.sortedKeys)
-            guard try store.stillAuthorized(grant,sessionID:session), try mailbox.isCurrent(pending) else { return }
-            if let plan, try !plan.stillMatches() { return }
-            guard ContinuousClock.now < pending.deadline else { return }
+            guard try store.stillAuthorized(grant,sessionID:session) else { return }
+            if let plan {
+                guard try plan.stillMatches(), try store.isUnchanged(grant) else { return }
+            }
+            guard try mailbox.isCurrent(pending) else { return }
+            if let plan, try !plan.hasOriginalRevision() { return }
+            guard ContinuousClock.now < pending.deadline,
+                  clock_gettime_nsec_np(CLOCK_MONOTONIC) < grant.permit.expires else { return }
             FileHandle.standardOutput.write(data)
             return
         }

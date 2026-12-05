@@ -43,6 +43,8 @@ public enum IslandPermissionQualification {
             return source.planPreview.map { IslandPlan($0.markdown) }
         }
 
+        public var protectedPlanSource: String? { source.planPreview?.markdown }
+
         public func acceptsFeedback(_ text: String) -> Bool {
             if isPlanFixture { return IslandPlanFixture.acceptsFeedback(text) }
             return isRespondPlan && RespondPlanPreview.acceptsFeedback(text)
