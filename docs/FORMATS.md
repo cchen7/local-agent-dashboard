@@ -266,7 +266,9 @@ keeps the existing 24-hour pruning.
 
 ### M6 capability evidence (I0)
 
-This table applies to the merged Observe and Connected implementation.
+This table describes the merged implementation and the scope of its
+qualification runs. It is not a list of features verified on a clean
+installation or included in a published release.
 A supported parser or registration is not proof that a particular
 desktop client invokes it. A synthetic callback or chooser test is not
 proof that a real agent waits for an answer or that a terminal accepts
@@ -274,18 +276,18 @@ Automation from the ordinary App. See the [M6 gates](DEVELOPMENT_PLAN.md#m6-dyna
 
 | Experiment | Verified scope and disposition |
 |---|---|
-| EXP-I1 · Callback and session fields | The [Connected report](reports/M6-CONNECTED.md) limits the bridge to six lifecycle callbacks. The merged contract uses `SessionStart`, `UserPromptSubmit`, `SessionEnd` and `session_id` for Claude Code, and `sessionStart`, `userPromptSubmitted`, `sessionEnd` and `sessionId` for Copilot CLI. The bridge validates these fields and normalizes the events to start, prompt and end. [PR #52](https://github.com/cchen7/local-agent-dashboard/pull/52) exercised the helper subprocesses on disposable profiles and the signed App with synthetic events. Grok-inherited Claude callbacks are rejected by a synthetic regression. The [separate Claude CLI question experiment](reports/M6-CLAUDE-QUESTION-WIRE.md) verified one fixed single-choice answer and native fallback; the production bridge does not deliver it. A [separate Claude CLI plan experiment](reports/M6-CLAUDE-PLAN-WIRE.md) verified the observed native choices, scoped responses and no-decision fallback with a fixed plan. Signed App plan decisions and other clients remain unqualified. |
-| EXP-I2 · Safe release back to the client | An [attached-terminal test of Claude Code CLI 2.1.337](reports/M6-CLAUDE-CLI-PERMISSION-FALLBACK.md) used fixed loopback replies and a trusted disposable workspace. The real `PermissionRequest` hook matched the synthetic session and `Write` input. Empty output, no-decision JSON and timeout left the native prompt available with no write before a test answer. A separate unanswered timeout produced no file or tool result. The [default-off packaged Write path](reports/M6-PACKAGED-WRITE-RESPOND.md) was then tested through the isolated signed UI and identical Release helpers. Shared registration, real provider release and additional tool kinds remain unqualified. |
+| EXP-I1 · Callback and session fields | The [Connected report](reports/M6-CONNECTED.md) limits shared registration to six lifecycle callbacks. The merged contract uses `SessionStart`, `UserPromptSubmit`, `SessionEnd` and `session_id` for Claude Code, and `sessionStart`, `userPromptSubmitted`, `sessionEnd` and `sessionId` for Copilot CLI. The bridge validates and normalizes these fields to start, prompt and end. [PR #52](https://github.com/cchen7/local-agent-dashboard/pull/52) exercised the helper subprocesses on disposable profiles and the signed App with synthetic events. A separate packaged Respond path qualifies only the scoped Claude callbacks described below. |
+| EXP-I2 · Safe release back to the client | The [attached-terminal test of Claude Code CLI 2.1.337](reports/M6-CLAUDE-CLI-PERMISSION-FALLBACK.md) verified that empty output, no-decision JSON and timeout left the native Write prompt without execution. The packaged runs below extend that evidence to explicit single-session launches, without qualifying a shared blocking entry or an actual provider. |
 | EXP-I3 · Other agents' questions or plans | No supported answer round trip has been verified. Keep such decisions in the native client; the Island cannot grant or answer them. |
 | EXP-I4 · Signed sandbox and consent | PR #52 verified explicit folder selection, bookmark restore, and rejection of a replaced directory in the signed SyntheticQA App. The distribution helper signature check was a separate run. This qualifies the selected-spool path; the ordinary App has no Apple Events grant or precise Jump qualification. |
 | EXP-I5 · Callback consumers and registration scope | The [Claude CLI 2.1.337 test](reports/M6-CLAUDE-INVOCATION-SCOPE.md) observed an explicit `--settings` permission hook only in the opted-in process, while concurrent non-opted and restarted CLIs consumed the same disposable user settings and stayed at their native prompts. This does not qualify a blocking entry in shared settings. Desktop hook delivery remains unqualified; see the bundled backend discovery below. |
-| EXP-I6 · Terminal selection | PR #52 verified app-level activation of the originally recorded Ghostty process and refusal of a later process of the same bundle. [PR #54](https://github.com/cchen7/local-agent-dashboard/pull/54) exercised application-level handoff and rejection of a mismatched process timestamp with an isolated native Terminal, and qualified chooser behavior only in SyntheticQA. A separate [signed iTerm2 QA host](reports/M6-ITERM-QUALIFICATION.md) verified native tab and split selection and foreground handoff from another app on 3.7.9 using stable session IDs, TTYs and a verified window and process readback. The ordinary App has not qualified precise selection or denied-consent fallback for Ghostty, Terminal or iTerm2. The [editor URL boundary test](reports/M6-EDITOR-URL-BOUNDARY.md) separately demonstrates why an editor folder URL cannot be used as verified-instance activation. |
+| EXP-I6 · Terminal selection | PR #52 verified app-level activation of the originally recorded Ghostty process and rejection of a later process of the same bundle. [PR #54](https://github.com/cchen7/local-agent-dashboard/pull/54) verified chooser behavior in SyntheticQA. [PR #108](https://github.com/cchen7/local-agent-dashboard/pull/108) verified the queue-head shortcut's app-level handoff to isolated native Terminal and iTerm2. [PR #107](https://github.com/cchen7/local-agent-dashboard/pull/107) verified that a reused Apple Terminal PTY name cannot stand in for its old device generation; it did not demonstrate real Apple Terminal tab selection. A separate [signed iTerm2 QA host](reports/M6-ITERM-QUALIFICATION.md) verified native tab and split selection on 3.7.9. The ordinary App has not qualified precise selection or denied-consent fallback for Ghostty, Terminal or iTerm2. The [editor URL boundary test](reports/M6-EDITOR-URL-BOUNDARY.md) shows why a folder URL cannot be used as verified-instance activation. |
 | EXP-I7 · Local Claude limit sample | The bounded on-disk check below found no matching record. Claude rate limits remain unqualified for display. The separate Codex `token_count.payload.rate_limits` decoder does not establish a Claude counterpart. No usage API is called. |
 | EXP-I8 · Automatic crowded-menu detection (optional) | Unqualified. Standard and Compact ears remain manual choices; do not request Screen Recording access to infer menu crowding. |
 
 | Surface | Available in the merged implementation |
 |---|---|
-| Claude Code CLI | Observe and Connected from supported local logs and lifecycle callbacks. The separate default-off [Write review path](reports/M6-PACKAGED-WRITE-RESPOND.md) is scoped to an explicit pinned CLI launch. Ordinary question or plan decisions are not available. |
+| Claude Code CLI | Observe and Connected from supported local logs and lifecycle callbacks. Packaged, default-off review for Write, supported questions and manual plan approval or plan feedback is limited to explicit, tool-specific CLI 2.1.337 launches. No Island grant of Plan Auto. |
 | GitHub Copilot CLI | Observe from supported local logs; Connected when installed lifecycle callbacks reach the explicitly selected spool. No Island decisions. |
 | Codex CLI/app | Observe from supported local logs. No Connected hook registration. |
 | GitHub Copilot desktop | No independently qualified Island hook surface. Observe only where supported local records reach the index. |
@@ -298,6 +300,25 @@ the applicable [SPEC §19](SPEC.md#19-dynamic-island-fr-001-v03-m6) gate.
 The [capture comparison](reports/M6-CAPTURE.md) qualifies only its scoped
 app-filtered recording and controlled display-source stream, not every
 recorder or the entire display matrix.
+
+### Qualified packaged Claude decisions
+
+These runs used a signed isolated App, the pinned Claude Code CLI 2.1.337,
+disposable session data and predefined loopback replies. The shared installer
+still registers lifecycle callbacks only. A review command uses private
+settings and a single-launch permit tied to the selected spool and reader.
+No App or helper runs that command on the user's behalf.
+
+| Path | Evidence and boundary |
+|---|---|
+| Write | The [packaged Write report](reports/M6-PACKAGED-WRITE-RESPOND.md) covers an explicit decision, isolation of a copied settings file and native fallback. [PR #104](https://github.com/cchen7/local-agent-dashboard/pull/104) adds packaged fault and ownership-checked retention cases, including real disk-full and expiry. [PR #110](https://github.com/cchen7/local-agent-dashboard/pull/110) verifies optional masked denial reasons, retaining the native path when the draft is not submitted. |
+| Questions | [PR #105](https://github.com/cchen7/local-agent-dashboard/pull/105) verifies explicitly submitted answers on the supported Claude questionnaire shapes and lack of a tool result on fallback. Preview-driven or otherwise unrepresentable answers stay in the terminal. |
+| Plans | [PR #106](https://github.com/cchen7/local-agent-dashboard/pull/106) verifies manual approval and feedback on private plan files, including separate confirmation of a later Write and fallback on expired or invalid input. The pinned hook does not expose a trustworthy Auto capability, so direct Island Auto stays unavailable. |
+| Timing | [PR #109](https://github.com/cchen7/local-agent-dashboard/pull/109) verifies all three configured deadlines, unchanged timing in old commands and active requests, and native fallback with no execution after expiry. |
+
+These are CLI and signed-fixture results. A real provider, clean-account
+first launch, shared blocking registration, other clients, direct Plan Auto
+and distribution remain separately gated.
 
 The private Claude launch settings generated by `adb-hooks` now pair a
 tool-specific bound `PermissionRequest` command with a version 4 launch
