@@ -1,0 +1,113 @@
+{
+  "measure": "native mouse-down to matching packaged CLI result at fixed loopback provider",
+  "baselineMain": "9c1c56479d37d708aa4d7d71b79c0afa65d6e5eb",
+  "sourceRevision": "7fd3c51ea3e8a8ecc11f468fba491736bfd29651",
+  "sourceTree": "ec89b28ab5d7b0be30b8353f055b6e61bc575b8c",
+  "limitMs": 500,
+  "cliVersion": "2.1.337",
+  "simultaneousRequests": 1,
+  "lanes": {
+    "write": {
+      "samples": 20,
+      "failures": 0,
+      "p50Ms": 104.188,
+      "p95Ms": 144.735,
+      "maxMs": 147.868,
+      "maxCalibrationBracketMs": 5.996,
+      "clockOffsetBracketMs": [
+        -0.755,
+        3.537
+      ],
+      "clickToResultMs": [
+        94.123,
+        129.047,
+        147.868,
+        89.112,
+        106.864,
+        106.461,
+        135.05,
+        95.931,
+        144.735,
+        101.315,
+        105.079,
+        87.697,
+        103.297,
+        99.356,
+        82.711,
+        84.623,
+        141.911,
+        107.323,
+        87.177,
+        117.699
+      ]
+    },
+    "question": {
+      "samples": 20,
+      "failures": 0,
+      "p50Ms": 90.0665,
+      "p95Ms": 102.671,
+      "maxMs": 105.741,
+      "maxCalibrationBracketMs": 8.362,
+      "clockOffsetBracketMs": [
+        -0.809,
+        4.01
+      ],
+      "clickToResultMs": [
+        102.217,
+        81.785,
+        79.663,
+        73.503,
+        79.817,
+        76.401,
+        91.197,
+        100.623,
+        95.232,
+        105.741,
+        88.936,
+        96.195,
+        98.632,
+        82.793,
+        83.607,
+        99.299,
+        102.671,
+        87.38,
+        68.548,
+        97.104
+      ]
+    },
+    "plan": {
+      "samples": 20,
+      "failures": 0,
+      "p50Ms": 87.871,
+      "p95Ms": 108.166,
+      "maxMs": 110.824,
+      "maxCalibrationBracketMs": 6.106,
+      "clockOffsetBracketMs": [
+        -0.761,
+        3.288
+      ],
+      "clickToResultMs": [
+        69.114,
+        110.824,
+        108.166,
+        79.47,
+        73.831,
+        88.879,
+        103.481,
+        96.081,
+        76.745,
+        97.421,
+        86.863,
+        80.036,
+        94.664,
+        106.469,
+        95.555,
+        84.448,
+        66.937,
+        86.627,
+        79.655,
+        101.38
+      ]
+    }
+  }
+}

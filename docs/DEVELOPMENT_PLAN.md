@@ -91,11 +91,13 @@ supports it. Each independently acceptable work item gets its own branch and PR.
 | I3 · Respond | Per-agent opt-in permission, and verified question/plan flows for Claude. | EXP-I1/I2 on the exact version and surface, NFR-I2 and all §19.3 failure cases. Observe both the native prompt and absence of tool execution until the user answers. No evidence → no blocking hook. |
 | I4 · Polish | Precise Jump and ambiguity chooser, capture exclusion, local sounds/optional packs, localization and fit. | Demonstrate correct target with 10+ tabs, Ghostty ambiguity and denied-consent fallback. Verify an actual screen recording, native focus and the entire ISL-87 display matrix. Separate manual hardware gaps from passing simulated cases. |
 
-The [signed fixture latency report](reports/M6-RESPOND-LATENCY.md) measures
-NFR-I2 for explicit Write, question and manual plan approval on the pinned
-CLI. The [packaged queue report](reports/M6-PACKAGED-QUEUE.md) covers the
-representative 30-session, 10-request workload on the signed packaged path.
-Neither run qualifies the real-provider or distribution gates.
+The [packaged response latency report](reports/M6-PACKAGED-RESPOND-LATENCY.md)
+measures NFR-I2 for explicit Write, question and manual plan approval on the
+pinned CLI using the App's packaged helpers. The earlier
+[signed fixture report](reports/M6-RESPOND-LATENCY.md) used a separate test helper.
+The [packaged queue report](reports/M6-PACKAGED-QUEUE.md) covers the representative
+30-session, 10-request workload separately. These runs do not qualify the
+real-provider or distribution gates.
 The [packaged capability record](FORMATS.md#qualified-packaged-claude-decisions)
 identifies what subsequent signed runs proved for Write, questions and plans.
 Separate provider, installation and distribution evidence is still required.
