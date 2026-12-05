@@ -17,6 +17,8 @@ struct IslandPreferences: Codable, Equatable {
     var displays = IslandDisplay.main
     var readout = IslandReadout.count
     var hover = true, shortcut = true, compactEars = false, allowCapture = false
+    // Older preferences have no full-screen override.
+    var hideCollapsedInFullScreen: Bool?
     var sound = true, doneSound = true, failedSound = true, startSound = false
     var suppressFrontmostSound: Bool?
     // Absent in older saved preferences; keep their other settings intact.
@@ -315,15 +317,25 @@ struct IslandPreferences: Codable, Equatable {
                                         : banner ? top+124 : top)
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
         let surface = IslandSurface(controller: self, screenID: id, gap: gap, top: top, compact: fit.compact, open: open, banner: banner)
+        // AppKit selects the eligible Space independently for each display.
+        let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
+        let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenNone
+        let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, mode]
         let panel: OverlayPanel
-        if let old = panels[id] {
+        if let old = panels[id], old.collectionBehavior == behavior {
             panel = old
             if let host = old.contentView as? TrackedIslandView { host.rootView = surface }
         } else {
+            // Changing the flags of an ordered window does not always
+            // remove it from the Space it already joined.
+            if let old = panels[id] {
+                (old.contentView as? TrackedIslandView)?.pointer = nil
+                old.orderOut(nil)
+            }
             panel = OverlayPanel(contentRect: fit.frame,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
             panel.identifier = .init("island.panel"); panel.setAccessibilityIdentifier("island.panel")
             panel.title = String(localized: "Island"); panel.isReleasedWhenClosed = false
-            panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.stationary,.ignoresCycle]
+            panel.collectionBehavior = behavior
             panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
             // Enabling floating behavior resets the level below the menu bar.
             panel.level = .statusBar
@@ -508,7 +520,12 @@ struct IslandPreferences: Codable, Equatable {
         hoverTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(inside ? 300 : 400))
             guard let self,!Task.isCancelled,self.model.islandPreferences.enabled else { return }
-            if inside { self.open(id) } else { self.close() }
+            if inside {
+                guard self.panels[id]?.isOnActiveSpace == true else { return }
+                self.open(id)
+            } else {
+                self.close()
+            }
         }
     }
     private func scheduleExpiry() {

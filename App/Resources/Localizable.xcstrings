@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Hide collapsed Island in full screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide collapsed Island in full screen"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全屏时隐藏收起的灵动岛"
+          }
+        }
+      }
+    },
     "Mute while the session’s terminal is frontmost": {
       "extractionState": "manual",
       "localizations": {

@@ -25,6 +25,10 @@ struct IslandSettingsPane: View {
                 }
                 Toggle("Expand on hover",isOn:binding(\.hover))
                 Toggle("Toggle with ⌃⌥Space",isOn:binding(\.shortcut))
+                Toggle("Hide collapsed Island in full screen", isOn: .init(
+                    get: { model.islandPreferences.hideCollapsedInFullScreen == true },
+                    set: { enabled in model.updateIsland { $0.hideCollapsedInFullScreen = enabled } }))
+                    .accessibilityIdentifier("island.settings.hideCollapsedInFullScreen")
                 Toggle("Compact ears",isOn:binding(\.compactEars))
                 Picker("Right side",selection:binding(\.readout)) {
                     Text("Session count").tag(IslandReadout.count)
