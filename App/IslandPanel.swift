@@ -98,6 +98,8 @@ struct IslandPreferences: Codable, Equatable {
     private(set) var expanded: UInt32?
     private(set) var jumpUnavailable = false
     private(set) var jumpChoices: [IslandJumpChoice] = []
+    private(set) var unavailableFailureJump: UUID?
+    @ObservationIgnored private var pendingFailureJump: UUID?
     private var jump: IslandJumpService { model.islandJump }
     private struct JumpIntent: Sendable {
         let screen: UInt32
@@ -126,6 +128,7 @@ struct IslandPreferences: Codable, Equatable {
     @ObservationIgnored private var store: AgentStore?
     private let keys = IslandHotKeys()
     private let tones = IslandTones()
+    private let outsideClicks = IslandOutsideClicks()
     #if AGENTDASH_SYNTHETIC_ONLY
     @ObservationIgnored private var reportedInitialSnapshot = false
     #endif
@@ -277,6 +280,7 @@ struct IslandPreferences: Codable, Equatable {
         for screen in active where monitor.mode != .idle || expanded == Self.number(screen) {
             position(screen)
         }
+        outsideClicks.observe(expanded.flatMap { panels[$0] }) { [weak self] in self?.close() }
         // Merely hovering (or clicking the island to inspect it) must not
         // reinterpret Escape or Command-D typed into the foreground terminal.
         let keyboard = expanded != nil && keyboardOrigin != nil && !leftKeyboardOrigin &&
@@ -337,6 +341,38 @@ struct IslandPreferences: Codable, Equatable {
         close(); model.openIslandDashboard?()
     }
     func settings() { close(); model.openIslandSettings?() }
+
+    func failureJump(on screen: UInt32) -> IslandFailureJump? {
+        let bridge = model.islandIntegration
+        guard let target = monitor.failureJump, expanded == nil, model.islandPreferences.enabled,
+              screens.contains(where:{ Self.number($0) == screen }), !model.changingPrivacy, !model.clearingIndex,
+              bridge.state == .connected, bridge.enabledAgents.contains(target.session.agent),
+              observedConnections[target.session] == target.scope,
+              bridge.connections.terminal(for:target.session,now:.now) == target.terminal else { return nil }
+        return target
+    }
+
+    func jumpFromFailure(_ target: IslandFailureJump, on screen: UInt32) {
+        guard failureJump(on:screen) == target, pendingFailureJump != target.id else { return }
+        pendingFailureJump = target.id; unavailableFailureJump = nil
+        Task { [weak self] in
+            guard let self else { return }
+            defer { if self.pendingFailureJump == target.id { self.pendingFailureJump = nil } }
+            let current: @MainActor () -> Bool = {
+                self.pendingFailureJump == target.id && self.panels[screen]?.isVisible == true
+                    && self.failureJump(on:screen) == target
+            }
+            guard current() else { return }
+            let focused = await self.jump.activateFailedTerminal(target.terminal,whileCurrent:current)
+            guard current() else { return }
+            if focused {
+                self.expiry?.cancel(); self.expiryAt = nil; self.monitor.dismissBanner(); self.render()
+            } else {
+                self.unavailableFailureJump = target.id
+            }
+        }
+    }
+
     func openCard(_ card: IslandCard, on screen: UInt32, dashboardOnly: Bool) {
         guard expanded == screen else { return }
         cancelJump()
@@ -458,6 +494,41 @@ struct IslandPreferences: Codable, Equatable {
             self.expiryAt = nil; self.monitor.dismissBanner(); self.render()
         }
     }
+}
+
+@MainActor private final class IslandOutsideClicks {
+    private var window: NSWindow?
+    private var local: Any?
+    private var global: Any?
+    private var generation: UInt64 = 0
+
+    func observe(_ expanded: NSWindow?, dismiss: @escaping @MainActor () -> Void) {
+        guard window !== expanded else { return }
+        stop()
+        guard let expanded else { return }
+        window = expanded
+        let current = generation
+        let buttons: NSEvent.EventTypeMask = [.leftMouseDown,.rightMouseDown,.otherMouseDown]
+        // Local and global monitors receive disjoint events. Preserve the
+        // local click unchanged; the global monitor never consumes input.
+        local = NSEvent.addLocalMonitorForEvents(matching:buttons) { [weak self,weak expanded] event in
+            if self?.generation == current, let expanded, event.window !== expanded { dismiss() }
+            return event
+        }
+        global = NSEvent.addGlobalMonitorForEvents(matching:buttons) { [weak self] _ in
+            // A delayed callback from an older expansion cannot close a new one.
+            if self?.generation == current { dismiss() }
+        }
+    }
+
+    private func stop() {
+        generation &+= 1
+        if let local { NSEvent.removeMonitor(local); self.local = nil }
+        if let global { NSEvent.removeMonitor(global); self.global = nil }
+        window = nil
+    }
+
+    isolated deinit { stop() }
 }
 
 @MainActor private final class IslandHotKeys {

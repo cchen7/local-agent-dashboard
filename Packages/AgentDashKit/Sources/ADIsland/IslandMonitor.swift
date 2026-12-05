@@ -5,6 +5,17 @@ import Foundation
 
 public enum IslandMode: Equatable, Sendable { case idle, working, done, failed }
 
+public struct IslandFailureJump: Equatable, Sendable {
+    public let id: UUID
+    public let session: SessionKey
+    public let scope: IslandConnectionScope
+    public let terminal: IslandTerminalRecord
+
+    fileprivate init(session: SessionKey, scope: IslandConnectionScope, terminal: IslandTerminalRecord) {
+        id = UUID(); self.session = session; self.scope = scope; self.terminal = terminal
+    }
+}
+
 public struct IslandCard: Identifiable, Equatable, Sendable {
     public let id: SessionKey
     public let status: SessionStatus
@@ -41,6 +52,7 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
 public struct IslandMonitor: Sendable {
     public private(set) var live: [IslandCard] = []
     public private(set) var banner: IslandCard?
+    public private(set) var failureJump: IslandFailureJump?
     private struct Seen: Sendable {
         var status: SessionStatus
         var confirmed: Bool
@@ -91,7 +103,8 @@ public struct IslandMonitor: Sendable {
         if let banner, !rows.contains(where: {
             $0.id == banner.id && $0.status != .running && $0.promptReference?.key == banner.promptReference?.key
                 && !connectedPromptFollows(banner.id,activity:banner.activity)
-        }) { self.banner = nil }
+        }) { dismissBanner() }
+        revokeFailureJumpIfNeeded()
         let finished = rows.filter { row in
             guard row.statusConfirmed, Self.finished(row), let prior = previous[row.id],
                   !connectedPromptFollows(row.id, activity:row.activity) else { return false }
@@ -109,12 +122,19 @@ public struct IslandMonitor: Sendable {
         // A completion is about the confirmed indexed turn. A newer hook
         // prompt can update the live card, but it must not change this readout.
         banner = IslandCard(chosen)
+        failureJump = nil
+        if chosen.status == .failed, chosen.promptReference != nil, let prompt = chosen.promptTime,
+           let activity = chosen.activity, prompt <= activity,
+           connections.terminalStart(for:chosen.id,precedes:prompt), let scope = scopes[chosen.id],
+           let terminal = failedTerminal(for:chosen.id), terminal.bundleID != nil, terminal.process != nil {
+            failureJump = .init(session:chosen.id,scope:scope,terminal:terminal)
+        }
         return true
     }
     private static func finished(_ row: IndexedIslandSession) -> Bool {
         row.status == .failed || row.status == .completed || row.turnEnded
     }
-    public mutating func dismissBanner() { banner = nil }
+    public mutating func dismissBanner() { banner = nil; failureJump = nil }
 
     public mutating func useConnections(_ state: IslandConnections, registrations: [AgentKind:UUID],
                                         exclusions: [String], home: String?) {
@@ -126,7 +146,19 @@ public struct IslandMonitor: Sendable {
         connections = state; enabledAgents = Set(registrations.keys); excluded = exclusions; self.home = home
         project()
         if let banner, (scopes[banner.id] != nil && !eligible.contains(banner.id))
-            || connectedPromptFollows(banner.id,activity:banner.activity) { self.banner = nil }
+            || connectedPromptFollows(banner.id,activity:banner.activity) { dismissBanner() }
+        revokeFailureJumpIfNeeded()
+    }
+
+    private func failedTerminal(for id: SessionKey) -> IslandTerminalRecord? {
+        live.first { $0.id == id && $0.indexed && $0.status == .failed }?.terminal
+    }
+
+    private mutating func revokeFailureJumpIfNeeded() {
+        guard let jump = failureJump else { return }
+        if scopes[jump.session] != jump.scope || failedTerminal(for:jump.session) != jump.terminal {
+            failureJump = nil
+        }
     }
     private func permitted(_ item: ConnectedIslandSession, rule: PathExclusions?) -> Bool {
         guard enabledAgents.contains(item.id.agent), eligible.contains(item.id) else { return false }

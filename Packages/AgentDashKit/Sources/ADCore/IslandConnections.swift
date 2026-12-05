@@ -64,6 +64,14 @@ public struct IslandConnections: Sendable {
         histories[id]?.terminal(since:now.addingTimeInterval(-Self.lifetime))
     }
 
+    /// Two independent records stamped in the same millisecond cannot
+    /// prove which came first. A failed prompt needs a strictly older start.
+    package func terminalStart(for id: SessionKey, precedes promptMilliseconds: Int64) -> Bool {
+        guard let history = histories[id], !history.ambiguousStart,
+              let start = history.boundary, start.kind == .start else { return false }
+        return (start.at.timeIntervalSince1970 * 1000).rounded() < Double(promptMilliseconds)
+    }
+
     public func scopes(registrations: [AgentKind:UUID]) -> [SessionKey:IslandConnectionScope] {
         var result: [SessionKey:IslandConnectionScope] = [:]
         for (key,value) in active {

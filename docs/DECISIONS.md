@@ -1206,3 +1206,23 @@ Set the panel's status-bar level after enabling floating behavior. Enabling
 floating behavior resets the level below the menu bar, so an accessibility
 button action can succeed even when a native mouse cannot hit the same button.
 Keep the panel non-activating and retain its measured fit.
+
+## DEV-119 — Dismiss an expanded Island without claiming the click (ISL-84)
+
+Pointer exit cannot dismiss a panel opened while the cursor is already
+outside. While a window is expanded, observe mouse-down delivery to other
+windows and apps and collapse the panel. Keep clicks in the expanded
+window and return the original event unchanged. Stop both observers on
+collapse or screen removal; neither observer handles keys or collects
+click details. This changes presentation only and does not request access,
+answer a request, or change the Done timer.
+
+## DEV-120 — Bind failure Jump to that turn's terminal (ISL-61)
+
+Offer Jump only when a permitted Connected start is strictly older than
+the failed turn's indexed prompt and has a process identity. Capture the
+scope when the banner is made. An end, newer start or loss of eligibility
+removes the action; refreshing the old banner cannot give it a replacement
+target. Recheck that scope and the running instance before activating.
+This action activates the app only. A missing process leaves the error and
+the Dashboard action visible.
