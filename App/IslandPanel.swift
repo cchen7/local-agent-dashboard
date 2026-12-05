@@ -189,6 +189,22 @@ struct IslandPreferences: Codable, Equatable {
         default: return nil
         }
     }()
+    private static let qaApprovalQueue: IslandApprovalQueue? = {
+        guard ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_APPROVAL"] == "queue" else { return nil }
+        let requests = (1...10).reversed().map { n in
+            let text = n == 1
+                ? (1...34).map { "QUEUE-DETAIL-\($0)" }.joined(separator:"\n")
+                : "QUEUED-DETAIL-NOT-SHOWN"
+            return IslandApprovalQueue.Request(
+                id:UUID(),agent:n.isMultiple(of:2) ? .codex : .claudeCode,
+                project:n == 10 ? #"{"Authorization":"Bearer qa-queue-metadata"}"# : "Queue fixture \(n)",
+                tool:"QueueTool\(n)",
+                received:Date(timeIntervalSince1970:Double(n)),
+                details:.command(text,directory:"/example/approval-queue")
+            )
+        }
+        return IslandApprovalQueue(requests)
+    }()
     #endif
     init(model: DashboardModel) { self.model = model }
 
@@ -385,14 +401,18 @@ struct IslandPreferences: Codable, Equatable {
         let qaLimit: CGSize?
         let planPreview: IslandPlan?
         let approvalPreview: IslandApprovalDetails?
+        let approvalQueue: IslandApprovalQueue?
         #if AGENTDASH_SYNTHETIC_ONLY
         qaLimit = open ? Self.qaMonitorLimit : nil
         planPreview = open ? Self.qaPlan : nil
-        approvalPreview = open && planPreview == nil ? Self.qaApproval : nil
+        let showApproval = open && planPreview == nil
+        approvalQueue = showApproval ? Self.qaApprovalQueue : nil
+        approvalPreview = showApproval ? (approvalQueue?.oldest.details ?? Self.qaApproval) : nil
         #else
         qaLimit = nil
         planPreview = nil
         approvalPreview = nil
+        approvalQueue = nil
         #endif
         let available = min(IslandFit.heightLimit(display:screen.frame,visible:screen.visibleFrame),qaLimit?.height ?? .infinity)
         let monitorWidth = min(planPreview == nil ? 660 : 700,qaLimit?.width ?? .infinity)
@@ -406,7 +426,7 @@ struct IslandPreferences: Codable, Equatable {
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
         let surface = IslandSurface(controller:self,screenID:id,gap:gap,top:top,
                                     compact:compact,open:open,banner:banner,confirmation:receipt,
-                                    planPreview:planPreview,approvalPreview:approvalPreview)
+                                    planPreview:planPreview,approvalPreview:approvalPreview,approvalQueue:approvalQueue)
         // AppKit selects the eligible Space independently for each display.
         let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary

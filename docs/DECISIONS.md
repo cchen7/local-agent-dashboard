@@ -1334,3 +1334,16 @@ The opt-in SyntheticQA panel keeps the heading and footer fixed and
 offers Dashboard for clipped or unavailable detail. These views neither
 run the displayed command nor deliver a response. Mapping live request
 payloads remains dependent on the verified clients.
+
+## DEV-131 — Show the head and count of a passive approval queue (ISL-23)
+
+The read-only presentation orders a normalized snapshot by receipt
+time, with request ID as a stable tiebreaker. Duplicate IDs make that
+snapshot unavailable. The oldest request owns the detail; the queue
+shows no more than nine waiting summaries and retains the full count.
+Labels use the approval detail credential policy before folding them
+onto one line and clipping.
+The header and footer stay fixed. Less room folds the waiting rows into
+an ear count before replacing the detail with a summary. Verify ten
+requests in SyntheticQA without registering blocking hooks or sending a
+decision.
