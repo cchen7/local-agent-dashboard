@@ -31,15 +31,19 @@ import Foundation
                 try prepare(home:heldHome)
             case "reader" where args.count == 2:
                 try runReader(home:home,spool:spool,dir:dir)
-            case "hook" where args.count == 4, "questionHook" where args.count == 4:
+            case "hook" where args.count == 4, "questionHook" where args.count == 4, "planHook" where args.count == 4:
                 guard let island = Int(args[2]), let client = Int(args[3]) else { throw BridgeFailure.badConfiguration }
-                try runHook(spool:spool,fixture:fixture,dir:dir,island:island,client:client,
-                            kind: args[0] == "questionHook" ? .questionFixture : .writeFixture)
+                let kind: BridgePermissionKind = switch args[0] {
+                case "questionHook": .questionFixture
+                case "planHook": .planFixture
+                default: .writeFixture
+                }
+                try runHook(spool:spool,fixture:fixture,dir:dir,island:island,client:client,kind:kind)
             default: throw BridgeFailure.unsupported
             }
         } catch {
             // The test callback follows the verified no-output release path.
-            if args.first != "hook", args.first != "questionHook" {
+            if !["hook","questionHook","planHook"].contains(args.first ?? "") {
                 FileHandle.standardError.write(Data("permission fixture setup/reader failed\n".utf8))
                 exit(2)
             }
@@ -88,6 +92,32 @@ import Foundation
         }
     }
 
+    private struct PinnedPlan {
+        let name: String
+        let directory: BridgeDirectory
+        let file: BridgeDirectory.File
+
+        init?(tool: [String:Any], fixture: URL, root: BridgeDirectory) throws {
+            let prefix = fixture.appendingPathComponent("plans",isDirectory:true).path + "/"
+            guard Set(tool.keys) == ["plan","planFilePath"], let plan = tool["plan"] as? String,
+                  plan.utf8.elementsEqual(IslandPlanFixture.markdown.utf8),
+                  let path = tool["planFilePath"] as? String, path.hasPrefix(prefix) else { return nil }
+            let name = String(path.dropFirst(prefix.count))
+            guard name.hasSuffix(".md"), (4...180).contains(name.utf8.count), name.utf8.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,95].contains($0)
+            }) else { return nil }
+            let directory = try root.child("plans",privateMode:true)
+            guard let file = try directory.read(name,limit:4096), file.data == Data(plan.utf8) else { return nil }
+            self.name = name; self.directory = directory; self.file = file
+        }
+
+        func isCurrent(in root: BridgeDirectory) throws -> Bool {
+            try root.checkPrivateChild("plans",held:directory)
+            guard let current = try directory.read(name,limit:4096) else { return false }
+            return current.inode == file.inode && current.mode == file.mode && current.data == file.data
+        }
+    }
+
     private static func runHook(spool: URL, fixture: URL, dir: BridgeDirectory, island: Int, client: Int,
                                 kind: BridgePermissionKind) throws {
         let env=ProcessInfo.processInfo.environment
@@ -108,17 +138,20 @@ import Foundation
         }
         guard let object=try JSONSerialization.jsonObject(with:input) as? [String:Any],
               object["hook_event_name"] as? String == "PermissionRequest",
-              object["permission_mode"] as? String == "default",
+              object["permission_mode"] as? String == (kind == .planFixture ? "plan" : "default"),
               let session=object["session_id"] as? String,
               let expected=try dir.read("session-id",limit:64), String(data:expected.data,encoding:.utf8)==session,
               let tool=object["tool_input"] as? [String:Any]
         else { return }
+        let plan: PinnedPlan?
         switch kind {
         case .writeFixture:
+            plan = nil
             guard object["tool_name"] as? String == "Write",
                   tool["file_path"] as? String == fixture.appendingPathComponent("synthetic-exp-marker.txt").path,
                   tool["content"] as? String == "AGENTDASH_EXP_I2_FIXED_MARKER" else { return }
         case .questionFixture:
+            plan = nil
             guard object["tool_name"] as? String == "AskUserQuestion" else { return }
             let knownQuestions = try JSONSerialization.jsonObject(with:JSONEncoder().encode(IslandQuestionFixture.questions))
             // Compare the entire original input, including types and order.
@@ -126,6 +159,10 @@ import Foundation
             guard try JSONSerialization.data(withJSONObject:tool,options:.sortedKeys) ==
                 JSONSerialization.data(withJSONObject:["questions":knownQuestions],options:.sortedKeys)
             else { return }
+        case .planFixture:
+            guard object["tool_name"] as? String == "ExitPlanMode",
+                  let pinned = try PinnedPlan(tool:tool,fixture:fixture,root:dir) else { return }
+            plan = pinned
         }
         try dir.put(Data([1]),name:"hook-validated")
         let box=try IslandPermissionMailbox(directory:spool)
@@ -146,6 +183,14 @@ import Foundation
                     var updated = tool
                     updated["answers"] = answers
                     body=["behavior":"allow","updatedInput":updated]
+                case (.planFixture,.approvePlan(let mode)):
+                    guard let plan, try plan.isCurrent(in:dir) else { return }
+                    body=["behavior":"allow","updatedInput":tool,"updatedPermissions":[
+                        ["type":"setMode","mode":mode.rawValue,"destination":"session"]
+                    ]]
+                case (.planFixture,.planFeedback(let text)):
+                    guard let plan, try plan.isCurrent(in:dir) else { return }
+                    body=["behavior":"deny","message":text]
                 default: return
                 }
                 let wire: [String:Any] = ["hookSpecificOutput":["hookEventName":"PermissionRequest","decision":body]]

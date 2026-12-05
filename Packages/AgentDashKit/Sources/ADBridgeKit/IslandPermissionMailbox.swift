@@ -1,11 +1,12 @@
 import Foundation
 import Synchronization
 
-/// Versions distinguish the two disposable request kinds. Older QA readers
-/// reject the question version instead of presenting it as a Write.
+/// Versions distinguish disposable request kinds. Older QA readers reject
+/// kinds they do not recognize instead of presenting them as Write.
 package enum BridgePermissionKind: Int, Sendable {
     case writeFixture = 1
     case questionFixture = 2
+    case planFixture = 3
 }
 
 /// This transport is exercised by the developer-only permission fixture.
@@ -31,6 +32,8 @@ package enum BridgePermissionDecision: Equatable, Sendable {
     case allowOnce
     case deny(String?)
     case answerQuestion([IslandQuestionFixture.Selection])
+    case approvePlan(IslandPlanFixture.Mode)
+    case planFeedback(String)
     case release
 
     fileprivate func supports(_ kind: BridgePermissionKind) -> Bool {
@@ -38,34 +41,43 @@ package enum BridgePermissionDecision: Equatable, Sendable {
         case .allowOnce, .deny: kind == .writeFixture
         case .answerQuestion(let selections): kind == .questionFixture
             && IslandQuestionFixture.answers(selections, for:IslandQuestionFixture.questions) != nil
+        case .approvePlan: kind == .planFixture
+        case .planFeedback(let text): kind == .planFixture && IslandPlanFixture.acceptsFeedback(text)
         case .release: true
         }
     }
 }
 
 private struct PermissionResponse: Codable {
-    enum Action: String, Codable { case allowOnce, deny, answerQuestion, release }
+    enum Action: String, Codable { case allowOnce, deny, answerQuestion, approvePlan, planFeedback, release }
     let v: Int
     let requestID, heartbeatOwner: UUID
     let action: Action
     let reason: String?
     let selections: [IslandQuestionFixture.Selection]?
+    let mode: IslandPlanFixture.Mode?
 
     func decision(for request: BridgePermissionRequest) -> BridgePermissionDecision? {
         guard v == request.v, let kind = request.kind else { return nil }
         let answer: BridgePermissionDecision
         switch action {
         case .allowOnce:
-            guard reason == nil, selections == nil else { return nil }
+            guard reason == nil, selections == nil, mode == nil else { return nil }
             answer = .allowOnce
         case .deny:
-            guard selections == nil, reason.map({ $0.utf8.count <= 1024 }) != false else { return nil }
+            guard selections == nil, mode == nil, reason.map({ $0.utf8.count <= 1024 }) != false else { return nil }
             answer = .deny(reason.map(SecretMasker.mask))
         case .answerQuestion:
-            guard reason == nil, let selections else { return nil }
+            guard reason == nil, mode == nil, let selections else { return nil }
             answer = .answerQuestion(selections)
+        case .approvePlan:
+            guard reason == nil, selections == nil, let mode else { return nil }
+            answer = .approvePlan(mode)
+        case .planFeedback:
+            guard selections == nil, mode == nil, let reason else { return nil }
+            answer = .planFeedback(reason)
         case .release:
-            guard reason == nil, selections == nil else { return nil }
+            guard reason == nil, selections == nil, mode == nil else { return nil }
             answer = .release
         }
         return answer.supports(kind) ? answer : nil
@@ -217,18 +229,20 @@ package struct IslandPermissionMailbox: Sendable {
         else { throw BridgeFailure.changed }
         guard let kind = request.kind, decision.supports(kind) else { throw BridgeFailure.badConfiguration }
         let action: PermissionResponse.Action
-        var reason: String?, selections: [IslandQuestionFixture.Selection]?
+        var reason: String?, selections: [IslandQuestionFixture.Selection]?, mode: IslandPlanFixture.Mode?
         switch decision {
         case .allowOnce: action = .allowOnce
         case .release: action = .release
         case .answerQuestion(let answer): action = .answerQuestion; selections = answer
+        case .approvePlan(let selection): action = .approvePlan; mode = selection
+        case .planFeedback(let text): action = .planFeedback; reason = text
         case .deny(let input):
             guard input.map({ $0.utf8.count <= 1024 }) != false else { throw BridgeFailure.tooLarge }
             action = .deny; reason = input.map(SecretMasker.mask)
             guard reason.map({ $0.utf8.count <= 1024 }) != false else { throw BridgeFailure.tooLarge }
         }
         let data = try BridgeJSON.encode(PermissionResponse(v:request.v,requestID:request.id,heartbeatOwner:owner,
-                                                            action:action,reason:reason,selections:selections))
+                                                            action:action,reason:reason,selections:selections,mode:mode))
         guard data.count <= 4096 else { throw BridgeFailure.tooLarge }
         try responses.put(data,name:request.name)
     }

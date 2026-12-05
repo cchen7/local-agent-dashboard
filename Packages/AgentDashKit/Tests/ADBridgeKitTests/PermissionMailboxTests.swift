@@ -206,3 +206,35 @@ func permissionMailboxRejectsAReplyOfTheWrongKind() throws {
     #expect(fixture.box.poll(question) == .released)
     #expect(fixture.box.poll(write) == .decided(.allowOnce))
 }
+
+@Test("BR-3: plan choices cannot implicitly approve Write or use arbitrary feedback")
+func permissionMailboxKeepsPlanDecisionsScoped() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let plan = try #require(try f.box.open(sessionID:"plan",islandSeconds:30,hookSeconds:35,kind:.planFixture))
+    let write = try #require(try f.box.open(sessionID:"write",islandSeconds:30,hookSeconds:35))
+    let listed = try reader.pendingPermissions()
+    let planRequest = try #require(listed.first { $0.id == plan.request.id })
+    let writeRequest = try #require(listed.first { $0.id == write.request.id })
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerPermission(planRequest,decision:.allowOnce) }
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerPermission(planRequest,decision:.planFeedback("unqualified")) }
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerPermission(writeRequest,decision:.approvePlan(.auto)) }
+    #expect(f.box.poll(plan) == .waiting)
+    try reader.answerPermission(planRequest,decision:.approvePlan(.manual))
+    #expect(f.box.poll(plan) == .decided(.approvePlan(.manual)))
+    #expect(f.box.poll(plan) == .released)
+    #expect(f.box.poll(write) == .waiting)
+}
+
+@Test("BR-3: a missing or unverified plan mode cannot leave plan mode", arguments: [nil, "acceptEdits", "bypassPermissions"] as [String?])
+func permissionMailboxRejectsUnsupportedPlanMode(_ mode: String?) throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let pending = try #require(try f.box.open(sessionID:"plan",islandSeconds:30,hookSeconds:35,kind:.planFixture))
+    let request = try #require(try reader.pendingPermissions().first)
+    var reply: [String:Any] = ["v":request.v,"requestID":request.id.uuidString,
+                               "heartbeatOwner":request.heartbeatOwner.uuidString,"action":"approvePlan"]
+    if let mode { reply["mode"] = mode }
+    try f.responseDir().put(JSONSerialization.data(withJSONObject:reply),name:request.id.uuidString + ".json")
+    #expect(f.box.poll(pending) == .released)
+}

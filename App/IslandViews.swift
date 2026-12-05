@@ -264,8 +264,10 @@ struct IslandSurface: View {
                     #endif
                 } else if open, let planPreview {
                     ears().foregroundStyle(.white).frame(height:top)
-                    IslandPlanPreview(plan:planPreview,available:geometry.size.height-top,
-                                      close:controller.close,openDashboard:{ controller.dashboard() })
+                    let planRequest = qualificationPresentation.flatMap { $0.request.isPlanFixture ? $0 : nil }
+                    IslandPlanPreview(plan:planPreview,available:geometry.size.height-top,controller:controller,
+                                      presentation:planRequest)
+                        .id(planRequest?.epoch)
                 } else if open, let approvalPreview {
                     let available = geometry.size.height-top
                     let layout = IslandApprovalPreview.Layout(details:approvalPreview,available:available,queue:approvalQueue)
@@ -580,44 +582,126 @@ struct IslandSurface: View {
     }
 }
 
-private struct IslandPlanPreview: View {
+struct IslandPlanPreview: View {
     let plan: IslandPlan
     let available: CGFloat
-    let close, openDashboard: () -> Void
+    let controller: IslandPanelController
+    let presentation: IslandQualificationPresentation?
+
+    #if AGENTDASH_SYNTHETIC_ONLY
+    @State private var feedback = ""
+    #endif
+
+    static func fitsPlan(height: CGFloat, hasActions: Bool) -> Bool {
+        height-IslandMonitorLayout.filters-IslandMonitorLayout.footer*(hasActions ? 2 : 1) >= 120
+    }
 
     private var showsPlan: Bool {
-        !plan.blocks.isEmpty && available-IslandMonitorLayout.filters-IslandMonitorLayout.footer >= 120
+        !plan.blocks.isEmpty && Self.fitsPlan(height:available,hasActions:presentation != nil)
     }
 
     var body: some View {
         VStack(spacing:0) {
-            Text("Plan preview")
+            Text(presentation == nil ? LocalizedStringKey("Plan preview") : "Test plan")
                 .font(.caption.weight(.semibold))
                 .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
                 .frame(height:IslandMonitorLayout.filters)
                 .accessibilityIdentifier("island.plan.heading")
-            if showsPlan {
-                ScrollView {
-                    LazyVStack(alignment:.leading,spacing:9) {
-                        ForEach(plan.blocks.indices,id:\.self) { i in block(plan.blocks[i]) }
-                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
-                }.accessibilityIdentifier("island.plan.body")
+            planContent
+            if let presentation {
+                #if AGENTDASH_SYNTHETIC_ONLY
+                planActions(presentation)
+                #endif
             } else {
-                Text(plan.isOversized ? "Plan is too large to preview." : "Plan preview unavailable here.")
-                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity).padding(.horizontal,14)
-                    .accessibilityIdentifier("island.plan.summary")
+                HStack {
+                    if !showsPlan {
+                        Button("Open Dashboard") { controller.dashboard() }
+                            .accessibilityIdentifier("island.plan.dashboard")
+                    }
+                    Spacer()
+                    Button("Collapse",action:controller.close).accessibilityIdentifier("island.plan.close")
+                }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
             }
-            HStack {
-                if !showsPlan {
-                    Button("Open Dashboard",action:openDashboard)
-                        .accessibilityIdentifier("island.plan.dashboard")
-                }
-                Spacer()
-                Button("Collapse",action:close).accessibilityIdentifier("island.plan.close")
-            }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
         }.accessibilityElement(children:.contain).accessibilityIdentifier("island.plan.preview")
     }
+
+    @ViewBuilder private var planContent: some View {
+        #if AGENTDASH_SYNTHETIC_ONLY
+        if let presentation, controller.isEditingPlanFeedback(presentation) {
+            VStack(alignment:.leading,spacing:8) {
+                IslandResponseTextField(text:$feedback,submit:nil,label:String(localized:"Plan feedback"),
+                                        identifier:"island.plan.feedback.field").frame(height:24)
+                if !feedback.isEmpty && !IslandPermissionQualification.acceptsPlanFeedback(feedback) {
+                    Text("Only the fixed test feedback can be sent.").font(.caption).foregroundStyle(.secondary)
+                }
+            }.padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        } else {
+            previewBody
+        }
+        #else
+        previewBody
+        #endif
+    }
+
+    @ViewBuilder private var previewBody: some View {
+        if showsPlan {
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:9) {
+                    ForEach(plan.blocks.indices,id:\.self) { i in block(plan.blocks[i]) }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+            }.accessibilityIdentifier("island.plan.body")
+        } else {
+            Text(plan.isOversized ? "Plan is too large to preview." : "Plan preview unavailable here.")
+                .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                .frame(maxWidth:.infinity,maxHeight:.infinity).padding(.horizontal,14)
+                .accessibilityIdentifier("island.plan.summary")
+        }
+    }
+
+    #if AGENTDASH_SYNTHETIC_ONLY
+    private func planActions(_ presented: IslandQualificationPresentation) -> some View {
+        let waiting = controller.model.islandIntegration.qualificationInFlight == presented.request.id
+        return VStack(spacing:0) {
+            if controller.isEditingPlanFeedback(presented) {
+                HStack {
+                    Spacer()
+                    Button("Cancel") { controller.cancelPlanFeedback(presented) }
+                        .accessibilityIdentifier("island.plan.feedback.cancel")
+                    Button("Send feedback") { controller.sendPlanFeedback(presented,text:feedback) }
+                        .disabled(!showsPlan || !IslandPermissionQualification.acceptsPlanFeedback(feedback))
+                        .accessibilityIdentifier("island.plan.feedback.send")
+                }.frame(height:IslandMonitorLayout.footer)
+            } else {
+                ViewThatFits(in:.horizontal) {
+                    HStack {
+                        planChoices(presented)
+                        Spacer()
+                    }.fixedSize(horizontal:true,vertical:false)
+                    Menu("Plan choices") { planChoices(presented) }
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                }.disabled(!showsPlan).frame(maxWidth:.infinity,alignment:.leading)
+                    .frame(height:IslandMonitorLayout.footer)
+            }
+            HStack {
+                Button("Answer in terminal") { controller.releasePlan(presented) }
+                    .accessibilityIdentifier("island.plan.terminal")
+                Spacer()
+                Button("Collapse",action:controller.close).accessibilityIdentifier("island.plan.close")
+            }.frame(height:IslandMonitorLayout.footer)
+        }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).disabled(waiting)
+    }
+
+    @ViewBuilder private func planChoices(_ presented: IslandQualificationPresentation) -> some View {
+        Button("Approve and use Auto mode") { controller.approvePlan(presented,mode:.auto) }
+            .accessibilityIdentifier("island.plan.approve.auto")
+        Button("Approve and review edits") { controller.approvePlan(presented,mode:.manual) }
+            .accessibilityIdentifier("island.plan.approve.manual")
+        Button("Tell Claude what to change") {
+            feedback = ""
+            controller.beginPlanFeedback(presented)
+        }.accessibilityIdentifier("island.plan.feedback.open")
+    }
+    #endif
 
     @ViewBuilder private func block(_ block: IslandPlan.Block) -> some View {
         switch block {
@@ -890,9 +974,9 @@ struct IslandQuestionPreview: View {
                     .accessibilityIdentifier("island.question.summary")
             } else if editing {
                 VStack(alignment:.leading,spacing:8) {
-                    IslandOtherAnswerField(text:$other) { text in
+                    IslandResponseTextField(text:$other,submit:{ text in
                         edit { controller.saveQuestionOther(text,on:screen) }
-                    }.frame(height:24)
+                    },label:String(localized:"Other answer"),identifier:"island.question.other.field").frame(height:24)
                     if !other.isEmpty && !IslandQuestionDraft.acceptsOther(other) {
                         Text("Enter a nonempty answer under 4 KB.").font(.caption).foregroundStyle(.secondary)
                     }
@@ -1011,9 +1095,10 @@ struct IslandQuestionPreview: View {
 
 /// The panel is already key when this field is inserted. Request its native
 /// field editor after attachment, and keep marked IME text in that editor.
-private struct IslandOtherAnswerField: NSViewRepresentable {
+private struct IslandResponseTextField: NSViewRepresentable {
     @Binding var text: String
-    let submit: (String) -> Void
+    let submit: ((String) -> Void)?
+    let label, identifier: String
 
     final class Field: NSTextField {
         override var needsPanelToBecomeKey: Bool { true }
@@ -1028,8 +1113,8 @@ private struct IslandOtherAnswerField: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
-        var view: IslandOtherAnswerField
-        init(_ view: IslandOtherAnswerField) { self.view = view }
+        var view: IslandResponseTextField
+        init(_ view: IslandResponseTextField) { self.view = view }
 
         func controlTextDidChange(_ message: Notification) {
             guard let field = message.object as? NSTextField else { return }
@@ -1044,7 +1129,7 @@ private struct IslandOtherAnswerField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard selector == #selector(NSResponder.insertNewline(_:)), !textView.hasMarkedText() else { return false }
             view.text = textView.string
-            view.submit(textView.string)
+            view.submit?(textView.string)
             return true
         }
     }
@@ -1055,9 +1140,9 @@ private struct IslandOtherAnswerField: NSViewRepresentable {
         let field = Field(string:text)
         field.isEditable = true
         field.isSelectable = true
-        field.placeholderString = String(localized:"Other answer")
-        field.setAccessibilityLabel(String(localized:"Other answer"))
-        field.setAccessibilityIdentifier("island.question.other.field")
+        field.placeholderString = label
+        field.setAccessibilityLabel(label)
+        field.setAccessibilityIdentifier(identifier)
         field.usesSingleLineMode = true
         field.bezelStyle = .roundedBezel
         field.delegate = context.coordinator

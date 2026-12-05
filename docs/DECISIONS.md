@@ -1404,3 +1404,20 @@ the entire known input and resolves positions against its original question
 order; only the fixed Other text can cross the test spool. Nothing enrolls this
 hook from the ordinary App or the installer, and real question text does not
 enter this qualification path.
+
+## DEV-136 — Qualify the explicit native plan modes in the signed test app (ISL-40–41)
+
+The fixed SyntheticQA plan uses the existing native plan renderer. It can
+ask for either verified mode explicitly: Auto, or Review edits (`default`).
+Feedback uses an owned native text field and a separate Send action; Return
+leaves it as a draft. Preparing, hiding or reopening the plan does not answer.
+Answer in terminal releases it without approval. Approve and feedback require
+that the same plan still owns the visible presentation and that it fits.
+
+The fixture request has its own mailbox version. An approval without a known
+mode cannot leave Plan; a plan reply cannot authorize a Write or answer a
+question. The separately signed test helper checks the known session, fixed
+plan input and exact owner-only plan file within the disposable workspace.
+It holds that directory and rejects a replaced file before replying, even if
+its contents match. Only the two qualified session modes and fixed feedback
+can cross this fixture. The ordinary App and installer do not enroll it.

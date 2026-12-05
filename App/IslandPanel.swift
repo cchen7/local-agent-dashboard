@@ -33,8 +33,8 @@ struct IslandPreferences: Codable, Equatable {
 
 @MainActor private final class OverlayPanel: NSPanel {
     #if AGENTDASH_SYNTHETIC_ONLY
-    var editingQuestionText = false
-    override var canBecomeKey: Bool { editingQuestionText }
+    var editingResponseText = false
+    override var canBecomeKey: Bool { editingResponseText }
     #else
     override var canBecomeKey: Bool { false }
     #endif
@@ -157,10 +157,22 @@ struct IslandQualificationPresentation: Equatable {
     @ObservationIgnored private var reportedInitialSnapshot = false
     @ObservationIgnored private var lastPresentedQualification: UUID?
     @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
-    @ObservationIgnored private var questionSource: IslandPermissionQualification.Request?
+    @ObservationIgnored private var approvalSource: IslandPermissionQualification.Request?
     private(set) var questionDraft = IslandPanelController.qaQuestion
-    private(set) var questionEditor: UInt32?
-    @ObservationIgnored private weak var questionPriorWindow: NSWindow?
+    private enum ResponseEditor: Equatable {
+        case question(UInt32)
+        case planFeedback(IslandQualificationPresentation)
+
+        var screen: UInt32 {
+            switch self { case .question(let screen): screen; case .planFeedback(let presentation): presentation.screen }
+        }
+    }
+    private var responseEditor: ResponseEditor?
+    var questionEditor: UInt32? {
+        if case .question(let screen) = responseEditor { return screen }
+        return nil
+    }
+    @ObservationIgnored private weak var responsePriorWindow: NSWindow?
     @ObservationIgnored private weak var questionKeyboardWindow: NSWindow?
     @ObservationIgnored private var questionKeyMonitor: Any?
     private static let qaQuestion: IslandQuestionDraft? = {
@@ -318,10 +330,10 @@ struct IslandQualificationPresentation: Equatable {
         // A collapsed request remains pending. Subsequent refreshes of its
         // same UUID do not reopen it or play its arrival sound again.
         let approval = next == nil ? nil : integration.qualificationApprovals.first
-        if questionSource != approval {
-            if let questionEditor { finishQuestionText(on:questionEditor) }
+        if approvalSource != approval {
+            if let responseEditor { finishResponseText(on:responseEditor.screen) }
             questionKeyboardWindow = nil
-            questionSource = approval
+            approvalSource = approval
             if let approval {
                 questionDraft = approval.isQuestionFixture ? IslandPermissionQualification.questionDraft : nil
             } else {
@@ -372,7 +384,7 @@ struct IslandQualificationPresentation: Equatable {
         // The notice may arrive before the foreground snapshot.
         let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         #if AGENTDASH_SYNTHETIC_ONLY
-        if questionEditor != nil, activated?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+        if responseEditor != nil, activated?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             close()
             return
         }
@@ -443,7 +455,7 @@ struct IslandQualificationPresentation: Equatable {
         // Merely hovering (or clicking the island to inspect it) must not
         // reinterpret panel shortcuts typed into the foreground terminal.
         #if AGENTDASH_SYNTHETIC_ONLY
-        guard questionEditor == nil else { setPanelKeyboard(false); return }
+        guard responseEditor == nil else { setPanelKeyboard(false); return }
         #endif
         setPanelKeyboard(expanded != nil && keyboardOrigin != nil && !leftKeyboardOrigin && !handingOffKeyboard &&
                          keyboardOrigin == NSWorkspace.shared.frontmostApplication?.processIdentifier)
@@ -457,7 +469,7 @@ struct IslandQualificationPresentation: Equatable {
 
     @discardableResult private func removePanel(_ id: UInt32) -> Bool {
         #if AGENTDASH_SYNTHETIC_ONLY
-        if questionEditor == id { finishQuestionText(on:id) }
+        if responseEditor?.screen == id { finishResponseText(on:id) }
         #endif
         guard let old = panels.removeValue(forKey: id) else { return false }
         (old.contentView as? TrackedIslandView)?.pointer = nil
@@ -487,11 +499,16 @@ struct IslandQualificationPresentation: Equatable {
         let showsQuestion: Bool
         #if AGENTDASH_SYNTHETIC_ONLY
         qaLimit = open ? Self.qaMonitorLimit : nil
+        let approval = model.islandIntegration.qualificationApprovals.first
         showsQuestion = open && questionDraft != nil
-        planPreview = open && !showsQuestion ? Self.qaPlan : nil
+        if open && !showsQuestion {
+            planPreview = approval == nil ? Self.qaPlan : approval?.isPlanFixture == true ? IslandPermissionQualification.plan : nil
+        } else {
+            planPreview = nil
+        }
         let showApproval = open && planPreview == nil && !showsQuestion
-        approvalQueue = showApproval ? Self.qaApprovalQueue : nil
-        if showApproval && model.islandIntegration.qualificationApprovals.first?.isQuestionFixture == false {
+        approvalQueue = showApproval && approval == nil ? Self.qaApprovalQueue : nil
+        if showApproval && approval?.isWriteFixture == true {
             // This qualification protocol accepts exactly the fixture Write.
             // Do not infer this description for a live or arbitrary tool.
             approvalPreview = .command("Write synthetic-exp-marker.txt",directory:"Disposable test workspace")
@@ -516,8 +533,11 @@ struct IslandQualificationPresentation: Equatable {
                                         : receipt != nil ? top+30 : banner ? top+124 : top)
         let fit = IslandFit(display: screen.frame, visible: screen.visibleFrame, center: center, desired: ideal)
         #if AGENTDASH_SYNTHETIC_ONLY
-        if questionEditor == id && !IslandQuestionPreview.fitsChoices(height:fit.frame.height-top) {
-            finishQuestionText(on:id)
+        if responseEditor?.screen == id {
+            let height = fit.frame.height-top
+            let fits = questionEditor == id ? IslandQuestionPreview.fitsChoices(height:height)
+                : IslandPlanPreview.fitsPlan(height:height,hasActions:true)
+            if !fits { finishResponseText(on:id) }
         }
         #endif
         // AppKit selects the eligible Space independently for each display.
@@ -574,7 +594,7 @@ struct IslandQualificationPresentation: Equatable {
     }
     func open(_ id: UInt32, keyboard: Bool = false) {
         #if AGENTDASH_SYNTHETIC_ONLY
-        if let questionEditor { finishQuestionText(on:questionEditor) }
+        if let responseEditor { finishResponseText(on:responseEditor.screen) }
         questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.accessibilityIdentifier() == "dashboardWindow"
             ? NSApp.keyWindow : nil
         #endif
@@ -589,7 +609,7 @@ struct IslandQualificationPresentation: Equatable {
     func close() {
         #if AGENTDASH_SYNTHETIC_ONLY
         qualificationPresentation = nil
-        if let questionEditor { finishQuestionText(on:questionEditor) }
+        if let responseEditor { finishResponseText(on:responseEditor.screen) }
         questionKeyboardWindow = nil
         #endif
         pendingBannerJump = nil
@@ -632,12 +652,12 @@ struct IslandQualificationPresentation: Equatable {
     }
 
     func isCurrentQuestionView(_ presented: IslandQualificationPresentation?) -> Bool {
-        guard let presented else { return questionSource == nil }
-        return presented.request.isQuestionFixture && questionSource == presented.request && isCurrentQualification(presented)
+        guard let presented else { return approvalSource == nil }
+        return presented.request.isQuestionFixture && approvalSource == presented.request && isCurrentQualification(presented)
     }
 
     func sendQuestion(_ presented: IslandQualificationPresentation, draft: IslandQuestionDraft) {
-        guard isCurrentQuestionView(presented), questionEditor == nil, questionDraft == draft,
+        guard isCurrentQuestionView(presented), responseEditor == nil, questionDraft == draft,
               IslandPermissionQualification.canSend(draft) else { return }
         answerQualification(presented,.answerQuestion(draft))
     }
@@ -648,29 +668,83 @@ struct IslandQualificationPresentation: Equatable {
         close()
     }
 
+    func isEditingPlanFeedback(_ presented: IslandQualificationPresentation) -> Bool {
+        responseEditor == .planFeedback(presented)
+    }
+
+    private func isCurrentPlanView(_ presented: IslandQualificationPresentation) -> Bool {
+        presented.request.isPlanFixture && isCurrentQualification(presented)
+    }
+
+    private func canReadPlan(_ presented: IslandQualificationPresentation) -> Bool {
+        guard isCurrentPlanView(presented), let panel = panels[presented.screen], let screen = panel.screen else { return false }
+        return IslandPlanPreview.fitsPlan(height:panel.frame.height-max(24,screen.safeAreaInsets.top),hasActions:true)
+    }
+
+    func approvePlan(_ presented: IslandQualificationPresentation, mode: IslandPermissionQualification.PlanApprovalMode) {
+        guard canReadPlan(presented), responseEditor == nil else { return }
+        answerQualification(presented,.approvePlan(mode))
+    }
+
+    func releasePlan(_ presented: IslandQualificationPresentation) {
+        guard isCurrentPlanView(presented) else { return }
+        answerQualification(presented,.release)
+        close()
+    }
+
+    func beginPlanFeedback(_ presented: IslandQualificationPresentation) {
+        guard canReadPlan(presented) else { return }
+        beginResponseText(.planFeedback(presented))
+    }
+
+    func cancelPlanFeedback(_ presented: IslandQualificationPresentation) {
+        guard isEditingPlanFeedback(presented) else { return }
+        finishResponseText(on:presented.screen)
+    }
+
+    func sendPlanFeedback(_ presented: IslandQualificationPresentation, text: String) {
+        guard canReadPlan(presented), isEditingPlanFeedback(presented),
+              IslandPermissionQualification.acceptsPlanFeedback(text),
+              let panel = panels[presented.screen], panel.isKeyWindow,
+              (panel.firstResponder as? NSTextView)?.hasMarkedText() != true
+        else { return }
+        answerQualification(presented,.planFeedback(text))
+        finishResponseText(on:presented.screen)
+    }
+
     func beginQuestionText(on id: UInt32) {
-        guard questionEditor == nil, expanded == id, questionDraft?.ready == false,
+        guard questionDraft?.ready == false else { return }
+        beginResponseText(.question(id))
+    }
+
+    private func beginResponseText(_ editor: ResponseEditor) {
+        let id = editor.screen
+        guard responseEditor == nil, expanded == id,
               NSApp.isActive, let panel = panels[id], panel.isVisible, panel.isOnActiveSpace,
               let origin = NSApp.keyWindow, origin.accessibilityIdentifier() == "dashboardWindow"
         else { return }
         hoverTask?.cancel()
-        questionPriorWindow = origin
-        questionEditor = id
+        responsePriorWindow = origin
+        responseEditor = editor
         refreshPanelKeyboard()
-        panel.editingQuestionText = true
+        panel.editingResponseText = true
         panel.makeKey()
-        if !panel.isKeyWindow { finishQuestionText(on:id) }
+        if !panel.isKeyWindow { finishResponseText(on:id) }
     }
 
     func finishQuestionText(on id: UInt32) {
-        guard questionEditor == id else { return }
-        questionEditor = nil
-        let origin = questionPriorWindow
-        questionPriorWindow = nil
+        if questionEditor == id { finishResponseText(on:id) }
+    }
+
+    private func finishResponseText(on id: UInt32) {
+        guard responseEditor?.screen == id else { return }
+        responseEditor = nil
+        let origin = responsePriorWindow
+        responsePriorWindow = nil
         if let panel = panels[id] {
             _ = panel.makeFirstResponder(nil)
             let wasKey = panel.isKeyWindow
-            panel.editingQuestionText = false
+            panel.editingResponseText = false
             if wasKey {
                 panel.resignKey()
                 if NSApp.isActive, origin?.isVisible == true, origin?.isOnActiveSpace == true {
@@ -688,13 +762,13 @@ struct IslandQualificationPresentation: Equatable {
         finishQuestionText(on:id)
     }
 
-    func chooseQuestionOption(_ index: Int) { if questionEditor == nil { questionDraft?.choose(index) } }
-    func removeQuestionOther() { if questionEditor == nil { questionDraft?.removeOther() } }
-    func advanceQuestion() { if questionEditor == nil { questionDraft?.advance() } }
-    func previousQuestion() { if questionEditor == nil { questionDraft?.previous() } }
+    func chooseQuestionOption(_ index: Int) { if responseEditor == nil { questionDraft?.choose(index) } }
+    func removeQuestionOther() { if responseEditor == nil { questionDraft?.removeOther() } }
+    func advanceQuestion() { if responseEditor == nil { questionDraft?.advance() } }
+    func previousQuestion() { if responseEditor == nil { questionDraft?.previous() } }
 
     private func handleQuestionKey(_ event: NSEvent) -> Bool {
-        guard let id = expanded, let panel = panels[id], questionEditor == nil,
+        guard let id = expanded, let panel = panels[id], responseEditor == nil,
               questionDraft != nil, let origin = questionKeyboardWindow,
               event.window === origin, NSApp.keyWindow === origin, NSApp.modalWindow == nil,
               NSApp.isActive, panel.isVisible, panel.isOnActiveSpace,
@@ -897,7 +971,7 @@ struct IslandQualificationPresentation: Equatable {
         if !inside && hoverID != id { return }
         hoverTask?.cancel(); hoverID = inside ? id : nil
         #if AGENTDASH_SYNTHETIC_ONLY
-        if questionEditor == id { return }
+        if responseEditor?.screen == id { return }
         #endif
         if inside {
             if let deadline = expiryAt {
