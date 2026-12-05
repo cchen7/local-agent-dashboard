@@ -127,20 +127,20 @@ enum UsageLimitsStore {
 
     private static func readHeadroom(_ row: Row) throws -> UsageHeadroom {
         guard let window = RateLimitSnapshot.Window(rawValue: row["window"]) else { throw StoreError.invalidStoredValue }
-        return UsageHeadroom(window: window, usedPercent: row["used_percent"], resetAt: row["resets_at"])
+        return UsageHeadroom(window: window, windowMinutes: row["window_minutes"], usedPercent: row["used_percent"], resetAt: row["resets_at"])
     }
 
     private static func chosenCodexRows(_ db: Database, now: Int64) throws -> [Row] {
         let earliest = now.subtractingReportingOverflow(freshness)
         return try Row.fetchAll(db, sql: """
             WITH observed AS (
-                SELECT window,used_percent,resets_at,ts,ROW_NUMBER() OVER (PARTITION BY limit_id,window ORDER BY ts DESC) AS seq
+                SELECT window,window_minutes,used_percent,resets_at,ts,ROW_NUMBER() OVER (PARTITION BY limit_id,window ORDER BY ts DESC) AS seq
                 FROM rate_limit_snapshots WHERE agent='codex' AND ts>? AND ts<=?
             ), tightest AS (
-                SELECT window,used_percent,resets_at,ts,ROW_NUMBER() OVER (PARTITION BY window ORDER BY used_percent DESC,ts DESC) AS pick
+                SELECT window,window_minutes,used_percent,resets_at,ts,ROW_NUMBER() OVER (PARTITION BY window ORDER BY used_percent DESC,ts DESC) AS pick
                 FROM observed WHERE seq=1 AND used_percent>=0 AND (resets_at IS NULL OR resets_at>?)
             )
-            SELECT window,used_percent,resets_at,ts FROM tightest WHERE pick=1 ORDER BY window
+            SELECT window,window_minutes,used_percent,resets_at,ts FROM tightest WHERE pick=1 ORDER BY window
             """, arguments: [earliest.overflow ? Int64.min : earliest.partialValue, now, now])
     }
 

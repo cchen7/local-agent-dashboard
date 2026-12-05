@@ -1620,3 +1620,43 @@ final class SmokeTests: XCTestCase {
         wait(for: [received], timeout: 300)
     }
 }
+
+extension SmokeTests {
+    /// Read the separate process's actual Quartz/AX window bounds, after AppKit
+    /// has ordered the window. Checking the controller's intended CGRect alone
+    /// cannot detect the default menu-bar clearance added by NSPanel.
+    func testIslandNativeWindowStaysAtDisplayTopWhenExpandedAndCollapsed() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let device = try XCTUnwrap(screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+        let display = CGDisplayBounds(device.uint32Value)
+        let dockTop = display.minY + screen.frame.maxY - screen.visibleFrame.minY
+        app.launchEnvironment["AGENTDASH_SYNTHETIC_ISLAND"] = "1"
+        app.launchArguments = ["--synthetic", "--synthetic-showcase", "--appearance", "dark"]
+        app.launch()
+        let dashboard = app.windows["dashboardWindow"]
+        XCTAssertTrue(dashboard.waitForExistence(timeout: 10))
+        dashboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        let panel = app.descendants(matching: .any).matching(identifier: "island.panel").firstMatch
+        let collapsed = app.buttons["island.collapsed"]
+        XCTAssertTrue(collapsed.waitForExistence(timeout: 10))
+        XCTAssertTrue(panel.waitForExistence(timeout: 3))
+        func assertPlacement(file: StaticString = #filePath, line: UInt = #line) {
+            let actual = panel.frame
+            XCTAssertGreaterThan(actual.height, 0, file: file, line: line)
+            XCTAssertEqual(actual.minY, display.minY, accuracy: 1, file: file, line: line)
+            XCTAssertLessThanOrEqual(actual.maxY, dockTop - 12 + 1, file: file, line: line)
+        }
+        assertPlacement()
+        // Avoid the camera gap. A click on the actual left ear must hit our
+        // verified synthetic panel after placing it inside the menu-bar strip.
+        let compactHeight = panel.frame.height
+        collapsed.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.55)).click()
+        let close = app.buttons["island.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        assertPlacement()
+        XCTAssertGreaterThan(panel.frame.height, compactHeight)
+        close.click()
+        XCTAssertTrue(collapsed.waitForExistence(timeout: 4))
+        assertPlacement()
+    }
+}

@@ -54,6 +54,10 @@ private struct DashboardStatusLabel: View {
     let model: DashboardModel
 
     var body: some View {
+        statusLabel.modifier(IslandNavigationBridge(model: model))
+    }
+
+    @ViewBuilder private var statusLabel: some View {
         if let tokens = model.menuBarTokensPerMinute {
             Label("\(tokens.formatted(.number.notation(.compactName))) tok/min", systemImage: "gauge.with.needle")
                 .labelStyle(.titleAndIcon)
@@ -68,6 +72,23 @@ private struct DashboardStatusLabel: View {
     }
 }
 
+/// Keep SwiftUI's scene actions available to a non-activating AppKit panel,
+/// also when the Dashboard is closed or its status item isn't visible.
+private struct IslandNavigationBridge: ViewModifier {
+    let model: DashboardModel
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    func body(content: Content) -> some View {
+        content.onAppear { [weak model, open = openWindow, settings = openSettings] in
+            guard let model else { return }
+            model.openIslandDashboard = { open(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
+            model.openIslandSettings = { [weak model] in
+                model?.settingsPage = .island; settings(); NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+    }
+}
+
 private struct DashboardWindowContent: View {
     let model: DashboardModel
     @State private var contentMinimum = CGSize(width: 960, height: 600)
@@ -75,6 +96,7 @@ private struct DashboardWindowContent: View {
 
     var body: some View {
         MainWindow(model: model)
+            .modifier(IslandNavigationBridge(model: model))
             .environment(\.dashboardClockFormat, model.clockFormat)
             .frame(minWidth: contentMinimum.width, minHeight: contentMinimum.height)
             .background(WindowConfigurationView(identifier: "dashboardWindow", size: syntheticWindowSize,
@@ -161,8 +183,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     let model = DashboardModel()
+    private var island: IslandPanelController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let island = IslandPanelController(model: model)
+        self.island = island
+        island.start()
         #if AGENTDASH_SYNTHETIC_ONLY
         DispatchQueue.main.async {
             self.model.syntheticQALaunchReady = true

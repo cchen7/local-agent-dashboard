@@ -39,8 +39,8 @@ final class DashboardModel {
     private(set) var sessionExclusions: [String] = []
     private(set) var indexThinkingBlocks = false
     private(set) var privacyRevision: UInt64 = 0
-    private(set) var changingPrivacy = false
-    private(set) var clearingIndex = false
+    private(set) var changingPrivacy = false { didSet { islandPreferencesChanged?() } }
+    private(set) var clearingIndex = false { didSet { islandPreferencesChanged?() } }
     private(set) var archiveRetention: ArchiveRetention = .forever
     private(set) var toolOutputLimit: ToolOutputArchiveLimit = .standard
     private(set) var archiveMaintenanceFailed = false
@@ -53,6 +53,10 @@ final class DashboardModel {
     var settingsPage: SettingsPage = .general
     private(set) var clockFormat: DashboardClockFormat
     private(set) var showsMenuBarThroughput: Bool
+    private(set) var islandPreferences: IslandPreferences
+    @ObservationIgnored var islandPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var openIslandDashboard: (() -> Void)?
+    @ObservationIgnored var openIslandSettings: (() -> Void)?
     private(set) var preferredSessionListWidth: CGFloat?
     private(set) var menuBarTokensPerMinute: Int64?
     @ObservationIgnored private var menuBarThroughputTask: Task<Void, Never>?
@@ -72,6 +76,8 @@ final class DashboardModel {
         prefix = ""
         #endif
         presentationPrefix = prefix
+        islandPreferences = prefix.flatMap { UserDefaults.standard.data(forKey: $0 + "island.preferences") }
+            .flatMap { try? JSONDecoder().decode(IslandPreferences.self, from: $0) } ?? IslandPreferences()
         clockFormat = prefix.flatMap { UserDefaults.standard.string(forKey: $0 + "clockFormat") }
             .flatMap(DashboardClockFormat.init(rawValue:)) ?? .system
         showsMenuBarThroughput = prefix.map { UserDefaults.standard.bool(forKey: $0 + "showsMenuBarThroughput") } ?? false
@@ -140,7 +146,7 @@ final class DashboardModel {
             ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ACTIVITY"] == "1"
     }
     #endif
-    private(set) var store: AgentStore?
+    private(set) var store: AgentStore? { didSet { islandPreferencesChanged?() } }
     var usageStore: AgentStore? { store }
     private(set) var searchField = SearchFieldQuery()
     @ObservationIgnored private var lastQueryEdit: ContinuousClock.Instant?
@@ -834,6 +840,17 @@ final class DashboardModel {
         replaceSearchQuery("")
         selectedSessionID = id
         page = .sessions
+    }
+
+    func updateIsland(_ change: (inout IslandPreferences) -> Void) {
+        var next = islandPreferences
+        change(&next)
+        guard next != islandPreferences else { return }
+        islandPreferences = next
+        if let prefix = presentationPrefix, let data = try? JSONEncoder().encode(next) {
+            UserDefaults.standard.set(data, forKey: prefix + "island.preferences")
+        }
+        islandPreferencesChanged?()
     }
 
     func openMenuSearch(_ query: String) {

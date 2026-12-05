@@ -10,3 +10,19 @@ from an isolated SyntheticQA build. Validate display fit, non-activation,
 explicit navigation, privacy, transitions and idle overhead; record simulated
 versus native evidence and any unavailable hardware separately. No hook
 registration, agent-directory writes, networking or Automation.
+
+The panel reads committed index updates even if the Dashboard window is closed.
+Waiting on a reply is distinct from a pending permission. In Observe, a card
+opens its exact Dashboard session, and the Needs you tab can never authorize a
+tool. No terminal app is guessed. On a Done/Failed banner, usage and recorded
+file edits are scoped to the latest indexed prompt; coarse counts and unknown
+prices are omitted. No session-wide aggregate is presented as a turn total.
+
+The isolated SyntheticQA build accepts its usual `--synthetic` and
+`--synthetic-showcase` flags; enable this overlay with
+`AGENTDASH_SYNTHETIC_ISLAND=1`. Other synthetic launches leave it disabled.
+Native QA should verify the signed test bundle's launch guard first. Starting
+with no existing history must not replay an old banner. When sessions end,
+test one audible event even if the same turn moves from waiting to completed.
+While another app has keyboard focus, hover, select filters and collapse;
+only explicitly opening the Dashboard or Settings may activate it.

@@ -7,7 +7,7 @@ let package = Package(
     products: [
         .library(name: "AgentDashKit", targets: [
             "ADCore", "ADAdapters", "ADStore", "ADIngest", "ADSearch",
-            "ADInsights", "ADPrivacy", "ADPricing", "ADZstd"
+            "ADInsights", "ADPrivacy", "ADPricing", "ADZstd", "ADIsland"
         ]),
         .executable(name: "AgentDashPricingTool", targets: ["ADPriceTool"])
     ],
@@ -16,6 +16,8 @@ let package = Package(
         .target(name: "CZstd", exclude: ["Vendor"], publicHeadersPath: "include"),
         .target(name: "ADZstd", dependencies: ["CZstd"], swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
         .target(name: "ADCore", swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
+        .target(name: "ADIsland", dependencies: ["ADCore", "ADStore", "ADPrivacy"], swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
+        .testTarget(name: "ADIslandTests", dependencies: ["ADIsland", "ADCore", "ADStore"], swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
         .target(name: "ADAdapters", dependencies: ["ADCore"], swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
         .target(name: "ADStore", dependencies: ["ADCore", "ADPrivacy", .product(name: "GRDB", package: "GRDB.swift")],
                 resources: [.process("Resources")], swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
