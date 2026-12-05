@@ -19,7 +19,13 @@ public enum IslandPermissionQualification {
         public var issued: Date { source.issued }
         public var expires: Date { source.expires }
         public var isQuestionFixture: Bool { source.kind == .questionFixture }
+        public var isPlanFixture: Bool { source.kind == .planFixture }
+        public var isWriteFixture: Bool { source.kind == .writeFixture }
     }
+
+    public static let plan = IslandPlan(IslandPlanFixture.markdown)
+    public static func acceptsPlanFeedback(_ text: String) -> Bool { IslandPlanFixture.acceptsFeedback(text) }
+    public enum PlanApprovalMode: Sendable { case auto, manual }
 
     public static let questionDraft: IslandQuestionDraft? = {
         let source = IslandQuestionFixture.questions
@@ -45,6 +51,7 @@ public enum IslandPermissionQualification {
     public enum Choice: Sendable {
         case allowOnce, deny, release
         case answerQuestion(IslandQuestionDraft)
+        case approvePlan(PlanApprovalMode), planFeedback(String)
 
         fileprivate var decision: BridgePermissionDecision? {
             switch self {
@@ -52,6 +59,8 @@ public enum IslandPermissionQualification {
             case .deny: .deny(nil)
             case .release: .release
             case .answerQuestion(let draft): IslandPermissionQualification.selections(draft).map(BridgePermissionDecision.answerQuestion)
+            case .approvePlan(let mode): .approvePlan(mode == .auto ? .auto : .manual)
+            case .planFeedback(let text): .planFeedback(text)
             }
         }
     }

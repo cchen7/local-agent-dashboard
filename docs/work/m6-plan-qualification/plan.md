@@ -21,3 +21,12 @@ Keep ordinary App and installer registration, other clients, real service and
 production Respond out of scope. Preserve the signed entitlement set, native
 preview and existing approval/question paths. Independent exact-head review
 and complete checks gate merge.
+
+## Implementation boundary
+
+The read and decision checks have separate gates. The visible review verifies
+its presented request and plan fit; the helper verifies the private lease and
+the exact original plan file before returning either decision. Auto and manual
+are encoded as explicit session modes; no mode is assumed on approval. The
+feedback editor shares the question editor's native focus mechanism but has no
+Return-to-send action. Send is separate from selecting or editing a choice.
