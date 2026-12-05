@@ -223,7 +223,7 @@ struct IslandPreferences: Codable, Equatable {
     @objc private func activeAppChanged(_ notification: Notification) {
         guard let keyboardOrigin else { return }
         let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-        guard permitsJumpForeground(activated) else { close(); return }
+        guard permitsJumpForeground(activated,reportedByNotification:true) else { close(); return }
         if !leftKeyboardOrigin && activated?.processIdentifier != keyboardOrigin {
             // Drop keyboard shortcuts while the verified target comes forward,
             // but keep the request alive until the router has confirmed focus.
@@ -233,9 +233,12 @@ struct IslandPreferences: Codable, Equatable {
         }
     }
 
-    private func permitsJumpForeground(_ app: NSRunningApplication?) -> Bool {
+    private func permitsJumpForeground(_ app: NSRunningApplication?, reportedByNotification: Bool = false) -> Bool {
         guard let keyboardOrigin else { return true }
-        if !leftKeyboardOrigin && app?.processIdentifier == keyboardOrigin { return true }
+        // The activation notice and the frontmost snapshot need not update
+        // together. A snapshot of the origin during transition is fine, but
+        // a new notice naming it after handoff means the user switched back.
+        if app?.processIdentifier == keyboardOrigin && (!reportedByNotification || !leftKeyboardOrigin) { return true }
         guard let expectedJumpForeground else { return false }
         return IslandJumpService.matches(app,bundleID:expectedJumpForeground.bundleID,
                                          process:expectedJumpForeground.process)
