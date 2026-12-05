@@ -34,6 +34,14 @@ public struct ConnectedIslandSession: Identifiable, Equatable, Sendable {
     public var at: Date
     public var terminal: IslandTerminalRecord?
     public var prompted: Bool
+    fileprivate let boundaryID: UUID?
+    fileprivate let ambiguousStart: Bool
+}
+
+public struct IslandConnectionScope: Equatable, Sendable {
+    fileprivate let installation: UUID
+    fileprivate let boundaryID: UUID?
+    fileprivate let ambiguousStart: Bool
 }
 
 public struct IslandConnections: Sendable {
@@ -54,6 +62,15 @@ public struct IslandConnections: Sendable {
     public func endedAt(_ id: SessionKey) -> Date? { histories[id].flatMap { $0.latest.kind == .end ? $0.latest.at : nil } }
     public func terminal(for id: SessionKey, now: Date) -> IslandTerminalRecord? {
         histories[id]?.terminal(since:now.addingTimeInterval(-Self.lifetime))
+    }
+
+    public func scopes(registrations: [AgentKind:UUID]) -> [SessionKey:IslandConnectionScope] {
+        var result: [SessionKey:IslandConnectionScope] = [:]
+        for (key,value) in active {
+            guard let installation = registrations[key.agent] else { continue }
+            result[key] = .init(installation:installation,boundaryID:value.boundaryID,ambiguousStart:value.ambiguousStart)
+        }
+        return result
     }
 
     /// Drive one refresh when state would expire even with no new files.
@@ -101,7 +118,10 @@ public struct IslandConnections: Sendable {
             }
             if let boundary = history.boundary, boundary.at < cutoff { histories[key]?.boundary = nil }
             guard latest.kind != .end else { active.removeValue(forKey:key); continue }
-            active[key] = .init(id:key, at:latest.at, terminal:history.terminal(since:cutoff), prompted:latest.kind == .prompt)
+            let boundary = history.boundary.flatMap { $0.at >= cutoff ? $0 : nil }
+            active[key] = .init(id:key, at:latest.at, terminal:history.terminal(since:cutoff),
+                                prompted:latest.kind == .prompt, boundaryID:boundary?.recordID,
+                                ambiguousStart:boundary != nil && history.ambiguousStart)
         }
     }
 }

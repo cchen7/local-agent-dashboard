@@ -263,3 +263,27 @@ private func installerFixture(_ root: URL) throws -> BridgeInstaller {
     #expect(second != first)
     #expect(String(decoding: try Data(contentsOf:cfg),as:UTF8.self).contains(second.uuidString))
 }
+
+@Test func failedUninstallRemainsRevokedAfterStatusRefresh() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let profile = root.appendingPathComponent(".claude"), fm = FileManager.default
+    try fm.createDirectory(at:profile,withIntermediateDirectories:false)
+    let cfg = profile.appendingPathComponent("settings.json"), original = Data("{}\n".utf8)
+    try original.write(to:cfg)
+    let installer = try installerFixture(root)
+    try installer.apply(installer.plan(.install,agent:.claude))
+    let first = try #require(installer.status().installations[.claude])
+    let uninstall = try installer.plan(.uninstall,agent:.claude)
+    try fm.setAttributes([.posixPermissions:0o500],ofItemAtPath:profile.path)
+    do {
+        defer { try? fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:profile.path) }
+        #expect(throws:BridgeFailure.io) { try installer.apply(uninstall) }
+        #expect(try installer.refreshStatus().installations[.claude] == nil)
+        #expect(throws:BridgeFailure.changed) { try installer.plan(.install,agent:.claude) }
+    }
+    try installer.apply(installer.plan(.uninstall,agent:.claude))
+    #expect(try Data(contentsOf:cfg) == original)
+    try installer.apply(installer.plan(.install,agent:.claude))
+    let next = try #require(installer.status().installations[.claude])
+    #expect(next != first)
+}

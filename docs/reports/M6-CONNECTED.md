@@ -64,6 +64,8 @@ record. Reconciliation checks it on every event and partitions checkpoint
 directories by registration and session. Revocation clears live state, and
 installing again uses a fresh ID. A late callback bearing the previous ID
 cannot revive the old session or overwrite the new checkpoint.
+If uninstall is interrupted after revocation, status stays unavailable for
+that registration. Finish uninstall before installing a fresh registration.
 
 Each session has a private checkpoint directory. Concurrent helpers publish
 separate immutable checkpoints and remove superseded ones only after newer

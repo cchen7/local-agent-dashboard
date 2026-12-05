@@ -23,6 +23,7 @@ public struct BridgeInstaller: Sendable {
         var originallyPresent: Bool
         var backup: String?
         var createdHooksDirectory: Bool?
+        var revoked: Bool? = nil
     }
 
     let home: URL
@@ -68,7 +69,7 @@ public struct BridgeInstaller: Sendable {
             do {
                 let record = try receipt(agent)
                 let cfg = try HookConfig(agent:agent,existing:readConfig(agent)?.data,installation:record?.id)
-                if record != nil && (try? cfg.namesInstalled()) == true {
+                if record?.revoked != true, record != nil, (try? cfg.namesInstalled()) == true {
                     try validateHelpers()
                     state = (try existingLinks()) == wantedLinks ? .installed : .error
                     if state == .installed { installation = record?.id }
@@ -105,6 +106,8 @@ public struct BridgeInstaller: Sendable {
         var after = file?.data
         switch action {
         case .install:
+            // Finish a failed uninstall before creating a new registration.
+            if record?.revoked == true { throw BridgeFailure.changed }
             // An untracked look-alike registration might belong to the user.
             if record == nil, try cfg.managedCount() > 0 { throw BridgeFailure.unowned }
             try cfg.add(); after = cfg.data
@@ -198,6 +201,7 @@ public struct BridgeInstaller: Sendable {
         try lock.check(in:meta())
         let currentReceipt = try receipt(p.agent)
         guard currentReceipt?.id == p.owner else { throw BridgeFailure.changed }
+        if p.action == .install, currentReceipt?.revoked == true { throw BridgeFailure.changed }
         // Never invent an agent installation; only a verified personal hook
         // subdirectory (Copilot) may need creating inside an existing profile.
         let profile = try homeDir().child(p.agent == .claude ? ".claude" : ".copilot")
@@ -213,8 +217,14 @@ public struct BridgeInstaller: Sendable {
         case .install: (store,_) = try prepare(p.linkTargets)
         case .uninstall:
             store = try receipts()
-            // Withdraw before changing the hook file. Failed uninstall
-            // attempts must not leave the old registration exposed.
+            let key = p.agent.rawValue + ".json"
+            guard var withdrawn = currentReceipt, let prior = try store.read(key) else { throw BridgeFailure.changed }
+            if withdrawn.revoked != true {
+                // Persist before touching the hook file. Status refresh is
+                // not an implicit rollback of an unsuccessful uninstall.
+                withdrawn.revoked = true
+                try store.put(BridgeJSON.encode(withdrawn),name:key,existing:prior)
+            }
             try publish(status(revoking:p.agent))
         }
         let key = p.agent.rawValue + ".json", priorRecord = try store.read(key)

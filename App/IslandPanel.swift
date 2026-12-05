@@ -96,7 +96,7 @@ struct IslandPreferences: Codable, Equatable {
     private(set) var expanded: UInt32?
     private(set) var jumpUnavailable = false
     private let jump = IslandJumpService()
-    @ObservationIgnored private var observedConnections: Set<SessionKey> = []
+    @ObservationIgnored private var observedConnections: [SessionKey:IslandConnectionScope] = [:]
     private(set) var keyboardOrigin: pid_t?
     @ObservationIgnored private var panels: [UInt32: OverlayPanel] = [:]
     @ObservationIgnored private var observing: Task<Void, Never>?
@@ -129,21 +129,21 @@ struct IslandPreferences: Codable, Equatable {
         let next = p.enabled && !model.changingPrivacy && !model.clearingIndex ? model.store : nil
         let integration = model.islandIntegration
         integration.configure(hostPath:model.projectPathHome,active:next != nil)
-        let activeKeys = Set(integration.connections.active.keys.filter { integration.enabledAgents.contains($0.agent) })
-        if next !== store || observedConnections != activeKeys {
+        let scopes = integration.connections.scopes(registrations:integration.registrations)
+        if next !== store || observedConnections != scopes {
             observing?.cancel()
             if next !== store {
                 usageTask?.cancel(); usageTask = nil; usage = nil
                 expiry?.cancel(); hoverTask?.cancel(); hoverID = nil; expanded = nil
                 monitor = IslandMonitor(); store = next; jump.forgetAll()
             }
-            for ended in observedConnections.subtracting(activeKeys) { jump.forget(ended) }
-            observedConnections = activeKeys
+            for (key,scope) in observedConnections where scopes[key] != scope { jump.forget(key) }
+            observedConnections = scopes
             if let next {
                 observing = Task { [weak self] in
                     do {
-                        for try await snapshot in next.islandUpdates(including:activeKeys) {
-                            guard let self, !Task.isCancelled else { return }
+                        for try await snapshot in next.islandUpdates(including:Set(scopes.keys)) {
+                            guard let self, !Task.isCancelled, self.store === next, self.observedConnections == scopes else { return }
                             let hadSnapshot = self.monitor.seeded
                             let prior = Set(self.monitor.live.map(\.id))
                             let isEvent = self.monitor.ingest(snapshot)
@@ -168,7 +168,7 @@ struct IslandPreferences: Codable, Equatable {
                 }
             }
         }
-        monitor.useConnections(integration.connections, agents:integration.enabledAgents,
+        monitor.useConnections(integration.connections, registrations:integration.registrations,
                                exclusions:model.sessionExclusions,home:model.projectPathHome)
         if !p.enabled { expanded = nil; keyboardOrigin = nil; hoverTask?.cancel(); expiry?.cancel() }
         keys.toggle(1, key: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), enable: p.enabled && p.shortcut)

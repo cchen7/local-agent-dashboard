@@ -11,6 +11,7 @@ import Observation
     private(set) var selectionFailed = false
     private(set) var hasSelection = false
     private(set) var statuses: [BridgeAgent:BridgeInstallState] = [:]
+    private(set) var registrations: [AgentKind:UUID] = [:]
     private(set) var connections = IslandConnections()
     private(set) var lastEvent: Date?
     private(set) var installerReport: Date?
@@ -79,7 +80,7 @@ import Observation
         clear(.observe)
     }
     private func clear(_ next: State) {
-        state = next; directory = nil; connections = .init(); statuses = [:]
+        state = next; directory = nil; connections = .init(); statuses = [:]; registrations = [:]
         lastEvent = nil; installerReport = nil; rejected = 0; unknownVersion = 0; changed?()
     }
     private func restart() {
@@ -94,6 +95,9 @@ import Observation
             self.connections = update.connections; self.lastEvent = update.lastEvent
             self.installerReport = update.status.updatedAt
             self.statuses = Dictionary(uniqueKeysWithValues:update.status.agents.map { ($0.agent,$0.state) })
+            self.registrations = Dictionary(uniqueKeysWithValues:update.status.installations.map { agent,id in
+                (agent == .claude ? AgentKind.claudeCode : AgentKind.copilot,id)
+            })
             self.rejected = update.rejected; self.unknownVersion = update.unknownVersion; self.changed?()
         }
         let failed: @MainActor @Sendable () -> Void = { [weak self] in
@@ -118,10 +122,7 @@ import Observation
         }
     }
     var enabledAgents: Set<AgentKind> {
-        Set(statuses.compactMap { agent,status in
-            guard status == .installed else { return nil }
-            return agent == .claude ? AgentKind.claudeCode : AgentKind.copilot
-        })
+        Set(registrations.keys)
     }
     static func terminalName(_ bundle: String) -> String {
         switch bundle {

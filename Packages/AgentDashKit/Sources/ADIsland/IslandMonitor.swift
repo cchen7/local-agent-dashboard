@@ -53,6 +53,7 @@ public struct IslandMonitor: Sendable {
     private var connections = IslandConnections()
     private var enabledAgents: Set<AgentKind> = []
     private var eligible: Set<SessionKey> = []
+    private var scopes: [SessionKey:IslandConnectionScope] = [:]
     private var excluded: [String] = []
     private var home: String?
     public private(set) var seeded = false
@@ -65,7 +66,7 @@ public struct IslandMonitor: Sendable {
     /// An initial snapshot and repeated updates never replay a sound or banner.
     @discardableResult public mutating func ingest(_ snapshot: IslandIndexSnapshot) -> Bool {
         let withheld = snapshot.withheldConnections
-        eligible = snapshot.eligibleConnections.subtracting(withheld)
+        eligible = snapshot.eligibleConnections.intersection(scopes.keys).subtracting(withheld)
         return ingest(snapshot.rows.filter { !withheld.contains($0.id) })
     }
 
@@ -89,6 +90,7 @@ public struct IslandMonitor: Sendable {
         guard seeded else { return false }
         if let banner, !rows.contains(where: {
             $0.id == banner.id && $0.status != .running && $0.promptReference?.key == banner.promptReference?.key
+                && !connectedPromptFollows(banner.id,activity:banner.activity)
         }) { self.banner = nil }
         let finished = rows.filter { row in
             guard row.statusConfirmed, Self.finished(row), let prior = previous[row.id],
@@ -114,11 +116,17 @@ public struct IslandMonitor: Sendable {
     }
     public mutating func dismissBanner() { banner = nil }
 
-    public mutating func useConnections(_ state: IslandConnections, agents: Set<AgentKind>,
+    public mutating func useConnections(_ state: IslandConnections, registrations: [AgentKind:UUID],
                                         exclusions: [String], home: String?) {
-        connections = state; enabledAgents = agents; excluded = exclusions; self.home = home
+        let next = state.scopes(registrations:registrations)
+        // A privacy decision belongs to an observed connection. Losing it or
+        // changing its start/installation requires a fresh index snapshot.
+        eligible = eligible.filter { next[$0] != nil && next[$0] == scopes[$0] }
+        scopes = next
+        connections = state; enabledAgents = Set(registrations.keys); excluded = exclusions; self.home = home
         project()
-        if let banner, connectedPromptFollows(banner.id,activity:banner.activity) { self.banner = nil }
+        if let banner, (scopes[banner.id] != nil && !eligible.contains(banner.id))
+            || connectedPromptFollows(banner.id,activity:banner.activity) { self.banner = nil }
     }
     private func permitted(_ item: ConnectedIslandSession, rule: PathExclusions?) -> Bool {
         guard enabledAgents.contains(item.id.agent), eligible.contains(item.id) else { return false }
@@ -136,6 +144,7 @@ public struct IslandMonitor: Sendable {
         let rule = try? PathExclusions(excluded, hostHome: home)
         var result: [IslandCard] = []
         for row in rows {
+            if scopes[row.id] != nil && !eligible.contains(row.id) { continue }
             let link = connections.active[row.id].flatMap { permitted($0,rule:rule) ? $0 : nil }
             if let end = connections.endedAt(row.id), enabledAgents.contains(row.id.agent),
                Int64(end.timeIntervalSince1970 * 1000) >= (row.activity ?? 0) { continue }

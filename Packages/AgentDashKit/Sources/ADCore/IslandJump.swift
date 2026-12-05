@@ -115,7 +115,7 @@ public enum IslandJumpMatcher {
 }
 
 @MainActor public protocol IslandJumpWorkspace: AnyObject {
-    func runningApp(bundleID: String) -> IslandJumpApp?
+    func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp?
     func activate(_ app: IslandJumpApp) async -> Bool
 }
 
@@ -156,10 +156,10 @@ public enum IslandJumpOutcome: Equatable, Sendable {
     public func jump(_ hint: IslandJumpHint, preciseOptIn: Bool,
                      choosing selection: IslandJumpChoice? = nil) async -> IslandJumpOutcome {
         guard let bundleID = hint.bundleID, !bundleID.isEmpty, let process = hint.process,
-              let app = workspace.runningApp(bundleID:bundleID), app.bundleID == bundleID,
+              let app = workspace.runningApp(bundleID:bundleID,matching:process), app.bundleID == bundleID,
               app.pid == process.pid, app.process == process else { return .unavailable }
         func activate() async -> IslandJumpOutcome {
-            guard workspace.runningApp(bundleID: bundleID) == app else { return .unavailable }
+            guard workspace.runningApp(bundleID:bundleID,matching:process) == app else { return .unavailable }
             return await workspace.activate(app) ? .activated : .unavailable
         }
         if let selection, selection.hint != hint || selection.app != app { return await activate() }
@@ -173,7 +173,7 @@ public enum IslandJumpOutcome: Equatable, Sendable {
         }
         do {
             let rows = try await precise.candidates(app, terminal: terminal)
-            guard workspace.runningApp(bundleID: bundleID) == app else { return .unavailable }
+            guard workspace.runningApp(bundleID:bundleID,matching:process) == app else { return .unavailable }
             let target: IslandJumpCandidate, chosen: Bool
             switch IslandJumpMatcher.match(hint, terminal: terminal, among: rows) {
             case .none: return await activate()
@@ -192,7 +192,7 @@ public enum IslandJumpOutcome: Equatable, Sendable {
             }
             guard precise.verifiedAndConsented(app, terminal: terminal),
                   try await precise.focus(target, chosen: chosen, for: hint, in: app, terminal: terminal) else { return await activate() }
-            guard workspace.runningApp(bundleID: bundleID) == app,
+            guard workspace.runningApp(bundleID:bundleID,matching:process) == app,
                   await workspace.activate(app) else { return .unavailable }
             if proposed != nil {
                 if choices.count >= 512 && choices[hint.session] == nil { choices.removeAll() }

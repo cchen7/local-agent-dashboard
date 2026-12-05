@@ -123,8 +123,9 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     })
     let noHint = try #require(await reports.latest?.connections)
     var monitor = IslandMonitor()
+    let active = [AgentKind.claudeCode:f.installation]
+    monitor.useConnections(noHint,registrations:active,exclusions:["/example/restricted"],home:nil)
     _ = monitor.ingest(IslandIndexSnapshot(rows:[],eligibleConnections:[id]))
-    monitor.useConnections(noHint,agents:[.claudeCode],exclusions:["/example/restricted"],home:nil)
     #expect(monitor.live.isEmpty) // The old cwd cannot permit an unindexed card.
 
     try f.record("SessionStart",at:at.addingTimeInterval(2),cwd:"/example/restricted",program:"iTerm.app")
@@ -133,7 +134,8 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
         return session?.prompted == true && session?.terminal?.bundleID == "com.googlecode.iterm2"
     })
     let restricted = try #require(await reports.latest?.connections)
-    monitor.useConnections(restricted,agents:[.claudeCode],exclusions:["/example/restricted"],home:nil)
+    monitor.useConnections(restricted,registrations:active,exclusions:["/example/restricted"],home:nil)
+    _ = monitor.ingest(IslandIndexSnapshot(rows:[],eligibleConnections:[id]))
     #expect(monitor.live.isEmpty)
 
     try f.record("SessionStart",at:at.addingTimeInterval(3),program:nil)
@@ -285,22 +287,23 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     let row = IndexedIslandSession(id:id,status:.waiting,title:"Indexed",project:"Demo",prompt:nil,tool:nil,lastReply:nil,
                                   started:nil,activity:Int64(now.addingTimeInterval(-10).timeIntervalSince1970 * 1000))
     var monitor = IslandMonitor(), state = IslandConnections()
-    let initialBanner = monitor.ingest(IslandIndexSnapshot(rows:[row],eligibleConnections:[id,other]))
-    #expect(!initialBanner)
+    let registrations = [AgentKind.claudeCode:UUID(), .copilot:UUID()]
     let terminal = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:"/example/private",tty:nil)
     state.apply([.init(id,at:now,kind:.start,terminal:terminal),.init(id,at:now,kind:.prompt),
                  .init(other,at:now,kind:.start,terminal:terminal)],now:now)
-    monitor.useConnections(state,agents:[.claudeCode,.copilot],exclusions:[],home:nil)
+    monitor.useConnections(state,registrations:registrations,exclusions:[],home:nil)
+    let initialBanner = monitor.ingest(IslandIndexSnapshot(rows:[row],eligibleConnections:[id,other]))
+    #expect(!initialBanner)
     #expect(monitor.live.count == 2)
     #expect(monitor.live.first(where:{$0.id == id})?.indexed == true)
     #expect(monitor.live.first(where:{$0.id == id})?.status == .running)
     #expect(monitor.live.first(where:{$0.id == other})?.indexed == false)
-    monitor.useConnections(state,agents:[.claudeCode,.copilot],exclusions:["/example/private"],home:nil)
+    monitor.useConnections(state,registrations:registrations,exclusions:["/example/private"],home:nil)
     #expect(monitor.live.map(\.id) == [id] && monitor.live.first?.terminal == nil)
     state.apply([.init(id,at:now,kind:.end)],now:now)
-    monitor.useConnections(state,agents:[.claudeCode],exclusions:[],home:nil)
+    monitor.useConnections(state,registrations:registrations.filter { $0.key == .claudeCode },exclusions:[],home:nil)
     #expect(monitor.live.isEmpty && monitor.banner == nil)
-    monitor.useConnections(.init(),agents:[],exclusions:[],home:nil)
+    monitor.useConnections(.init(),registrations:[:],exclusions:[],home:nil)
     #expect(monitor.live.map(\.id) == [id] && monitor.live.first?.status == .waiting)
 }
 
@@ -312,12 +315,13 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
               started:nil,activity:indexedAt)
     }
     var monitor = IslandMonitor()
-    _ = monitor.ingest(IslandIndexSnapshot(rows:[row(.running)],eligibleConnections:[id]))
+    _ = monitor.ingest([row(.running)])
     let completed = monitor.ingest([row(.completed)])
     #expect(completed && monitor.banner?.status == .completed)
     var connections = IslandConnections()
     connections.apply([.init(id,at:now,kind:.prompt)],now:now)
-    monitor.useConnections(connections,agents:[.claudeCode],exclusions:[],home:nil)
+    monitor.useConnections(connections,registrations:[.claudeCode:UUID()],exclusions:[],home:nil)
+    _ = monitor.ingest(IslandIndexSnapshot(rows:[row(.completed)],eligibleConnections:[id]))
     #expect(monitor.banner == nil)
     #expect(monitor.live.first?.status == .running)
 
@@ -342,7 +346,8 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     var state = IslandConnections()
     state.apply([.init(key,at:now,kind:.start,terminal:.init(bundleID:"com.apple.Terminal",directory:"/example/allowed",tty:nil))],now:now)
     var monitor = IslandMonitor()
-    monitor.useConnections(state,agents:[.copilot],exclusions:exclusions,home:nil)
+    let registrations = [AgentKind.copilot:UUID()]
+    monitor.useConnections(state,registrations:registrations,exclusions:exclusions,home:nil)
     #expect(monitor.live.isEmpty) // A new hook may not present a card before a privacy verdict.
     var updates = store.islandUpdates(including:[key]).makeAsyncIterator()
     let allowed = try #require(try await updates.next())
@@ -350,10 +355,35 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     #expect(monitor.live.first?.terminal?.bundleID == "com.apple.Terminal")
 
     try indexed("/example/private/current")
+    // The denial is durable but the asynchronous index snapshot has not
+    // arrived. A brief detach/reentry cannot reuse the previous verdict.
+    monitor.useConnections(.init(),registrations:[:],exclusions:exclusions,home:nil)
+    monitor.useConnections(state,registrations:registrations,exclusions:exclusions,home:nil)
+    #expect(monitor.live.isEmpty)
     let denied = try #require(try await updates.next())
     #expect(denied.rows.isEmpty && denied.withheldConnections == [key])
     _ = monitor.ingest(denied)
     #expect(monitor.live.isEmpty && monitor.banner == nil)
-    monitor.useConnections(state,agents:[.copilot],exclusions:exclusions,home:nil)
+    monitor.useConnections(state,registrations:registrations,exclusions:exclusions,home:nil)
+    #expect(monitor.live.isEmpty)
+}
+
+@Test func unchangedSessionKeysCannotCarryPrivacyAcrossAnInstallationOrStart() {
+    let now = Date(), key = SessionKey(agent:.copilot,nativeID:"synthetic-rejoin")
+    let terminal = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:"/example/old",tty:nil)
+    var first = IslandConnections(), monitor = IslandMonitor()
+    first.apply([.init(key,at:now,kind:.start,terminal:terminal)],now:now)
+    let admitted = IslandIndexSnapshot(rows:[],eligibleConnections:[key])
+    let old = [AgentKind.copilot:UUID()], fresh = [AgentKind.copilot:UUID()]
+    monitor.useConnections(first,registrations:old,exclusions:[],home:nil)
+    _ = monitor.ingest(admitted)
+    #expect(monitor.live.map(\.id) == [key])
+    monitor.useConnections(first,registrations:fresh,exclusions:[],home:nil)
+    #expect(monitor.live.isEmpty)
+    _ = monitor.ingest(admitted)
+    #expect(monitor.live.map(\.id) == [key])
+    let later = now.addingTimeInterval(1)
+    first.apply([.init(key,at:later,kind:.start,terminal:terminal)],now:later)
+    monitor.useConnections(first,registrations:fresh,exclusions:[],home:nil)
     #expect(monitor.live.isEmpty)
 }

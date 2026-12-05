@@ -6,32 +6,30 @@ import AppKit
 /// Uses the recorded identifier only; never discovers a terminal from its
 /// display name, guesses a PID, launches an agent, or sends it input.
 @MainActor private final class IslandRunningWorkspace: IslandJumpWorkspace {
-    private func running(_ identifier: String) -> NSRunningApplication? {
+    private func running(_ identifier: String, matching process: IslandProcessIdentity) -> NSRunningApplication? {
         guard identifier.utf8.count <= 255, identifier.contains("."),
               identifier.utf8.allSatisfy({ byte in
                   (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
                       || byte == 45 || byte == 46
-              }) else { return nil }
-        let exact = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter {
-            !$0.isTerminated && $0.bundleIdentifier == identifier && $0.activationPolicy != .prohibited
-        }
-        return exact.count == 1 ? exact.first : nil
+              }), let app = NSRunningApplication(processIdentifier:process.pid),
+              !app.isTerminated, app.bundleIdentifier == identifier, app.activationPolicy != .prohibited,
+              let stamp = BridgeProcessIdentity.running(process.pid),
+              stamp.startedAtMicros == process.startedAtMicros else { return nil }
+        return app
     }
 
-    func runningApp(bundleID: String) -> IslandJumpApp? {
-        guard let app = running(bundleID), let launched = app.launchDate else { return nil }
+    func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp? {
+        guard let app = running(bundleID,matching:process), let launched = app.launchDate else { return nil }
         let info = app.bundleURL.flatMap(Bundle.init(url:))
         return .init(bundleID: bundleID, pid: app.processIdentifier, launched: launched,
                      build: info?.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
                      version: info?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
-                     process: BridgeProcessIdentity.running(app.processIdentifier).map {
-                         .init(pid:$0.pid,startedAtMicros:$0.startedAtMicros)
-                     })
+                     process: process)
     }
 
     func activate(_ target: IslandJumpApp) async -> Bool {
-        guard runningApp(bundleID:target.bundleID) == target,
-              let app = running(target.bundleID), app.processIdentifier == target.pid,
+        guard let process = target.process, runningApp(bundleID:target.bundleID,matching:process) == target,
+              let app = running(target.bundleID,matching:process), app.processIdentifier == target.pid,
               app.launchDate == target.launched else { return false }
         func confirmFront() async -> Bool {
             for _ in 0..<24 {

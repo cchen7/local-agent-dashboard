@@ -53,13 +53,22 @@ private func app(_ id: String = ghost, time: TimeInterval = 1, pid: Int32 = 10, 
 
 @MainActor private final class FakeWorkspace: IslandJumpWorkspace {
     var current: IslandJumpApp? = app()
+    var earlier: IslandJumpApp?
     var activated = 0, reads = 0, vanishOnSecondRead = false
-    func runningApp(bundleID: String) -> IslandJumpApp? {
+    func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp? {
         reads += 1
         if vanishOnSecondRead && reads >= 2 { return nil }
-        return current?.bundleID == bundleID ? current : nil
+        return [current,earlier].compactMap { $0 }.first { $0.bundleID == bundleID && $0.process == process }
     }
     func activate(_ app: IslandJumpApp) async -> Bool { activated += 1; return true }
+}
+
+@Test @MainActor func anotherRunningInstanceDoesNotObscureTheRecordedProcess() async {
+    let ws = FakeWorkspace(), router = IslandJumpRouter(workspace:ws)
+    ws.earlier = ws.current
+    ws.current = app(time:2,pid:20)
+    #expect(await router.jump(hint(),preciseOptIn:false) == .activated)
+    #expect(ws.activated == 1)
 }
 @MainActor private final class FakeDriver: IslandPreciseJumpDriver {
     var granted = true, revokeAfterEnumeration = false, failure = false
