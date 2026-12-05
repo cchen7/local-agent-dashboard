@@ -27,6 +27,7 @@ func notify(home: URL, arguments args: [String]) throws {
 }
 
 private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
+    let callbackStart = ContinuousClock.now
     let env = ProcessInfo.processInfo.environment
     guard env["GROK_SESSION_ID"] == nil, env["GROK_HOOK_EVENT"] == nil,
           RespondWriteLaunch.validSpool(spool) else { return }
@@ -59,10 +60,18 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
         else { return }
         plan = pinned; kind = .respondPlan
     }
-    guard let pending = try mailbox.open(sessionID:session,islandSeconds:RespondWriteLaunch.reviewSeconds,
-                                         hookSeconds:RespondWriteLaunch.hookSeconds,
+    guard try store.isUnchanged(grant) else { return }
+    let timeout = grant.permit.reviewTimeout
+    let instant = ContinuousClock.now
+    let elapsed = clock_gettime_nsec_np(CLOCK_MONOTONIC)
+    guard elapsed < grant.permit.expires else { return }
+    let permitDeadline = instant + .nanoseconds(Int64(grant.permit.expires - elapsed))
+    let hookDeadline = callbackStart + .seconds(timeout.hookSeconds - 5)
+    guard let pending = try mailbox.open(sessionID:session,islandSeconds:timeout.rawValue,
+                                         hookSeconds:timeout.hookSeconds,
                                          kind:kind,writePreview:write,questionPreview:question?.preview,
-                                         planPreview:plan?.preview,expectedOwner:owner,sourceProcess:grant.permit.launcher)
+                                         planPreview:plan?.preview,expectedOwner:owner,sourceProcess:grant.permit.launcher,
+                                         latestDeadline:min(permitDeadline,hookDeadline))
     else { return }
     defer { try? mailbox.discard(pending) }
     while clock_gettime_nsec_np(CLOCK_MONOTONIC) < grant.permit.expires {
@@ -88,9 +97,8 @@ private func respond(spool: URL, permit: UUID, tool: RespondTool) throws {
             let output = ["hookSpecificOutput":["hookEventName":"PermissionRequest","decision":answer]] as [String:Any]
             let data = try JSONSerialization.data(withJSONObject:output,options:.sortedKeys)
             guard try store.stillAuthorized(grant,sessionID:session) else { return }
-            if let plan {
-                guard try plan.stillMatches(), try store.isUnchanged(grant) else { return }
-            }
+            if let plan, try !plan.stillMatches() { return }
+            guard try store.isUnchanged(grant) else { return }
             guard try mailbox.isCurrent(pending) else { return }
             if let plan, try !plan.hasOriginalRevision() { return }
             guard ContinuousClock.now < pending.deadline,

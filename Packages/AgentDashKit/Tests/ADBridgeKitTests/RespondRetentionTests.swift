@@ -34,7 +34,7 @@ private final class RetentionFixture {
         words.append(UUID().uuidString)
         let command = "exec " + words.map(RespondWriteLaunch.quote).joined(separator:" ")
         return try JSONSerialization.data(withJSONObject:["hooks":["PermissionRequest":[["matcher":"Write",
-            "hooks":[["type":"command","command":command,"timeout":RespondWriteLaunch.hookSeconds]]
+            "hooks":[["type":"command","command":command,"timeout":75]]
         ]]]])
     }
 

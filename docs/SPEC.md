@@ -1416,7 +1416,9 @@ or MCP server/tool and formatted arguments (40 lines). The user can Allow,
 Deny with optional reason, or Answer in terminal. Offer Allow for this session
 only for a verified matching permission scope. A request opens directly, sounds
 once, and remains pending if the view collapses. Default timeout 60 s (choices
-30/60/120); cap it at the agent hook timeout minus 5 s.
+30/60/120); cap it at the agent hook deadline minus 5 s and at the launch
+permit's expiry. Changing the setting affects only newly copied Claude launch
+commands. Commands copied before this setting was available keep 60 s.
 
 For a verified Claude question, support single/multiple choices, Other text,
 multi-step questions, keys 1–9 and Return; compare the resulting transcript to

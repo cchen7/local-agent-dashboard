@@ -31,7 +31,9 @@ import Observation
     @ObservationIgnored private var active = false
     @ObservationIgnored private var shuttingDown = false
     private let preference: String?
+    private let timeoutPreference: String?
     private(set) var respondEnabled = false
+    private(set) var respondReviewTimeout = RespondReviewTimeout.standard
     private(set) var qualificationApprovals: [IslandPermissionQualification.Request] = []
     private(set) var qualificationQueue: IslandApprovalQueue?
     private(set) var qualificationInFlight: UUID?
@@ -52,15 +54,24 @@ import Observation
         restart()
     }
 
+    func setRespondReviewTimeout(_ timeout: RespondReviewTimeout) {
+        guard timeout != respondReviewTimeout else { return }
+        respondReviewTimeout = timeout
+        if let timeoutPreference { UserDefaults.standard.set(timeout.rawValue,forKey:timeoutPreference) }
+    }
+
     enum RespondLaunch { case write, question, plan }
 
     func copyRespondLaunchCommand(_ selection: RespondLaunch = .write) {
         guard respondEnabled, canEnableRespond, let folder = connectedFolder, let host else { return }
         let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers",isDirectory:true)
         let command = switch selection {
-        case .write: RespondWriteLaunch.terminalCommand(helpers:helpers,spool:folder.url,hostHome:host)
-        case .question: RespondWriteLaunch.questionCommand(helpers:helpers,spool:folder.url,hostHome:host)
-        case .plan: RespondWriteLaunch.planCommand(helpers:helpers,spool:folder.url,hostHome:host)
+        case .write: RespondWriteLaunch.terminalCommand(helpers:helpers,spool:folder.url,hostHome:host,
+                                                       reviewTimeout:respondReviewTimeout)
+        case .question: RespondWriteLaunch.questionCommand(helpers:helpers,spool:folder.url,hostHome:host,
+                                                           reviewTimeout:respondReviewTimeout)
+        case .plan: RespondWriteLaunch.planCommand(helpers:helpers,spool:folder.url,hostHome:host,
+                                                   reviewTimeout:respondReviewTimeout)
         }
         if let command { _ = SessionActionFooter.copy(command) }
     }
@@ -81,8 +92,13 @@ import Observation
 
     init(prefix: String?) {
         preference = prefix.map { $0 + "island.spoolGrant" }
+        timeoutPreference = prefix.map { $0 + "island.respondReviewSeconds" }
         if let preference, let bytes = UserDefaults.standard.data(forKey:preference) {
             grant = try? JSONDecoder().decode(Grant.self,from:bytes); hasSelection = grant != nil
+        }
+        if let timeoutPreference, let seconds = UserDefaults.standard.object(forKey:timeoutPreference) as? Int,
+           let timeout = RespondReviewTimeout(rawValue:seconds) {
+            respondReviewTimeout = timeout
         }
     }
     func configure(hostPath: String?, active: Bool) {

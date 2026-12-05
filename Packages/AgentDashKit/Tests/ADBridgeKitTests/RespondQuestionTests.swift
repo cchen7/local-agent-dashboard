@@ -81,6 +81,8 @@ func questionLaunchScopeIsExplicitAndRetainable() throws {
     let id = UUID()
     let command = "exec " + [helpers.appendingPathComponent("adb-hook").path,RespondTool.question.entry,folder.path,id.uuidString]
         .map(RespondWriteLaunch.quote).joined(separator:" ")
-    #expect(RespondWriteLaunch.recognizesSettingsCommand(command,tool:.question))
-    #expect(!RespondWriteLaunch.recognizesSettingsCommand(command,tool:.write))
+    let target = try #require(RespondWriteLaunch.settingsCommandTarget(command,tool:.question))
+    #expect(target.spool == folder.path)
+    #expect(target.id == id)
+    #expect(RespondWriteLaunch.settingsCommandTarget(command,tool:.write) == nil)
 }
