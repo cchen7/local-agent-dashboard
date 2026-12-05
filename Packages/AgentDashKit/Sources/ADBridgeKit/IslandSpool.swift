@@ -44,10 +44,12 @@ public struct IslandSpool: Sendable {
     public final class Reader: Sendable {
         private let spool: IslandSpool
         fileprivate let lease: BridgeDirectory.Lock
-        private let owner = UUID()
+        private let owner: UUID
+        private let permissionLease: BridgeDirectory.Lock?
 
-        fileprivate init(spool: IslandSpool, lease: BridgeDirectory.Lock) {
-            self.spool = spool; self.lease = lease
+        fileprivate init(spool: IslandSpool, lease: BridgeDirectory.Lock, owner: UUID,
+                         permissionLease: BridgeDirectory.Lock?) {
+            self.spool = spool; self.lease = lease; self.owner = owner; self.permissionLease = permissionLease
         }
         deinit { spool.releaseHeartbeat(owner:owner,lease:lease) }
         public func pulse() throws { try spool.pulse(owner:owner,lease:lease) }
@@ -58,11 +60,35 @@ public struct IslandSpool: Sendable {
             try spool.sessionSnapshot(now:now,installations:installations,lease:lease)
         }
         public func prune() throws { _ = try spool.prune(lease:lease) }
+        package func pendingPermissions() throws -> [BridgePermissionRequest] {
+            try permissionMailbox().list(owner:owner,lease:lease)
+        }
+        package func answerPermission(_ request: BridgePermissionRequest, decision: BridgePermissionDecision) throws {
+            try permissionMailbox().answer(request,decision:decision,owner:owner,lease:lease)
+        }
+        private func permissionMailbox() throws -> IslandPermissionMailbox {
+            guard let permissionLease else { throw BridgeFailure.unowned }
+            let dir = try spool.checkReader(lease)
+            try permissionLease.check(in:dir)
+            return try IslandPermissionMailbox(directory:spool.directory,root:dir)
+        }
     }
 
     public func acquireReader() throws -> Reader {
+        try acquireReader(qualifyingPermissions:false)
+    }
+
+    package func acquirePermissionReader() throws -> Reader {
+        try acquireReader(qualifyingPermissions:true)
+    }
+
+    private func acquireReader(qualifyingPermissions: Bool) throws -> Reader {
         guard selected != nil else { throw BridgeFailure.unowned }
-        let reader = Reader(spool:self,lease:try root().lock("reader-lock"))
+        let dir = try root()
+        let lease = try dir.lock("reader-lock")
+        let owner = UUID()
+        let permissionLease = qualifyingPermissions ? try dir.lock(IslandPermissionMailbox.leaseName(owner)) : nil
+        let reader = Reader(spool:self,lease:lease,owner:owner,permissionLease:permissionLease)
         try reader.pulse()
         return reader
     }

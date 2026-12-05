@@ -69,6 +69,26 @@ package final class BridgeDirectory: @unchecked Sendable {
         try held.check(in:self)
         return held
     }
+
+    /// The heartbeat can survive a dead reader. Observe kernel ownership
+    /// of the already existing lease without creating or replacing it.
+    package func hasActiveLock(_ name: String) throws -> Bool {
+        try Self.name(name)
+        let file = openat(fd,name,O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK,0)
+        guard file >= 0 else {
+            if errno == ENOENT { return false }
+            throw BridgeFailure.unsafeFile
+        }
+        let observed = Lock(file,name)
+        try observed.check(in:self)
+        // Two observers must not make one another look like a reader.
+        // A shared probe conflicts only with the reader's exclusive lock.
+        if flock(file,LOCK_SH | LOCK_NB) == 0 { return false }
+        guard errno == EWOULDBLOCK else { throw BridgeFailure.changed }
+        try observed.check(in:self)
+        return true
+    }
+
     package func touchHeartbeat(_ name: String, expected: File) throws {
         let f = openat(fd, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0)
         guard f >= 0 else { throw BridgeFailure.changed }
