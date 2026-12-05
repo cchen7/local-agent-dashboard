@@ -17,17 +17,18 @@ No existing Codex profile, credentials, desktop session or provider was used.
 ## What ran
 
 A fixed shell tool call requested native confirmation and could only
-write a marker in the disposable test location. The same conditions
-ran in the real CLI terminal UI and separately via the app-server stdio
-approval protocol. The terminal UI's separate automatic title request
-received fixed text; it did not provide a tool call or result.
+write a marker in the disposable test location. The four rows below ran
+in the real CLI terminal UI. Separate app-server stdio checks verified
+the approval request after timeout and after the scoped empty hook.
+The terminal UI's automatic title request received fixed text; it did
+not provide a tool call or result.
 
 | Hook behavior | Observed outcome before any answer |
 |---|---|
 | No hook | Native confirmation, no marker and no tool result. |
 | Exit with empty stdout | A matching hook ran; native confirmation remained, with no marker or tool result. |
 | Exit with a continue response and no decision | The CLI presented native confirmation, with no marker or tool result. |
-| Exceed a one-second hook timeout | The app-server reported the timeout and requested native approval. In the actual terminal UI the question was visible about 1.06 seconds after hook entry. There was no marker or tool result. |
+| Exceed a one-second hook timeout | In the terminal UI the question was visible about 1.06 seconds after hook entry, without a marker or tool result. Separately, stdio reported `hook/completed` with a one-second timeout, followed by `item/commandExecution/requestApproval`. |
 
 The matching callback used event `PermissionRequest` and tool name
 `Bash`. It supplied `session_id`, `turn_id`, `cwd`, `permission_mode`,
