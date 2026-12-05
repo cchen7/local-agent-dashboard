@@ -1232,6 +1232,7 @@ the Dashboard action visible.
 Validate a versioned manifest and bounded regular audio files against a
 pinned, local folder selected in Settings. Copy only validated bytes into
 one atomic App container snapshot after releasing the source grant; keep
-no source path or bookmark. Use the existing folder picker and sandbox
-entitlements. Missing clips and a
-failed playback fall back to built-in sounds under the same sound preferences.
+no source path or bookmark. Pin each storage directory without following
+symlinks before opening or replacing the leaf. Use the existing folder
+picker and sandbox entitlements. Missing clips and a failed playback fall
+back to built-in sounds under the same sound preferences.

@@ -208,16 +208,27 @@ public struct IslandSoundPack: Codable, Sendable {
 public struct IslandSoundPackStorage: Sendable {
     private let directory: URL
     private let leaf = "active.plist"
-    private var file: URL { directory.appendingPathComponent(leaf) }
 
     public init(directory: URL) { self.directory = directory }
 
     public func load() throws -> IslandSoundPack? {
-        guard FileManager.default.fileExists(atPath:file.path) else { return nil }
+        guard let fd = try openStorage() else { return nil }
+        defer { close(fd) }
+        let input = openat(fd,leaf,O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        if input < 0, errno == ENOENT { return nil }
+        guard input >= 0 else { throw IslandSoundPackError.storage }
+        let reader = FileHandle(fileDescriptor:input,closeOnDealloc:true)
+        defer { try? reader.close() }
         do {
-            let root = try SourceFileReader.directoryIdentity(root:directory,requiringLocalVolume:true)
-            let bytes = try IslandSoundPack.read(root:directory,leaf:leaf,identity:root,
-                                                 limit:IslandSoundPack.maximumStored,unreadable:.storage)
+            var status = stat()
+            guard fstat(input,&status) == 0, status.st_mode & S_IFMT == S_IFREG,
+                  (1...Int64(IslandSoundPack.maximumStored)).contains(status.st_size) else {
+                throw IslandSoundPackError.storage
+            }
+            let size = Int(status.st_size)
+            guard let bytes = try reader.read(upToCount:size + 1), bytes.count == size else {
+                throw IslandSoundPackError.storage
+            }
             let pack = try PropertyListDecoder().decode(IslandSoundPack.self,from:bytes)
             try pack.validateStored()
             return pack
@@ -231,9 +242,7 @@ public struct IslandSoundPackStorage: Sendable {
             encoder.outputFormat = .binary
             let bytes = try encoder.encode(pack)
             guard bytes.count <= IslandSoundPack.maximumStored else { throw IslandSoundPackError.storage }
-            try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,
-                                                    attributes:[.posixPermissions:0o700])
-            guard let fd = try openStorage() else { throw IslandSoundPackError.storage }
+            guard let fd = try openStorage(creating:true) else { throw IslandSoundPackError.storage }
             defer { close(fd) }
             let staging = ".staging-" + UUID().uuidString
             let output = openat(fd,staging,O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,0o600)
@@ -256,17 +265,40 @@ public struct IslandSoundPackStorage: Sendable {
         }
     }
 
-    private func openStorage() throws -> Int32? {
+    private func openStorage(creating: Bool = false) throws -> Int32? {
         var path = directory.path(percentEncoded:false)
-        guard directory.isFileURL, path.hasPrefix("/"), !path.utf8.contains(0) else { throw IslandSoundPackError.storage }
-        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
-        let fd = open(path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        if fd < 0, errno == ENOENT { return nil }
-        guard fd >= 0 else { throw IslandSoundPackError.storage }
-        var volume = statfs()
-        guard fstatfs(fd,&volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else {
-            close(fd); throw IslandSoundPackError.storage
+        let host = directory.host(percentEncoded:false)?.lowercased()
+        guard directory.isFileURL, host == nil || host == "" || host == "localhost",
+              path.hasPrefix("/"), !path.utf8.contains(0) else { throw IslandSoundPackError.storage }
+        // Darwin's top-level aliases are used by the system's temporary
+        // directory API. Map only these aliases, never an arbitrary symlink.
+        if path.hasPrefix("/var/") || path.hasPrefix("/tmp/") { path = "/private" + path }
+        let parts = path.utf8.split(separator:0x2F).map { String(decoding:$0,as:UTF8.self) }
+        guard !parts.isEmpty, parts.allSatisfy({ $0 != "." && $0 != ".." }) else { throw IslandSoundPackError.storage }
+        let flags = O_EXEC | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
+        func isLocal(_ fd: Int32) -> Bool {
+            var volume = statfs()
+            return fstatfs(fd,&volume) == 0 && volume.f_flags & UInt32(MNT_LOCAL) != 0
         }
-        return fd
+        var current = open("/",flags)
+        guard current >= 0 else { throw IslandSoundPackError.storage }
+        // Pin every parent before opening the next leaf. O_NOFOLLOW on a
+        // whole path alone does not reject a symlink in an ancestor.
+        for component in parts {
+            guard isLocal(current) else { close(current); throw IslandSoundPackError.storage }
+            var next = openat(current,component,flags)
+            if next < 0, errno == ENOENT {
+                guard creating else { close(current); return nil }
+                guard mkdirat(current,component,0o700) == 0 || errno == EEXIST else {
+                    close(current); throw IslandSoundPackError.storage
+                }
+                next = openat(current,component,flags)
+            }
+            close(current)
+            guard next >= 0 else { throw IslandSoundPackError.storage }
+            current = next
+        }
+        guard isLocal(current) else { close(current); throw IslandSoundPackError.storage }
+        return current
     }
 }

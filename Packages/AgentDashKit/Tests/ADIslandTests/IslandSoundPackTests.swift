@@ -147,3 +147,24 @@ func soundPackStorageDoesNotFollowReplacedDirectory() throws {
     #expect(throws:IslandSoundPackError.storage) { try fixture.storage.restoreBuiltIn() }
     #expect(try Data(contentsOf:file) == marker)
 }
+
+@Test("ISL-64: app storage operations reject links in any ancestor, not just at the leaf")
+func soundPackStorageRejectsSymlinkedAncestors() throws {
+    let fixture = try SoundPackFixture()
+    defer { try? FileManager.default.removeItem(at:fixture.root) }
+    let other = fixture.root.appendingPathComponent("real")
+    let contained = other.appendingPathComponent("sounds")
+    try FileManager.default.createDirectory(at:contained,withIntermediateDirectories:true)
+    let file = contained.appendingPathComponent("active.plist"), marker = Data("must remain".utf8)
+    try marker.write(to:file)
+    let link = fixture.root.appendingPathComponent("linked-parent")
+    try FileManager.default.createSymbolicLink(at:link,withDestinationURL:other)
+    let storage = IslandSoundPackStorage(directory:link.appendingPathComponent("sounds"))
+    try pcm(frames:40).write(to:fixture.source.appendingPathComponent("done.wav"))
+    try fixture.manifest(["done":"done.wav"])
+    let pack = try IslandSoundPack.importFolder(fixture.source)
+    #expect(throws:IslandSoundPackError.storage) { try storage.install(pack) }
+    #expect(throws:IslandSoundPackError.storage) { try storage.load() }
+    #expect(throws:IslandSoundPackError.storage) { try storage.restoreBuiltIn() }
+    #expect(try Data(contentsOf:file) == marker)
+}
