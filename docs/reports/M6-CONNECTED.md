@@ -110,6 +110,33 @@ not include a new sandbox launcher for each event. This covers the
 tested non-blocking lifecycle path, not Respond, burst delivery or real
 client wait time.
 
+## Idle after the first folder grant (NFR-I4)
+
+On macOS 27.2.1, the signed SyntheticQA control (`2792215`, with the same
+runtime and build inputs as `main@19febbb`) used 1.6662% and 1.7421% of one
+core with a Connected reader and no visible Island. Both runs measured the
+same process that first granted its disposable folder, after closing Settings.
+A reopened bookmark alone did not reproduce the excess. A process sample of
+the failing path showed SwiftUI formatting relative dates after Settings
+closed. The installer report and last event now show fixed local timestamps.
+
+The signed fix (`467ec5f`) passed fresh-process runs in Disabled → Observe →
+Connected and then the reverse order. Each measurement used roughly 20 seconds
+of process CPU and peak physical footprint with Settings closed and no visible
+Island panel. Memory deltas compare each mode with Disabled in the same round.
+
+| Round | Disabled CPU | Observe CPU / added memory | Connected CPU / added memory |
+|---|---:|---:|---:|
+| 1 | 0.0475% | 0.0399% / 0.148 MB | 0.1446% / 16.499 MB |
+| 2 | 0.0419% | 0.0975% / 13.812 MB | 0.1565% / 14.680 MB |
+
+Both Connected runs confirmed the exact disposable directory in the native
+picker, observed an advancing heartbeat during the sample and verified that
+normal Quit removed it. A separate native check matched both distinct
+timestamps to the fixture in the English Settings UI. All enabled samples
+were below 0.5% CPU and 30 MB added memory. These idle runs used no real hooks
+or agent profiles and did not measure active cards, Respond or other hardware.
+
 ## Reproduce
 
 `swift test --package-path Packages/AgentDashKit --filter ADBridgeKitTests`
