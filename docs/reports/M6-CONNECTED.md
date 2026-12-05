@@ -97,7 +97,7 @@ used a disposable spool and did not install real hooks.
 
 | Measurement | Samples | p95 | Maximum |
 |---|---:|---:|---:|
-| Prompt notification launch to the new card and 30-running count in the native Monitor | 32 | 96.28 ms | 97.19 ms |
+| Prompt notification launch to the target card and updated 30-running count in the native Monitor | 32 | 96.28 ms | 97.19 ms |
 | SessionStart process launch to exit | 32 | 9.08 ms | 9.48 ms |
 | UserPromptSubmit process launch to exit | 32 | 8.33 ms | 13.32 ms |
 | SessionEnd process launch to exit | 32 | 9.45 ms | 10.63 ms |
