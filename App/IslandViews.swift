@@ -229,6 +229,7 @@ struct IslandSurface: View {
     let gap: CGFloat, top: CGFloat
     let compact: Bool, open: Bool, banner: Bool
     let confirmation: IslandJumpConfirmation?
+    let planPreview: IslandPlan?
     @State private var filter = IslandFilter.all
     @State private var resume: String?
     @State private var turn: (card: IslandCard, readout: IslandTurnReadout)?
@@ -245,7 +246,11 @@ struct IslandSurface: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing:0) {
-                if open {
+                if open, let planPreview {
+                    ears.foregroundStyle(.white).frame(height:top)
+                    IslandPlanPreview(plan:planPreview,available:geometry.size.height-top,
+                                      close:controller.close,openDashboard:{ controller.dashboard() })
+                } else if open {
                     let belowEars = geometry.size.height-top
                     let narrow = geometry.size.width<560
                     let choices = controller.jumpChoices
@@ -535,6 +540,84 @@ struct IslandSurface: View {
         Task {
             await checkResume(id)
             if monitor.banner?.id == id,let resume { _ = SessionActionFooter.copy(resume) }
+        }
+    }
+}
+
+private struct IslandPlanPreview: View {
+    let plan: IslandPlan
+    let available: CGFloat
+    let close, openDashboard: () -> Void
+
+    private var showsPlan: Bool {
+        !plan.blocks.isEmpty && available-IslandMonitorLayout.filters-IslandMonitorLayout.footer >= 120
+    }
+
+    var body: some View {
+        VStack(spacing:0) {
+            Text("Plan preview")
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+                .frame(height:IslandMonitorLayout.filters)
+                .accessibilityIdentifier("island.plan.heading")
+            if showsPlan {
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:9) {
+                        ForEach(plan.blocks.indices,id:\.self) { i in block(plan.blocks[i]) }
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
+                }.accessibilityIdentifier("island.plan.body")
+            } else {
+                Text(plan.isOversized ? "Plan is too large to preview." : "Plan preview unavailable here.")
+                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity).padding(.horizontal,14)
+                    .accessibilityIdentifier("island.plan.summary")
+            }
+            HStack {
+                if !showsPlan {
+                    Button("Open Dashboard",action:openDashboard)
+                        .accessibilityIdentifier("island.plan.dashboard")
+                }
+                Spacer()
+                Button("Collapse",action:close).accessibilityIdentifier("island.plan.close")
+            }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
+        }.accessibilityElement(children:.contain).accessibilityIdentifier("island.plan.preview")
+    }
+
+    @ViewBuilder private func block(_ block: IslandPlan.Block) -> some View {
+        switch block {
+        case .heading(let level, let text):
+            Text(text).font(level == 1 ? .title3.weight(.semibold) : .headline)
+                .accessibilityAddTraits(.isHeader)
+        case .paragraph(let text, let depth, let marker):
+            HStack(alignment:.firstTextBaseline,spacing:6) {
+                if depth > 0 {
+                    Text(verbatim:marker ?? " ").monospacedDigit().frame(minWidth:18,alignment:.trailing)
+                }
+                Text(text).frame(maxWidth:.infinity,alignment:.leading)
+            }.font(.callout).padding(.leading,CGFloat(min(max(0,depth-1),4))*12)
+        case .code(let source):
+            ScrollView(.horizontal) {
+                Text(verbatim:source).font(.callout.monospaced()).fixedSize().padding(8)
+            }.background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
+                .accessibilityIdentifier("island.plan.code")
+        case .table(let columns, let rows):
+            ScrollView(.horizontal) {
+                Grid(alignment:.leading,horizontalSpacing:12,verticalSpacing:6) {
+                    ForEach(rows.indices,id:\.self) { i in
+                        let row=rows[i]
+                        GridRow {
+                            ForEach(columns.indices,id:\.self) { j in
+                                let alignment: HorizontalAlignment = switch columns[j] {
+                                case .leading: .leading; case .center: .center; case .trailing: .trailing
+                                }
+                                Text(row.cells[j]).font(row.header ? .caption.weight(.semibold) : .caption)
+                                    .gridColumnAlignment(alignment)
+                            }
+                        }
+                    }
+                }.padding(8)
+            }.background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:6))
+                .accessibilityIdentifier("island.plan.table")
         }
     }
 }

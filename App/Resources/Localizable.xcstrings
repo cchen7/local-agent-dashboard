@@ -868,6 +868,57 @@
         }
       }
     },
+    "Plan preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "计划预览"
+          }
+        }
+      }
+    },
+    "Plan is too large to preview.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan is too large to preview."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "计划过长，无法预览。"
+          }
+        }
+      }
+    },
+    "Plan preview unavailable here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan preview unavailable here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此处无法预览计划。"
+          }
+        }
+      }
+    },
     "Choose a terminal surface": {
       "extractionState": "manual",
       "localizations": {
