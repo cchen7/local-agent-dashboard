@@ -1,0 +1,127 @@
+{
+  "acquiredMain": "d6d75046126364885bf8914d88098c0b57dd3d46",
+  "sourceRevision": "34eaf052a79c5a68e0ce83650595897a1a086ebc",
+  "nsPerUsageTick": 41.666666666666664,
+  "cpuLimitPercent": 0.5,
+  "addedPeakFootprintLimitMB": 30,
+  "rounds": [
+    {
+      "round": 1,
+      "order": [
+        "disabled",
+        "observe",
+        "connected"
+      ],
+      "windows": {
+        "early": {
+          "disabled": {
+            "seconds": 20.0050805,
+            "cpuPercentOneCore": 0.09003567035550461,
+            "peakPhysicalFootprintMB": 83.936264,
+            "distinctHeartbeatTimes": 0
+          },
+          "observe": {
+            "seconds": 20.0047775,
+            "cpuPercentOneCore": 0.042240534792251504,
+            "peakPhysicalFootprintMB": 71.22228,
+            "distinctHeartbeatTimes": 0,
+            "addedPeakPhysicalFootprintMB": -12.713984,
+            "underBudget": true
+          },
+          "connected": {
+            "seconds": 20.002755,
+            "cpuPercentOneCore": 0.15042782023442935,
+            "peakPhysicalFootprintMB": 90.670088,
+            "distinctHeartbeatTimes": 10,
+            "addedPeakPhysicalFootprintMB": 6.733824,
+            "underBudget": true
+          }
+        },
+        "settled": {
+          "disabled": {
+            "seconds": 20.003426,
+            "cpuPercentOneCore": 0.0006938394786306438,
+            "peakPhysicalFootprintMB": 83.870728,
+            "distinctHeartbeatTimes": 0
+          },
+          "observe": {
+            "seconds": 20.001813,
+            "cpuPercentOneCore": 0.0013800832287886435,
+            "peakPhysicalFootprintMB": 83.887112,
+            "distinctHeartbeatTimes": 0,
+            "addedPeakPhysicalFootprintMB": 0.016384,
+            "underBudget": true
+          },
+          "connected": {
+            "seconds": 20.0050145,
+            "cpuPercentOneCore": 0.03916809624573545,
+            "peakPhysicalFootprintMB": 90.620936,
+            "distinctHeartbeatTimes": 11,
+            "addedPeakPhysicalFootprintMB": 6.750208,
+            "underBudget": true
+          }
+        }
+      },
+      "connectedGrantToEarlySeconds": 4.5420285
+    },
+    {
+      "round": 2,
+      "order": [
+        "connected",
+        "observe",
+        "disabled"
+      ],
+      "windows": {
+        "early": {
+          "connected": {
+            "seconds": 20.0002895,
+            "cpuPercentOneCore": 0.1468595408748125,
+            "peakPhysicalFootprintMB": 91.718664,
+            "distinctHeartbeatTimes": 10,
+            "addedPeakPhysicalFootprintMB": 20.512792,
+            "underBudget": true
+          },
+          "observe": {
+            "seconds": 20.0041655,
+            "cpuPercentOneCore": 0.03759029588112536,
+            "peakPhysicalFootprintMB": 71.418888,
+            "distinctHeartbeatTimes": 0,
+            "addedPeakPhysicalFootprintMB": 0.213016,
+            "underBudget": true
+          },
+          "disabled": {
+            "seconds": 20.004625,
+            "cpuPercentOneCore": 0.037537986007402456,
+            "peakPhysicalFootprintMB": 71.205872,
+            "distinctHeartbeatTimes": 0
+          }
+        },
+        "settled": {
+          "connected": {
+            "seconds": 20.001135,
+            "cpuPercentOneCore": 0.037700777147563536,
+            "peakPhysicalFootprintMB": 91.685896,
+            "distinctHeartbeatTimes": 11,
+            "addedPeakPhysicalFootprintMB": 7.76604,
+            "underBudget": true
+          },
+          "observe": {
+            "seconds": 20.0050195,
+            "cpuPercentOneCore": 0.0012011568729871354,
+            "peakPhysicalFootprintMB": 84.050952,
+            "distinctHeartbeatTimes": 0,
+            "addedPeakPhysicalFootprintMB": 0.131096,
+            "underBudget": true
+          },
+          "disabled": {
+            "seconds": 20.003053,
+            "cpuPercentOneCore": 0.0015149770720832797,
+            "peakPhysicalFootprintMB": 83.919856,
+            "distinctHeartbeatTimes": 0
+          }
+        }
+      },
+      "connectedGrantToEarlySeconds": 4.1749365
+    }
+  ]
+}
