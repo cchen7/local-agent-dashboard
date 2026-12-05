@@ -46,6 +46,29 @@ private func temp() throws -> URL {
     #expect(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart",input:p,environment:["GROK_SESSION_ID":"synthetic"]) == nil)
 }
 
+@Test("EXP-I6: iTerm2 uses the stable GUID rather than the positional prefix")
+func iTermSessionIdentityRequiresTheQualifiedFormatAndScope() throws {
+    let raw = Data(#"{"session_id":"fixture","hook_event_name":"SessionStart"}"#.utf8)
+    let expected = UUID()
+    func guid(_ first: String?, _ second: String?, program: String = "iTerm.app", tmux: Bool = false) throws -> UUID? {
+        var env = ["TERM_PROGRAM":program]
+        env["ITERM_SESSION_ID"] = first; env["TERM_SESSION_ID"] = second
+        if tmux { env["TMUX"] = "fixture" }
+        return try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SessionStart",
+                                     input:raw,environment:env,tty:"/dev/ttys016")?.terminal?.iTermSessionGUID
+    }
+    let original = "w1t2p0:"+expected.uuidString
+    let moved = "w31t0p12:"+expected.uuidString
+    #expect(try guid(original,original) == expected)
+    #expect(try guid(moved,moved) == expected)
+    #expect(try guid(original,nil) == nil)
+    #expect(try guid(original,"w1t2p0:"+UUID().uuidString) == nil)
+    #expect(try guid("w1p0:"+expected.uuidString,"w1p0:"+expected.uuidString) == nil)
+    #expect(try guid("w1t2p0:not-a-guid","w1t2p0:not-a-guid") == nil)
+    #expect(try guid(original,original,program:"Apple_Terminal") == nil)
+    #expect(try guid(original,original,tmux:true) == nil)
+}
+
 private func spoolFixture(_ root: URL) throws -> IslandSpool {
     for n in ["events","sessions"] {
         try FileManager.default.createDirectory(at:root.appendingPathComponent(n),withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])

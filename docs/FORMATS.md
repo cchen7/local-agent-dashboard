@@ -249,6 +249,14 @@ establish a new lifecycle or extend the start's 24-hour validity. If distinct
 starts share the latest boundary's millisecond, retain two of them in the
 snapshot; the App treats their order as unknown.
 
+For iTerm2, the App can derive a stable session GUID from the existing
+`iterm_session_id` and `terminal_session_id` fields of a start. The
+two values must agree and have the observed `w…t…p…:GUID` form; the
+position prefix is not an identity. The precise matcher requires both
+the native GUID and the unique recorded TTY. Old records, inherited
+tmux hints, and bare Apple Terminal TTY names stay at application level.
+This keeps the v1 records unchanged and does not enable a driver.
+
 ### M6 capability evidence (I0)
 
 This table applies to the merged Observe and Connected implementation.
