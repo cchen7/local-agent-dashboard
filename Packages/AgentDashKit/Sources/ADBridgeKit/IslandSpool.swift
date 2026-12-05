@@ -33,8 +33,8 @@ public struct IslandSpool: Sendable {
         if let selected, let physicalPath { try selected.checkPath(physicalPath); return selected }
         return try .anchor(directory, privateMode:true)
     }
-    private func area(_ name: String) throws -> BridgeDirectory {
-        let current = try root().child(name, privateMode:true)
+    private func area(_ name: String, under base: BridgeDirectory? = nil) throws -> BridgeDirectory {
+        let current = try (base ?? root()).child(name, privateMode:true)
         guard let pinned = paths[name] else { return current }
         guard try pinned.identity() == current.identity() else { throw BridgeFailure.changed }
         return pinned
@@ -121,11 +121,43 @@ public struct IslandSpool: Sendable {
         name.prefix(16).utf8.allSatisfy { (48...57).contains($0) } &&
         UUID(uuidString: String(name.dropFirst(17).dropLast(5))) != nil
     }
+
+    /// The callback's registration, queue and recovery copy share one root.
+    /// A concurrent rename can invalidate publication, but cannot redirect
+    /// a held descriptor into a newly installed spool or child directory.
+    package struct RegisteredWriter: Sendable {
+        fileprivate let path: URL
+        fileprivate let root, sessions, events: BridgeDirectory
+
+        package func record(_ input: BridgeEvent) throws {
+            guard input.valid else { throw BridgeFailure.badConfiguration }
+            // Repeat the no-link walk for identity only. All I/O below
+            // still uses the original descriptors, not the re-opened names.
+            guard try BridgeDirectory.anchor(path,privateMode:true).identity() == root.identity()
+            else { throw BridgeFailure.changed }
+            try root.checkPrivateChild("sessions",held:sessions)
+            try root.checkPrivateChild("events",held:events)
+            guard try IslandSpool.readInstallerStatus(in:root)?.installations[input.agent] == input.installationID else { return }
+            try IslandSpool.publish(input,sessions:sessions,events:events)
+        }
+    }
+
+    package func registeredWriter() throws -> RegisteredWriter {
+        guard selected == nil else { throw BridgeFailure.unowned }
+        let dir = try root()
+        return .init(path:directory,root:dir,sessions:try area("sessions",under:dir),events:try area("events",under:dir))
+    }
+
     /// The installer alone creates the directory structure. A missing spool
     /// never makes the agent wait and the event bridge never recreates it.
     public func record(_ input: BridgeEvent) throws {
         guard input.valid else { throw BridgeFailure.badConfiguration }
-        let sessions = try area("sessions"), events = try area("events"), name = Self.sessionName(input)
+        let dir = try root()
+        try Self.publish(input,sessions:try area("sessions",under:dir),events:try area("events",under:dir))
+    }
+
+    private static func publish(_ input: BridgeEvent, sessions: BridgeDirectory, events: BridgeDirectory) throws {
+        let name = Self.sessionName(input)
         let journal = try sessions.child(name,create:true,privateMode:true)
         // Distinct atomic publications cannot overwrite one another. Write
         // the recovery copy first, but never make publication wait for cleanup.
@@ -165,7 +197,7 @@ public struct IslandSpool: Sendable {
         if order(l) != order(r) { return order(l) < order(r) }
         return l.id.uuidString < r.id.uuidString
     }
-    private func checkpoints(_ dir: BridgeDirectory, session: String, upTo limit: Int = .max) throws -> [Checkpoint] {
+    private static func checkpoints(_ dir: BridgeDirectory, session: String, upTo limit: Int = .max) throws -> [Checkpoint] {
         try dir.names(upTo:limit).filter(Self.eventFilename).compactMap { name in
             guard let f = try? dir.read(name), let e = try? BridgeJSON.decode(BridgeEvent.self,f.data),
                   e.valid, Self.sessionName(e) == session, e.id.uuidString == name.dropFirst(17).dropLast(5) else { return nil }
@@ -223,7 +255,7 @@ public struct IslandSpool: Sendable {
         return try dir.names().filter(Self.sessionFolder).sorted().flatMap { name -> [BridgeEvent] in
             if let prefixes, !prefixes.contains(where: { name.hasPrefix($0) }) { return [] }
             guard let journal = try? dir.child(name,privateMode:true) else { return [] }
-            let history = try checkpoints(journal,session:name).filter {
+            let history = try Self.checkpoints(journal,session:name).filter {
                 now.timeIntervalSince($0.event.timestamp) <= 86_400 && $0.event.timestamp.timeIntervalSince(now) <= 5
             }
             // Preserve a boundary's original timestamp, even when the most
@@ -260,7 +292,10 @@ public struct IslandSpool: Sendable {
         return removed
     }
     public func installerStatus() throws -> BridgeInstallStatus? {
-        let directory = try root()
+        try Self.readInstallerStatus(in:root())
+    }
+
+    private static func readInstallerStatus(in directory: BridgeDirectory) throws -> BridgeInstallStatus? {
         // An atomic replacement can unlink the old inode between openat
         // and fstat. Retry that read without relaxing link or mode checks.
         let file: BridgeDirectory.File?
