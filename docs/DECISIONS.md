@@ -1293,3 +1293,15 @@ count. It leaves the chosen Standard readout in preferences so switching
 back restores it. The Monitor and result banners still have their full
 presentation. Do not expand an ear in response to a longer alternate
 readout.
+
+## DEV-128 — Confirm the Jump result without taking focus (ISL-55)
+
+After a current request reports success, collapse the Monitor and show a
+click-through confirmation on its display for two seconds. App activation
+alone names only the app; confirmed precise selection can add its tab and
+split positions. The confirmation contains no title, path or session
+content. A failure, cancellation or obsolete request never presents
+success. Opening the Monitor, hiding the Island, or losing the selected
+display clears the confirmation. An in-flight banner Jump uses its own
+request identity; returning to the same banner after opening the Monitor
+does not make the older request current again.

@@ -885,6 +885,40 @@
         }
       }
     },
+    "Jumped · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jumped · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳转 · %@"
+          }
+        }
+      }
+    },
+    "Jumped · %@ · tab %lld · split %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jumped · %@ · tab %lld · split %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳转 · %@ · 标签页 %lld · 分屏 %lld"
+          }
+        }
+      }
+    },
     "Window %lld, tab %lld, split %lld": {
       "extractionState": "manual",
       "localizations": {

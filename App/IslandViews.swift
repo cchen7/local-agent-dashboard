@@ -228,6 +228,7 @@ struct IslandSurface: View {
     let screenID: UInt32
     let gap: CGFloat, top: CGFloat
     let compact: Bool, open: Bool, banner: Bool
+    let confirmation: IslandJumpConfirmation?
     @State private var filter = IslandFilter.all
     @State private var resume: String?
     @State private var turn: (card: IslandCard, readout: IslandTurnReadout)?
@@ -278,6 +279,20 @@ struct IslandSurface: View {
                         }
                     }
                     footer.frame(height:IslandMonitorLayout.footer)
+                } else if let confirmation {
+                    Color.clear.frame(height:top).accessibilityHidden(true)
+                    HStack(spacing:6) {
+                        Image(systemName:"checkmark").foregroundStyle(.green).accessibilityHidden(true)
+                        if let position = confirmation.position {
+                            Text("Jumped · \(confirmation.app) · tab \(position.tab) · split \(position.split)")
+                        } else {
+                            Text("Jumped · \(confirmation.app)")
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1).truncationMode(.middle).padding(.horizontal,12)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .accessibilityElement(children:.combine).accessibilityIdentifier("island.jump.confirmation")
                 } else if banner, let card = monitor.banner {
                     let target = controller.bannerJump(on:screenID)
                     let doneTerminal = card.status == .failed ? nil : target?.terminal.bundleID
