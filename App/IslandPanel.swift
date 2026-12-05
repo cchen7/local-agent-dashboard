@@ -109,6 +109,7 @@ struct IslandPreferences: Codable, Equatable {
     @ObservationIgnored private var store: AgentStore?
     private let keys = IslandHotKeys()
     private let tones = IslandTones()
+    private let outsideClicks = IslandOutsideClicks()
     #if AGENTDASH_SYNTHETIC_ONLY
     @ObservationIgnored private var reportedInitialSnapshot = false
     #endif
@@ -230,6 +231,7 @@ struct IslandPreferences: Codable, Equatable {
         for screen in active where monitor.mode != .idle || expanded == Self.number(screen) {
             position(screen)
         }
+        outsideClicks.observe(expanded.flatMap { panels[$0] }) { [weak self] in self?.close() }
         // Merely hovering (or clicking the island to inspect it) must not
         // reinterpret Escape or Command-D typed into the foreground terminal.
         let keyboard = expanded != nil && keyboardOrigin != nil &&
@@ -354,6 +356,41 @@ struct IslandPreferences: Codable, Equatable {
             self.expiryAt = nil; self.monitor.dismissBanner(); self.render()
         }
     }
+}
+
+@MainActor private final class IslandOutsideClicks {
+    private var window: NSWindow?
+    private var local: Any?
+    private var global: Any?
+    private var generation: UInt64 = 0
+
+    func observe(_ expanded: NSWindow?, dismiss: @escaping @MainActor () -> Void) {
+        guard window !== expanded else { return }
+        stop()
+        guard let expanded else { return }
+        window = expanded
+        let current = generation
+        let buttons: NSEvent.EventTypeMask = [.leftMouseDown,.rightMouseDown,.otherMouseDown]
+        // Local and global monitors receive disjoint events. Preserve the
+        // local click unchanged; the global monitor never consumes input.
+        local = NSEvent.addLocalMonitorForEvents(matching:buttons) { [weak self,weak expanded] event in
+            if self?.generation == current, let expanded, event.window !== expanded { dismiss() }
+            return event
+        }
+        global = NSEvent.addGlobalMonitorForEvents(matching:buttons) { [weak self] _ in
+            // A delayed callback from an older expansion cannot close a new one.
+            if self?.generation == current { dismiss() }
+        }
+    }
+
+    private func stop() {
+        generation &+= 1
+        if let local { NSEvent.removeMonitor(local); self.local = nil }
+        if let global { NSEvent.removeMonitor(global); self.global = nil }
+        window = nil
+    }
+
+    isolated deinit { stop() }
 }
 
 @MainActor private final class IslandHotKeys {
