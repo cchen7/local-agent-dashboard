@@ -37,6 +37,10 @@ import AppKit
     }
 
     func activate(_ target: IslandJumpApp) async -> Bool {
+        await activate(target,whileCurrent:{ !Task.isCancelled })
+    }
+
+    func activate(_ target: IslandJumpApp, whileCurrent: @MainActor () -> Bool) async -> Bool {
         guard let process = target.process, runningApp(bundleID:target.bundleID,matching:process) == target,
               let app = running(target.bundleID,matching:process), app.processIdentifier == target.pid else { return false }
         func confirmFront() async -> Bool {
@@ -51,7 +55,7 @@ import AppKit
         }
         // LaunchServices may start a replacement if a target quits between
         // checking its PID and opening a folder URL. Only activate this instance.
-        guard !app.isTerminated, app.activate(options: []) else {
+        guard !Task.isCancelled, whileCurrent(), !app.isTerminated, app.activate(options: []) else {
             IslandJumpService.trace("activation declined")
             return false
         }
@@ -72,6 +76,15 @@ import AppKit
     }
     func forget(_ session: SessionKey) { router.forget(session) }
     func forgetAll() { router.forgetAll() }
+
+    /// Failure banners only activate the recorded instance. They do not
+    /// enumerate or select its tabs even when precise Jump is available.
+    func activateFailedTerminal(_ terminal: IslandTerminalRecord, whileCurrent: @MainActor () -> Bool) async -> Bool {
+        let workspace = IslandRunningWorkspace()
+        guard let bundle = terminal.bundleID, let process = terminal.process,
+              let app = workspace.runningApp(bundleID:bundle,matching:process) else { return false }
+        return await workspace.activate(app,whileCurrent:whileCurrent)
+    }
 
     static func trace(_ outcome: String) {
         #if AGENTDASH_SYNTHETIC_ONLY

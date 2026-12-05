@@ -33,6 +33,85 @@ func maskToolTargetBeforeJoiningTheToolName() {
     #expect(monitor.mode == .idle)
 }
 
+private struct FailedTurn {
+    let session = SessionKey(agent:.claudeCode,nativeID:"synthetic-failure-jump")
+    let now = Date(timeIntervalSince1970:100)
+    let terminal = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:"/example/work",tty:nil,
+                                        process:.init(pid:42,startedAtMicros:12_000_000))
+    let registrations = [AgentKind.claudeCode:UUID()]
+
+    func connections(startFromPrompt offset: Int) -> IslandConnections {
+        var state = IslandConnections()
+        state.apply([.init(session,at:now.addingTimeInterval(Double(offset) / 1000),kind:.start,terminal:terminal)],
+                    now:now.addingTimeInterval(1))
+        return state
+    }
+
+    func snapshot(_ status: SessionStatus, allowed: Bool = true, withPrompt: Bool = true) -> IslandIndexSnapshot {
+        .init(rows:[.init(id:session,status:status,title:"Synthetic task",project:nil,prompt:"Synthetic prompt",tool:nil,
+                          lastReply:"Synthetic failure",started:nil,activity:100_900,
+                          promptTime:withPrompt ? 100_000 : nil,
+                          promptReference:withPrompt ? .init(sequence:1,eventID:5,key:"synthetic-prompt") : nil)],
+              eligibleConnections:allowed ? [session] : [])
+    }
+}
+
+@Test("ISL-61: a failed turn can jump only when the captured start predates the indexed prompt",
+      arguments: [-1, 0, 1])
+func failureJumpRequiresAnEarlierTerminalStart(offset: Int) {
+    let fixture = FailedTurn()
+    let connections = fixture.connections(startFromPrompt:offset)
+    var monitor = IslandMonitor()
+    monitor.useConnections(connections,registrations:fixture.registrations,exclusions:[],home:nil)
+    let seeded = monitor.ingest(fixture.snapshot(.running))
+    let failed = monitor.ingest(fixture.snapshot(.failed))
+    #expect(!seeded && failed)
+    #expect(monitor.banner?.reply == "Synthetic failure")
+    #expect(monitor.failureJump?.terminal == (offset < 0 ? fixture.terminal : nil))
+    monitor.dismissBanner()
+    #expect(monitor.failureJump == nil)
+}
+
+@Test("ISL-61: without indexed prompt evidence or an eligible connection, display the failure without a jump")
+func failureJumpNeedsPromptAndPrivacyProof() {
+    let fixture = FailedTurn()
+    for (allowed, withPrompt) in [(true, false),(false, true)] {
+        var monitor = IslandMonitor()
+        monitor.useConnections(fixture.connections(startFromPrompt:-10),registrations:fixture.registrations,
+                               exclusions:[],home:nil)
+        _ = monitor.ingest(fixture.snapshot(.running,allowed:allowed,withPrompt:withPrompt))
+        let failed = monitor.ingest(fixture.snapshot(.failed,allowed:allowed,withPrompt:withPrompt))
+        #expect(failed)
+        #expect(monitor.banner?.status == .failed && monitor.failureJump == nil)
+    }
+}
+
+@Test("ISL-61: privacy revocation, an end or a same-process restart cannot rebind the old banner")
+func failureJumpRevocationIsPermanentForTheBanner() {
+    let fixture = FailedTurn()
+    for boundary in [IslandConnectionEvent.Kind.end, .start, nil] {
+        var monitor = IslandMonitor()
+        var state = fixture.connections(startFromPrompt:-10)
+        monitor.useConnections(state,registrations:fixture.registrations,exclusions:[],home:nil)
+        _ = monitor.ingest(fixture.snapshot(.running))
+        _ = monitor.ingest(fixture.snapshot(.failed))
+        #expect(monitor.failureJump?.terminal == fixture.terminal)
+
+        if let boundary {
+            let later = fixture.now.addingTimeInterval(2)
+            state.apply([.init(fixture.session,at:later,kind:boundary,
+                              terminal:boundary == .start ? fixture.terminal : nil)],now:later)
+            monitor.useConnections(state,registrations:fixture.registrations,exclusions:[],home:nil)
+        } else {
+            monitor.useConnections(state,registrations:fixture.registrations,exclusions:["/example/work"],home:nil)
+        }
+        #expect(monitor.failureJump == nil)
+        monitor.useConnections(state,registrations:fixture.registrations,exclusions:[],home:nil)
+        _ = monitor.ingest(fixture.snapshot(.failed))
+        #expect(monitor.failureJump == nil)
+    }
+}
+
 @Test func oneCompactCardFitsWithFixedControlsOnTheSmallestDisplay() {
     let display = CGRect(x:0, y:0, width:1024, height:640)
     let visible = CGRect(x:0, y:64, width:1024, height:552)

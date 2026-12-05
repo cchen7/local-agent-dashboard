@@ -95,6 +95,8 @@ struct IslandPreferences: Codable, Equatable {
     private(set) var usage: MenuUsageSnapshot?
     private(set) var expanded: UInt32?
     private(set) var jumpUnavailable = false
+    private(set) var unavailableFailureJump: UUID?
+    @ObservationIgnored private var pendingFailureJump: UUID?
     private let jump = IslandJumpService()
     @ObservationIgnored private var observedConnections: [SessionKey:IslandConnectionScope] = [:]
     private(set) var keyboardOrigin: pid_t?
@@ -289,6 +291,38 @@ struct IslandPreferences: Codable, Equatable {
         close(); model.openIslandDashboard?()
     }
     func settings() { close(); model.openIslandSettings?() }
+
+    func failureJump(on screen: UInt32) -> IslandFailureJump? {
+        let bridge = model.islandIntegration
+        guard let target = monitor.failureJump, expanded == nil, model.islandPreferences.enabled,
+              screens.contains(where:{ Self.number($0) == screen }), !model.changingPrivacy, !model.clearingIndex,
+              bridge.state == .connected, bridge.enabledAgents.contains(target.session.agent),
+              observedConnections[target.session] == target.scope,
+              bridge.connections.terminal(for:target.session,now:.now) == target.terminal else { return nil }
+        return target
+    }
+
+    func jumpFromFailure(_ target: IslandFailureJump, on screen: UInt32) {
+        guard failureJump(on:screen) == target, pendingFailureJump != target.id else { return }
+        pendingFailureJump = target.id; unavailableFailureJump = nil
+        Task { [weak self] in
+            guard let self else { return }
+            defer { if self.pendingFailureJump == target.id { self.pendingFailureJump = nil } }
+            let current: @MainActor () -> Bool = {
+                self.pendingFailureJump == target.id && self.panels[screen]?.isVisible == true
+                    && self.failureJump(on:screen) == target
+            }
+            guard current() else { return }
+            let focused = await self.jump.activateFailedTerminal(target.terminal,whileCurrent:current)
+            guard current() else { return }
+            if focused {
+                self.expiry?.cancel(); self.expiryAt = nil; self.monitor.dismissBanner(); self.render()
+            } else {
+                self.unavailableFailureJump = target.id
+            }
+        }
+    }
+
     func openCard(_ card: IslandCard, dashboardOnly: Bool) {
         guard let current = monitor.live.first(where:{ $0.id == card.id }) ?? (monitor.banner?.id == card.id ? monitor.banner : nil) else { return }
         jumpUnavailable = false
