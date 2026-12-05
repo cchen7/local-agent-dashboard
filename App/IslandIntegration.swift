@@ -52,12 +52,16 @@ import Observation
         restart()
     }
 
-    func copyRespondLaunchCommand(question: Bool = false) {
+    enum RespondLaunch { case write, question, plan }
+
+    func copyRespondLaunchCommand(_ selection: RespondLaunch = .write) {
         guard respondEnabled, canEnableRespond, let folder = connectedFolder, let host else { return }
         let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers",isDirectory:true)
-        let command = question
-            ? RespondWriteLaunch.questionCommand(helpers:helpers,spool:folder.url,hostHome:host)
-            : RespondWriteLaunch.terminalCommand(helpers:helpers,spool:folder.url,hostHome:host)
+        let command = switch selection {
+        case .write: RespondWriteLaunch.terminalCommand(helpers:helpers,spool:folder.url,hostHome:host)
+        case .question: RespondWriteLaunch.questionCommand(helpers:helpers,spool:folder.url,hostHome:host)
+        case .plan: RespondWriteLaunch.planCommand(helpers:helpers,spool:folder.url,hostHome:host)
+        }
         if let command { _ = SessionActionFooter.copy(command) }
     }
 

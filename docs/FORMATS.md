@@ -348,3 +348,18 @@ Other text, even when the user entered it first. The
 private App request (v5) contains only the protected display data. Its reply
 contains positions and an explicit Other value, bound to the same live reader
 and tool-specific launch permit.
+
+### Claude Code 2.1.337 scoped plan exchange (ISL-40)
+
+With the default plan directory and a separate CLAUDE_CONFIG_DIR, the pinned
+CLI used the plans child of that config directory. In plan mode,
+PermissionRequest for ExitPlanMode carried tool_input.plan and
+tool_input.planFilePath. The callback exposed no permission suggestions or
+effective approval menu, even when the native Auto option had been removed.
+A generated plan launch starts in plan mode, accepts only the conventional
+plans directory of its bound configuration root, and uses mailbox version 6.
+
+An explicit manual approval returns the original tool_input and one session
+mode update to default. Feedback is an explicit deny with the user's text,
+which keeps Plan mode; a terminal reply emits no decision. Neither plan
+review nor either decision writes the source file or shared agent config.

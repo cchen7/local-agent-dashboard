@@ -3,14 +3,33 @@ import Foundation
 package enum RespondTool: String, Codable, Sendable {
     case write = "Write"
     case question = "AskUserQuestion"
+    case plan = "ExitPlanMode"
 
-    package var entry: String { self == .write ? "--respond-write" : "--respond-question" }
-    package var preparation: String { self == .write ? "prepare-respond" : "prepare-respond-question" }
+    package var entry: String {
+        switch self { case .write: "--respond-write"; case .question: "--respond-question"; case .plan: "--respond-plan" }
+    }
+    package var preparation: String {
+        switch self {
+        case .write: "prepare-respond"
+        case .question: "prepare-respond-question"
+        case .plan: "prepare-respond-plan"
+        }
+    }
 
     package init?(entry: String) {
         switch entry {
         case Self.write.entry: self = .write
         case Self.question.entry: self = .question
+        case Self.plan.entry: self = .plan
+        default: return nil
+        }
+    }
+
+    package init?(preparation: String) {
+        switch preparation {
+        case Self.write.preparation: self = .write
+        case Self.question.preparation: self = .question
+        case Self.plan.preparation: self = .plan
         default: return nil
         }
     }
@@ -72,6 +91,10 @@ public enum RespondWriteLaunch {
         terminalCommand(helpers:helpers,spool:spool,hostHome:hostHome,respondingTo:.question)
     }
 
+    public static func planCommand(helpers: URL, spool: URL, hostHome: URL) -> String? {
+        terminalCommand(helpers:helpers,spool:spool,hostHome:hostHome,respondingTo:.plan)
+    }
+
     private static func terminalCommand(helpers: URL, spool: URL, hostHome: URL, respondingTo kind: RespondTool) -> String? {
         guard validSpool(spool), helpers.isFileURL, hostHome.isFileURL && hostHome.path != "/" else { return nil }
         let session = UUID()
@@ -80,6 +103,7 @@ public enum RespondWriteLaunch {
         let config = spool.appendingPathComponent("respond-invocations/" + settingsName(session)).path
         let preparation = [tool,kind.preparation,"--spool",spool.path,"--cli",cli,"--session",session.uuidString.lowercased()]
         let launch = [cli,"--session-id",session.uuidString.lowercased(),"--settings",config]
+            + (kind == .plan ? ["--permission-mode","plan"] : [])
         // This replaces the new launcher shell, not the user's existing shell.
         return "/bin/sh -c " + quote(preparation.map(quote).joined(separator:" ") + " && exec " + launch.map(quote).joined(separator:" "))
     }

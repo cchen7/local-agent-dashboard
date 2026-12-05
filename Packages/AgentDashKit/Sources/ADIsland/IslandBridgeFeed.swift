@@ -36,6 +36,20 @@ public enum IslandPermissionQualification {
             source.questionPreview?.acceptsOther(text,at:step) ?? IslandQuestionDraft.acceptsOther(text)
         }
         public var isPlanFixture: Bool { source.kind == .planFixture }
+        public var isRespondPlan: Bool { source.kind == .respondPlan }
+        public var isPlan: Bool { isPlanFixture || isRespondPlan }
+        public var plan: IslandPlan? {
+            if isPlanFixture { return IslandPermissionQualification.plan }
+            return source.planPreview.map { IslandPlan($0.markdown) }
+        }
+
+        public var protectedPlanSource: String? { source.planPreview?.markdown }
+
+        public func acceptsFeedback(_ text: String) -> Bool {
+            if isPlanFixture { return IslandPlanFixture.acceptsFeedback(text) }
+            return isRespondPlan && RespondPlanPreview.acceptsFeedback(text)
+        }
+
         public var isWriteFixture: Bool { source.kind == .writeFixture }
         public var isRespondWrite: Bool { source.kind == .respondWrite }
         public var canAllowOnce: Bool { source.writePreview?.truncated != true }
@@ -53,6 +67,7 @@ public enum IslandPermissionQualification {
             case .questionFixture: tool = "AskUserQuestion"; details = .unavailable
             case .respondQuestion: tool = "AskUserQuestion"; project = nil; details = .unavailable
             case .planFixture: tool = "ExitPlanMode"; details = .unavailable
+            case .respondPlan: tool = "ExitPlanMode"; project = nil; details = .unavailable
             case .respondWrite:
                 guard let preview = request.source.writePreview else { return nil }
                 tool = "Write"; project = preview.project
@@ -67,7 +82,6 @@ public enum IslandPermissionQualification {
     }
 
     public static let plan = IslandPlan(IslandPlanFixture.markdown)
-    public static func acceptsPlanFeedback(_ text: String) -> Bool { IslandPlanFixture.acceptsFeedback(text) }
     public enum PlanApprovalMode: Sendable { case auto, manual }
 
     public static let questionDraft: IslandQuestionDraft? = {

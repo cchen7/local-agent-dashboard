@@ -19,6 +19,7 @@ package struct RespondInvocationStore: Sendable {
         package let session: UUID
         package let readerOwner: UUID?
         fileprivate let scope: RespondTool?
+        package let planDirectory: RespondPlanDirectory?
         fileprivate let issued: UInt64
         package let expires: UInt64
 
@@ -27,7 +28,9 @@ package struct RespondInvocationStore: Sendable {
         fileprivate var tool: RespondTool { scope ?? .write }
 
         fileprivate var valid: Bool {
-            ((v == 1 && scope == nil) || (v == 2 && scope == .question)) && cliVersion == RespondClientIdentity.claudeVersion && launcher.valid
+            ((v == 1 && scope == nil && planDirectory == nil)
+                || (v == 2 && scope == .question && planDirectory == nil)
+                || (v == 3 && scope == .plan && planDirectory != nil)) && cliVersion == RespondClientIdentity.claudeVersion && launcher.valid
                 && issued > 0 && issued < expires
                 && expires - issued <= UInt64(RespondInvocationStore.maximumLifetime)*RespondInvocationStore.second
         }
@@ -59,8 +62,9 @@ package struct RespondInvocationStore: Sendable {
     /// Called by explicit preparation, while its parent is still the shell
     /// that will exec the requested image. This does not start any process.
     package func prepare(executable: URL, session: UUID, lifetimeSeconds: Int, readerOwner: UUID? = nil,
-                         tool: RespondTool = .write) throws -> Permit {
-        guard (1...Self.maximumLifetime).contains(lifetimeSeconds),
+                         tool: RespondTool = .write, planDirectory: RespondPlanDirectory? = nil) throws -> Permit {
+        guard (tool == .plan) == (planDirectory != nil),
+              (1...Self.maximumLifetime).contains(lifetimeSeconds),
               let launcher = BridgeProcessIdentity.running(getppid()),
               !RespondClientIdentity.matchesRunningProcess(launcher),
               RespondClientIdentity.matchesExecutable(executable),
@@ -69,9 +73,10 @@ package struct RespondInvocationStore: Sendable {
         let issued = Self.now()
         let (expires, overflow) = issued.addingReportingOverflow(UInt64(lifetimeSeconds)*Self.second)
         guard issued > 0, !overflow else { throw BridgeFailure.badConfiguration }
-        let permit = Permit(v:tool == .write ? 1 : 2,id:UUID(),cliVersion:RespondClientIdentity.claudeVersion,
+        let version = switch tool { case .write: 1; case .question: 2; case .plan: 3 }
+        let permit = Permit(v:version,id:UUID(),cliVersion:RespondClientIdentity.claudeVersion,
                             launcher:launcher,session:session,readerOwner:readerOwner,scope:tool == .write ? nil : tool,
-                            issued:issued,expires:expires)
+                            planDirectory:planDirectory,issued:issued,expires:expires)
         try checkDirectory()
         try directory.put(BridgeJSON.encode(permit),name:permit.fileName,
                           retention:readerOwner == nil ? nil : .init(.invocations,launcher:launcher))
@@ -130,6 +135,19 @@ package struct RespondInvocationStore: Sendable {
               permit.active(at:Self.now()), permit.launcher.pid == getppid(),
               BridgeProcessIdentity.running(permit.launcher.pid) == permit.launcher else { return nil }
         return .init(permit:permit,directoryIdentity:directoryIdentity,fileIdentity:file.identity,originalBytes:file.data)
+    }
+
+    /// Fast recheck for a grant already authenticated in this callback.
+    /// This does not substitute for validating the caller's code signature.
+    package func isUnchanged(_ grant: Grant) throws -> Bool {
+        try checkDirectory()
+        let permit = grant.permit
+        guard try directory.identity() == grant.directoryIdentity,
+              let file = try directory.read(permit.fileName,limit:Self.limit),
+              file.identity == grant.fileIdentity, file.data == grant.originalBytes,
+              permit.active(at:Self.now()), permit.launcher.pid == getppid(),
+              BridgeProcessIdentity.running(permit.launcher.pid) == permit.launcher else { return false }
+        return true
     }
 
     /// Validate again before publishing a later decision, against the same

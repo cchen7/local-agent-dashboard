@@ -127,8 +127,10 @@ struct IslandSettingsPane: View {
                 .font(.caption).foregroundStyle(.secondary)
             Button("Copy Write launch command") { bridge.copyRespondLaunchCommand() }
                 .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyLaunch")
-            Button("Copy question launch command") { bridge.copyRespondLaunchCommand(question:true) }
+            Button("Copy question launch command") { bridge.copyRespondLaunchCommand(.question) }
                 .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyQuestion")
+            Button("Copy plan launch command") { bridge.copyRespondLaunchCommand(.plan) }
+                .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyPlan")
         } else {
             Text("Approvals stay in the terminal.").font(.caption).foregroundStyle(.secondary)
         }
@@ -276,14 +278,10 @@ struct IslandSurface: View {
                                           available:available,presentation:question,queue:approvalQueue,showsWaiting:showsWaiting)
                         .id(question?.epoch)
                 } else if open, let planPreview {
-                    let planRequest = qualificationPresentation.flatMap { $0.request.isPlanFixture ? $0 : nil }
+                    let planRequest = qualificationPresentation.flatMap { $0.request.isPlan ? $0 : nil }
                     let available = geometry.size.height-top
                     let waiting = approvalQueue?.waitingCount ?? 0
-                    #if AGENTDASH_SYNTHETIC_ONLY
                     let editingFeedback = planRequest.map { controller.isEditingPlanFeedback($0) } ?? false
-                    #else
-                    let editingFeedback = false
-                    #endif
                     let showsWaiting = !editingFeedback && IslandPlanPreview.fitsWaiting(height:available,count:waiting)
                     ears(foldedQueue:waiting > 0 && !showsWaiting ? waiting : nil).foregroundStyle(.white).frame(height:top)
                     IslandPlanPreview(plan:planPreview,available:available,controller:controller,
@@ -669,9 +667,7 @@ struct IslandPlanPreview: View {
     let queue: IslandApprovalQueue?
     let showsWaiting: Bool
 
-    #if AGENTDASH_SYNTHETIC_ONLY
     @State private var feedback = ""
-    #endif
 
     static func fitsPlan(height: CGFloat, hasActions: Bool) -> Bool {
         height-IslandMonitorLayout.filters-IslandMonitorLayout.footer*(hasActions ? 2 : 1) >= 120
@@ -685,20 +681,28 @@ struct IslandPlanPreview: View {
         !plan.blocks.isEmpty && Self.fitsPlan(height:available,hasActions:presentation != nil)
     }
 
+    private var fullText: String? {
+        guard let presentation, controller.fullPlanReview == presentation else { return nil }
+        return presentation.request.protectedPlanSource
+    }
+
     var body: some View {
         VStack(spacing:0) {
             HStack {
-                Text(presentation == nil ? LocalizedStringKey("Plan preview") : "Test plan")
+                Text(presentation?.request.isRespondPlan == true ? LocalizedStringKey("Claude plan")
+                     : presentation == nil ? "Plan preview" : "Test plan")
                     .accessibilityIdentifier("island.plan.heading")
                 Spacer(minLength:6)
                 if let queue { IslandQueuePosition(total:queue.waitingCount+1) }
+                if let presentation, fullText != nil {
+                    Button("Formatted view") { controller.showFormattedPlanReview(presentation) }
+                        .buttonStyle(.borderless).accessibilityIdentifier("island.plan.formatted")
+                }
             }.font(.caption.weight(.semibold)).padding(.horizontal,14)
                 .frame(height:IslandMonitorLayout.filters)
             planContent
             if let presentation {
-                #if AGENTDASH_SYNTHETIC_ONLY
                 planActions(presentation)
-                #endif
             } else {
                 HStack {
                     if !showsPlan {
@@ -713,31 +717,41 @@ struct IslandPlanPreview: View {
     }
 
     @ViewBuilder private var planContent: some View {
-        #if AGENTDASH_SYNTHETIC_ONLY
         if let presentation, controller.isEditingPlanFeedback(presentation) {
             VStack(alignment:.leading,spacing:8) {
                 IslandResponseTextField(text:$feedback,submit:nil,label:String(localized:"Plan feedback"),
                                         identifier:"island.plan.feedback.field").frame(height:24)
-                if !feedback.isEmpty && !IslandPermissionQualification.acceptsPlanFeedback(feedback) {
-                    Text("Only the fixed test feedback can be sent.").font(.caption).foregroundStyle(.secondary)
+                if !feedback.isEmpty && !presentation.request.acceptsFeedback(feedback) {
+                    Text(presentation.request.isRespondPlan
+                         ? LocalizedStringKey("Use plain text up to 1 KB, or answer in terminal.")
+                         : "Only the fixed test feedback can be sent.").font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
         } else {
             previewBody
         }
-        #else
-        previewBody
-        #endif
     }
 
     @ViewBuilder private var previewBody: some View {
         if showsPlan {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:9) {
-                    ForEach(plan.blocks.indices,id:\.self) { i in block(plan.blocks[i]) }
+                    if let fullText {
+                        Text(verbatim:fullText).font(.caption.monospaced())
+                            .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                            .accessibilityIdentifier("island.plan.fullText")
+                    } else {
+                        ForEach(plan.blocks.indices,id:\.self) { i in block(plan.blocks[i]) }
+                    }
+                    if presentation?.request.isRespondPlan == true {
+                        Text("Use the terminal for other approval choices.").font(.caption).foregroundStyle(.secondary)
+                        if controller.planInputUnavailable {
+                            Button("Open Dashboard") { controller.dashboard() }.font(.caption)
+                        }
+                    }
                     if let queue, showsWaiting { IslandQueueWaitingRows(queue:queue) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,14)
-            }.accessibilityIdentifier("island.plan.body")
+            }.accessibilityIdentifier("island.plan.body").id(fullText != nil)
         } else {
             Text(plan.isOversized ? "Plan is too large to preview." : "Plan preview unavailable here.")
                 .font(.caption).lineLimit(1).foregroundStyle(.secondary)
@@ -746,7 +760,6 @@ struct IslandPlanPreview: View {
         }
     }
 
-    #if AGENTDASH_SYNTHETIC_ONLY
     private func planActions(_ presented: IslandQualificationPresentation) -> some View {
         let waiting = controller.model.islandIntegration.qualificationInFlight == presented.request.id
         return VStack(spacing:0) {
@@ -756,7 +769,7 @@ struct IslandPlanPreview: View {
                     Button("Cancel") { controller.cancelPlanFeedback(presented) }
                         .accessibilityIdentifier("island.plan.feedback.cancel")
                     Button("Send feedback") { controller.sendPlanFeedback(presented,text:feedback) }
-                        .disabled(!showsPlan || !IslandPermissionQualification.acceptsPlanFeedback(feedback))
+                        .disabled(!showsPlan || !presented.request.acceptsFeedback(feedback))
                         .accessibilityIdentifier("island.plan.feedback.send")
                 }.frame(height:IslandMonitorLayout.footer)
             } else {
@@ -780,17 +793,22 @@ struct IslandPlanPreview: View {
     }
 
     @ViewBuilder private func planChoices(_ presented: IslandQualificationPresentation) -> some View {
-        Button("Approve and use Auto mode") { controller.approvePlan(presented,mode:.auto) }
-            .accessibilityIdentifier("island.plan.approve.auto")
-        Button("Approve and review edits") { controller.approvePlan(presented,mode:.manual) }
-            .accessibilityIdentifier("island.plan.approve.manual")
+        if presented.request.isPlanFixture {
+            Button("Approve and use Auto mode") { controller.approvePlan(presented,mode:.auto) }
+                .accessibilityIdentifier("island.plan.approve.auto")
+        }
+        if presented.request.isRespondPlan && fullText == nil {
+            Button("Review full plan to approve") { controller.showFullPlanReview(presented) }
+                .accessibilityIdentifier("island.plan.source")
+        } else {
+            Button("Approve and review edits") { controller.approvePlan(presented,mode:.manual) }
+                .accessibilityIdentifier("island.plan.approve.manual")
+        }
         Button("Tell Claude what to change") {
             feedback = ""
             controller.beginPlanFeedback(presented)
         }.accessibilityIdentifier("island.plan.feedback.open")
     }
-    #endif
-
     @ViewBuilder private func block(_ block: IslandPlan.Block) -> some View {
         switch block {
         case .heading(let level, let text):
