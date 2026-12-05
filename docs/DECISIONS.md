@@ -1592,3 +1592,11 @@ the first opportunity. At capacity, keep the live entries and skip untracked
 sounds until the skipped requests expire. This avoids replaying an untracked
 request when space becomes available. Queue order and decision handling are
 unchanged.
+
+## DEV-150 — Bind approval sound suppression to the requesting terminal (ISL-63)
+
+Foreground mute also applies to an approval when the current active start
+identifies the same live CLI generation and its terminal is the exact
+frontmost process. Missing or stale evidence keeps the sound enabled.
+The decision uses the existing Connected records and foreground snapshot;
+it does not activate a window, answer the request, or defer a muted sound.

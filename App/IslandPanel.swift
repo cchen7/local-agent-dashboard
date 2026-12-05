@@ -366,7 +366,8 @@ struct IslandWriteDenialEditor: Equatable {
         if arrival, let approval {
             let shouldSound = approvalSounds.recordPresentation(approval.id,expires:approval.expires)
             guard let screen = screens.first else { render(); return }
-            if shouldSound, p.sound, p.volume > 0 {
+            if shouldSound, p.sound, p.volume > 0,
+               p.suppressFrontmostSound == false || !isRequestTerminalFrontmost(approval) {
                 let tone: IslandSoundEvent = approval.isQuestion ? .question : approval.isPlan ? .planReady : .approval
                 tones.play(tone,prefs:p,imported:model.islandSounds.pack?.audio(for:tone))
             }
@@ -400,6 +401,16 @@ struct IslandWriteDenialEditor: Equatable {
             }, unavailable: { [weak self] in self?.usage = nil })
         }
     }
+    private func isRequestTerminalFrontmost(_ request: IslandPermissionQualification.Request) -> Bool {
+        let bridge = model.islandIntegration
+        // A reused session ID cannot identify the terminal that issued an approval.
+        guard bridge.state == .connected, bridge.enabledAgents.contains(request.session.agent),
+              let source = request.sourceProcess, IslandJumpService.isSameProcess(source),
+              let terminal = bridge.connections.waitingTerminal(for:request.session,source:source,
+                                                                issued:request.issued,now:.now) else { return false }
+        return IslandJumpService.isFrontmost(terminal)
+    }
+
     private func play(_ event: IslandSoundEvent, for id: SessionKey) {
         let bridge = model.islandIntegration
         if model.islandPreferences.suppressFrontmostSound != false, bridge.enabledAgents.contains(id.agent),
