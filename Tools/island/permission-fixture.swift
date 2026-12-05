@@ -145,6 +145,7 @@ import Foundation
         else { return }
         let plan: PinnedPlan?
         switch kind {
+        case .respondWrite: return
         case .writeFixture:
             plan = nil
             guard object["tool_name"] as? String == "Write",

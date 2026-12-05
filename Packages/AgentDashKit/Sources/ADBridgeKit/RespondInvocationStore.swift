@@ -17,6 +17,7 @@ package struct RespondInvocationStore: Sendable {
         fileprivate let cliVersion: String
         package let launcher: BridgeProcessIdentity
         package let session: UUID
+        package let readerOwner: UUID?
         fileprivate let issued: UInt64
         package let expires: UInt64
 
@@ -52,9 +53,10 @@ package struct RespondInvocationStore: Sendable {
 
     /// Called by explicit preparation, while its parent is still the shell
     /// that will exec the requested image. This does not start any process.
-    package func prepare(executable: URL, session: UUID, lifetimeSeconds: Int) throws -> Permit {
+    package func prepare(executable: URL, session: UUID, lifetimeSeconds: Int, readerOwner: UUID? = nil) throws -> Permit {
         guard (1...Self.maximumLifetime).contains(lifetimeSeconds),
               let launcher = BridgeProcessIdentity.running(getppid()),
+              !RespondClientIdentity.matchesRunningProcess(launcher),
               RespondClientIdentity.matchesExecutable(executable),
               launcher.pid == getppid(), BridgeProcessIdentity.running(launcher.pid) == launcher
         else { throw BridgeFailure.unowned }
@@ -62,10 +64,22 @@ package struct RespondInvocationStore: Sendable {
         let (expires, overflow) = issued.addingReportingOverflow(UInt64(lifetimeSeconds)*Self.second)
         guard issued > 0, !overflow else { throw BridgeFailure.badConfiguration }
         let permit = Permit(v:1,id:UUID(),cliVersion:RespondClientIdentity.claudeVersion,
-                            launcher:launcher,session:session,issued:issued,expires:expires)
+                            launcher:launcher,session:session,readerOwner:readerOwner,issued:issued,expires:expires)
         try checkDirectory()
         try directory.put(BridgeJSON.encode(permit),name:permit.fileName)
         return permit
+    }
+
+    package func writeSettings(for permit: Permit, using hook: URL) throws {
+        guard hook.isFileURL, permit.readerOwner != nil, permit.active(at:Self.now()) else { throw BridgeFailure.unowned }
+        try checkDirectory()
+        let command = "exec " + [hook.path,"--respond-write",path,permit.id.uuidString]
+            .map(RespondWriteLaunch.quote).joined(separator:" ")
+        let config = ["hooks":["PermissionRequest":[["matcher":"Write","hooks":[
+            ["type":"command","command":command,"timeout":RespondWriteLaunch.hookSeconds]
+        ]]]]] as [String:Any]
+        try directory.put(JSONSerialization.data(withJSONObject:config,options:.sortedKeys),
+                          name:RespondWriteLaunch.settingsName(permit.session))
     }
 
     private func fileName(_ id: UUID) -> String { id.uuidString + ".json" }

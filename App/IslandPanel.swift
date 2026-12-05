@@ -153,11 +153,11 @@ struct IslandQualificationPresentation: Equatable {
     private let keys = IslandHotKeys()
     private let tones = IslandTones()
     private let outsideClicks = IslandOutsideClicks()
-    #if AGENTDASH_SYNTHETIC_ONLY
-    @ObservationIgnored private var reportedInitialSnapshot = false
     @ObservationIgnored private var lastPresentedQualification: UUID?
     @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
     @ObservationIgnored private var approvalSource: IslandPermissionQualification.Request?
+    #if AGENTDASH_SYNTHETIC_ONLY
+    @ObservationIgnored private var reportedInitialSnapshot = false
     private(set) var questionDraft = IslandPanelController.qaQuestion
     private enum ResponseEditor: Equatable {
         case question(UInt32)
@@ -326,19 +326,20 @@ struct IslandQualificationPresentation: Equatable {
                                exclusions:model.sessionExclusions,home:model.projectPathHome)
         if !p.enabled { expanded = nil; keyboardOrigin = nil; hoverTask?.cancel(); expiry?.cancel() }
         keys.toggle(1, key: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), enable: p.enabled && p.shortcut)
-        #if AGENTDASH_SYNTHETIC_ONLY
         // A collapsed request remains pending. Subsequent refreshes of its
         // same UUID do not reopen it or play its arrival sound again.
         let approval = next == nil ? nil : integration.qualificationApprovals.first
         if approvalSource != approval {
+            approvalSource = approval
+            #if AGENTDASH_SYNTHETIC_ONLY
             if let responseEditor { finishResponseText(on:responseEditor.screen) }
             questionKeyboardWindow = nil
-            approvalSource = approval
             if let approval {
                 questionDraft = approval.isQuestionFixture ? IslandPermissionQualification.questionDraft : nil
             } else {
                 questionDraft = Self.qaQuestion
             }
+            #endif
         }
         let arrival = approval?.id != lastPresentedQualification
         lastPresentedQualification = approval?.id
@@ -347,7 +348,6 @@ struct IslandQualificationPresentation: Equatable {
             open(Self.number(screen))
             return
         }
-        #endif
         render()
     }
 
@@ -430,13 +430,9 @@ struct IslandQualificationPresentation: Equatable {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
     }
     private var liveQualificationQueue: IslandApprovalQueue? {
-        #if AGENTDASH_SYNTHETIC_ONLY
         guard let queue = model.islandIntegration.qualificationQueue,
               queue.oldest.summary.id == approvalSource?.id else { return nil }
         return queue
-        #else
-        return nil
-        #endif
     }
 
     private func render() {
@@ -446,9 +442,7 @@ struct IslandQualificationPresentation: Equatable {
         if let receipt = jumpConfirmation, !ids.contains(receipt.screen) { clearJumpConfirmation() }
         let receiptScreen = jumpConfirmation?.screen
         if let expanded, !ids.contains(expanded) { self.expanded = nil; keyboardOrigin = nil }
-        #if AGENTDASH_SYNTHETIC_ONLY
         if qualificationPresentation?.screen != expanded { qualificationPresentation = nil }
-        #endif
         if let intent = jumpIntent, !isCurrent(intent) { cancelJump() }
         let hasActivity = monitor.mode != .idle || liveQualificationQueue != nil
         for id in Array(panels.keys) where !ids.contains(id) || (!hasActivity && expanded != id && receiptScreen != id) {
@@ -520,7 +514,7 @@ struct IslandQualificationPresentation: Equatable {
         }
         let showApproval = open && planPreview == nil && !showsQuestion
         approvalQueue = open ? liveQueue ?? (showApproval && approval == nil ? Self.qaApprovalQueue : nil) : nil
-        if showApproval && approval?.isWriteFixture == true {
+        if showApproval && (approval?.isWriteFixture == true || approval?.isRespondWrite == true) {
             approvalPreview = liveQueue?.oldest.details ?? .unavailable
         } else {
             approvalPreview = showApproval ? (approvalQueue?.oldest.details ?? Self.qaApproval) : nil
@@ -528,8 +522,8 @@ struct IslandQualificationPresentation: Equatable {
         #else
         qaLimit = nil
         planPreview = nil
-        approvalPreview = nil
-        approvalQueue = nil
+        approvalQueue = open ? liveQueue : nil
+        approvalPreview = approvalQueue?.oldest.details
         showsQuestion = false
         #endif
         let available = min(IslandFit.heightLimit(display:screen.frame,visible:screen.visibleFrame),qaLimit?.height ?? .infinity)
@@ -554,11 +548,7 @@ struct IslandQualificationPresentation: Equatable {
         let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary
         let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, mode]
-        #if AGENTDASH_SYNTHETIC_ONLY
         let qualification = bindQualification(on:id,reusingPanel:panels[id]?.collectionBehavior == behavior)
-        #else
-        let qualification: IslandQualificationPresentation? = nil
-        #endif
         let surface = IslandSurface(controller:self,screenID:id,gap:gap,top:top,
                                     compact:compact,open:open,banner:banner,confirmation:receipt,
                                     planPreview:planPreview,approvalPreview:approvalPreview,
@@ -618,8 +608,8 @@ struct IslandQualificationPresentation: Equatable {
         expanded = id; render()
     }
     func close() {
-        #if AGENTDASH_SYNTHETIC_ONLY
         qualificationPresentation = nil
+        #if AGENTDASH_SYNTHETIC_ONLY
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
         questionKeyboardWindow = nil
         #endif
@@ -633,7 +623,6 @@ struct IslandQualificationPresentation: Equatable {
     func settings() { close(); model.openIslandSettings?() }
     func toggleSound() { model.updateIsland { $0.sound.toggle() } }
 
-    #if AGENTDASH_SYNTHETIC_ONLY
     private func bindQualification(on screen: UInt32, reusingPanel: Bool) -> IslandQualificationPresentation? {
         guard expanded == screen else { return nil }
         guard let request = model.islandIntegration.qualificationApprovals.first else {
@@ -659,9 +648,16 @@ struct IslandQualificationPresentation: Equatable {
 
     func answerQualification(_ presented: IslandQualificationPresentation, _ choice: IslandPermissionQualification.Choice) {
         guard isCurrentQualification(presented) else { return }
+        if presented.request.isRespondWrite, case .allowOnce = choice {
+            guard presented.request.canAllowOnce, let queue = liveQualificationQueue,
+                  let panel = panels[presented.screen], let screen = panel.screen,
+                  IslandSurface.canReviewWrite(height:panel.frame.height-max(24,screen.safeAreaInsets.top),queue:queue)
+            else { return }
+        }
         model.islandIntegration.answerQualification(presented.request,choice)
     }
 
+    #if AGENTDASH_SYNTHETIC_ONLY
     func isCurrentQuestionView(_ presented: IslandQualificationPresentation?) -> Bool {
         guard let presented else { return approvalSource == nil }
         return presented.request.isQuestionFixture && approvalSource == presented.request && isCurrentQualification(presented)
