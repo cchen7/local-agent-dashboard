@@ -202,6 +202,39 @@ outliers, which were not instrumented. The initial result remains a
 failure of the observed 50 ms bound. This evidence does not measure live
 client wait time, App display latency or any blocking Respond hook.
 
+## Storage failure and recovery with the packaged bridge
+
+The ordinary arm64 Developer ID package built from reviewed main
+`23a76fcabe8993ab16bf3b575210569937433ff9` repeated the local
+576-call run and seven pairs through its installed link. A separate
+test placed the synthetic home on a disposable 24 MiB HFS+ image.
+Only that image was filled; an independent write probe confirmed
+`ENOSPC` on the same filesystem.
+
+| Condition | Observed behavior |
+|---|---|
+| Full volume | The valid non-blocking callback exited 0 with no output. Neither the committed queue nor the recovery journal changed. |
+| Blocks available again | After verifying free blocks and an actual write in the original event directory, the same prompt produced one queue record and its recovery copy. |
+| Missing spool | Temporarily moving the fixture spool caused a silent exit 0. The spool was not recreated and its retained records were unchanged. |
+| Spool restored | The same end callback published its private record. The packaged installer then restored the fixture configuration and removed its owned link. |
+
+One earlier immediate recovery attempt produced no record; readback
+showed that neither half of the event had been committed. Additional
+controls observed that free blocks were not always available immediately
+after unlinking the filler. The verified recovery run waited for free
+blocks and proved a write before invoking the bridge. This is actual
+failure/recovery behavior, not an unconditional recovery or timing claim.
+Some storage-fault samples exceeded 50 ms including their per-call
+sandbox launcher. No real client, ordinary profile, or blocking hook was
+used. The disposable images were verified detached.
+
+Separately, Apple accepted notarization of the App-only ZIP for that
+revision. The re-archived App with the stapled ticket passed
+`check-release-package --island-helpers --assess`; the signed helper
+executables were unchanged from the local tests. No release was published.
+The host distribution result does not verify launch or reopen in a
+clean account.
+
 ## Reproduce
 
 `swift test --package-path Packages/AgentDashKit --filter ADBridgeKitTests`
