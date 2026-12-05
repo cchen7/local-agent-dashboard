@@ -53,12 +53,14 @@ package struct RespondPlanPreview: Codable, Equatable, Sendable {
     init?(protecting original: String) {
         guard original.utf8.count <= Self.sourceLimit else { return nil }
         let normalized = original.replacingOccurrences(of:"\r\n",with:"\n")
+        guard Self.inspectJSON(in:normalized,requiresProtection:false) else { return nil }
         let protected = SecretMasker.approvalText(normalized)
         markdown = protected
         guard valid, Self.acceptableMarkdown(normalized), Self.acceptableMarkdown(protected),
               let native = Self.visible(normalized), !native.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               let maskedView = Self.visible(protected), !maskedView.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
-              Self.hasOnlyProtectedJSON(in:protected), Self.hasOnlyProtectedJSON(in:maskedView)
+              Self.inspectJSON(in:protected,requiresProtection:true),
+              Self.inspectJSON(in:maskedView,requiresProtection:true)
         else { return nil }
         let expected = SecretMasker.approvalText(native)
         // Do not publish raw Markdown when formatting reveals a credential
@@ -84,42 +86,68 @@ package struct RespondPlanPreview: Codable, Equatable, Sendable {
     /// embedded JSON, including fenced blocks, instead. If a valid embedded
     /// object still needs masking, keep the plan in Claude rather than
     /// distorting its code or publishing a credential. Bound nested work.
-    private static func hasOnlyProtectedJSON(in text: String) -> Bool {
+    private static func inspectJSON(in text: String, requiresProtection: Bool) -> Bool {
+        struct Context {
+            let close: UInt8
+            var keys: Set<String> = []
+        }
         let bytes = Array(text.utf8)
         var remaining = bytes.count * 8
-        // Start at each plausible object, so surrounding Markdown or
-        // malformed braces cannot conceal a nested valid object. A total
-        // scan budget also covers pathological overlapping fragments.
+        func skipWhitespace(_ offset: inout Int) -> Bool {
+            while offset < bytes.count, [9,10,13,32].contains(bytes[offset]) {
+                guard remaining > 0 else { return false }
+                remaining -= 1; offset += 1
+            }
+            return true
+        }
+        // Visit plausible object starts independently. Surrounding Markdown
+        // or malformed braces cannot conceal a nested valid object.
         for start in bytes.indices where bytes[start] == 123 {
             var next = start + 1
-            while next < bytes.count, [9,10,13,32].contains(bytes[next]) {
-                guard remaining > 0 else { return false }
-                remaining -= 1; next += 1
-            }
-            guard next < bytes.count, bytes[next] == 34 else { continue }
-            var stack: [UInt8] = [125], quoted = false, escaped = false
+            guard skipWhitespace(&next) else { return false }
+            guard next < bytes.count else { continue }
+            if bytes[next] == 92, next+1 < bytes.count, bytes[next+1] == 34 { return false }
+            guard bytes[next] == 34 else { continue }
+
+            var stack = [Context(close:125)], quote: Int?, escaped = false, complete = false
             for index in next..<bytes.count {
                 guard remaining > 0 else { return false }
                 remaining -= 1
                 let byte = bytes[index]
-                if quoted {
+                if let beginning = quote {
                     if escaped { escaped = false }
                     else if byte == 92 { escaped = true }
-                    else if byte == 34 { quoted = false }
+                    else if byte == 34 {
+                        quote = nil
+                        var after = index + 1
+                        guard skipWhitespace(&after) else { return false }
+                        if stack.last?.close == 125, after < bytes.count, bytes[after] == 58 {
+                            let literal = Data(bytes[beginning...index])
+                            guard let key = (try? JSONSerialization.jsonObject(with:literal,options:.fragmentsAllowed)) as? String,
+                                  stack[stack.count-1].keys.insert(key).inserted else { return false }
+                        }
+                    }
                 } else if byte == 34 {
-                    quoted = true
+                    quote = index
                 } else if byte == 123 || byte == 91 {
                     guard stack.count < 32 else { return false }
-                    stack.append(byte == 123 ? 125 : 93)
+                    stack.append(Context(close:byte == 123 ? 125 : 93))
                 } else if byte == 125 || byte == 93 {
-                    guard stack.popLast() == byte else { break }
+                    guard stack.popLast()?.close == byte else { return false }
                     if stack.isEmpty {
-                        let fragment = String(decoding:bytes[start...index],as:UTF8.self)
-                        guard fragment.utf8.elementsEqual(SecretMasker.approvalText(fragment).utf8) else { return false }
+                        let fragment = Data(bytes[start...index])
+                        guard (try? JSONSerialization.jsonObject(with:fragment)) is [String:Any] else { return false }
+                        if requiresProtection {
+                            let string = String(decoding:fragment,as:UTF8.self)
+                            guard string.utf8.elementsEqual(SecretMasker.approvalText(string).utf8) else { return false }
+                        }
+                        complete = true
                         break
                     }
                 }
             }
+            // Incomplete JSON cannot prove that the rendered text is safe.
+            guard complete else { return false }
         }
         return true
     }

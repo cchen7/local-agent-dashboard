@@ -123,6 +123,10 @@ func respondPlanPreviewAdmitsCompleteReadableMarkdown() throws {
     #expect(RespondPlanPreview(protecting:"See [sample](https://example.test/hidden)") == nil)
     let embedded = "# Review\n\n```json\n{\"password\":\"synthetic-not-for-spool\"}\n```"
     #expect(RespondPlanPreview(protecting:embedded) == nil)
+    #expect(RespondPlanPreview(protecting:#"Fenced payload: {"password":"synthetic-not-for-spool""#) == nil)
+    #expect(RespondPlanPreview(protecting:#"Fenced payload: {"password":"synthetic-not-for-spool",}"#) == nil)
+    #expect(RespondPlanPreview(protecting:#"Fenced payload: {"password":"synthetic-not-for-spool","password":null}"#) == nil)
+    #expect(RespondPlanPreview(protecting:#"Fenced payload: {\"password\":\"synthetic-not-for-spool\"}"#) == nil)
     #expect(RespondPlanPreview(protecting:"Unfinished prose [\" leading characters before the JSON\n"+embedded) == nil)
     #expect(RespondPlanPreview(protecting:"# Review\n\n```json\n{\"status\":\"ready\"}\n```") != nil)
     #expect(RespondPlanPreview(protecting:"Review\n<!-- hidden\nprivate -->") == nil)
