@@ -16,7 +16,10 @@ import Foundation
                   args.count >= 2, args[1].hasPrefix("/") else { throw BridgeFailure.unowned }
             let home = URL(fileURLWithPath:args[1],isDirectory:true)
             let fixture = home.deletingLastPathComponent()
-            guard home.lastPathComponent == "home", fixture.lastPathComponent.hasPrefix("mailbox-"),
+            let prefix = "AgentDashboard-IslandQA-"
+            let appFixture = fixture.deletingLastPathComponent().path == "/private/tmp" && fixture.lastPathComponent.hasPrefix(prefix)
+                && UUID(uuidString:String(fixture.lastPathComponent.dropFirst(prefix.count))) != nil
+            guard home.lastPathComponent == "home", fixture.lastPathComponent.hasPrefix("mailbox-") || appFixture,
                   fixture.resolvingSymlinksInPath().path == fixture.path
             else { throw BridgeFailure.unowned }
             let dir = try BridgeDirectory.anchor(fixture,privateMode:true)

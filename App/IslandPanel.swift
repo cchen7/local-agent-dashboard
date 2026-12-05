@@ -149,6 +149,7 @@ struct IslandPreferences: Codable, Equatable {
     private let outsideClicks = IslandOutsideClicks()
     #if AGENTDASH_SYNTHETIC_ONLY
     @ObservationIgnored private var reportedInitialSnapshot = false
+    @ObservationIgnored private var lastPresentedQualification: UUID?
     private(set) var questionDraft = IslandPanelController.qaQuestion
     private(set) var questionEditor: UInt32?
     @ObservationIgnored private weak var questionPriorWindow: NSWindow?
@@ -307,6 +308,18 @@ struct IslandPreferences: Codable, Equatable {
                                exclusions:model.sessionExclusions,home:model.projectPathHome)
         if !p.enabled { expanded = nil; keyboardOrigin = nil; hoverTask?.cancel(); expiry?.cancel() }
         keys.toggle(1, key: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), enable: p.enabled && p.shortcut)
+        #if AGENTDASH_SYNTHETIC_ONLY
+        // A collapsed request remains pending. Subsequent refreshes of its
+        // same UUID do not reopen it or play its arrival sound again.
+        let approval = next == nil ? nil : integration.qualificationApprovals.first
+        let arrival = approval?.id != lastPresentedQualification
+        lastPresentedQualification = approval?.id
+        if arrival, approval != nil, let screen = screens.first {
+            if p.sound, p.volume > 0 { tones.play(.approval,prefs:p,imported:model.islandSounds.pack?.audio(for:.approval)) }
+            open(Self.number(screen))
+            return
+        }
+        #endif
         render()
     }
 
@@ -459,7 +472,13 @@ struct IslandPreferences: Codable, Equatable {
         planPreview = open && !showsQuestion ? Self.qaPlan : nil
         let showApproval = open && planPreview == nil && !showsQuestion
         approvalQueue = showApproval ? Self.qaApprovalQueue : nil
-        approvalPreview = showApproval ? (approvalQueue?.oldest.details ?? Self.qaApproval) : nil
+        if showApproval && !model.islandIntegration.qualificationApprovals.isEmpty {
+            // This qualification protocol accepts exactly the fixture Write.
+            // Do not infer this description for a live or arbitrary tool.
+            approvalPreview = .command("Write synthetic-exp-marker.txt",directory:"Disposable test workspace")
+        } else {
+            approvalPreview = showApproval ? (approvalQueue?.oldest.details ?? Self.qaApproval) : nil
+        }
         #else
         qaLimit = nil
         planPreview = nil

@@ -266,9 +266,20 @@ struct IslandSurface: View {
                 } else if open, let approvalPreview {
                     let available = geometry.size.height-top
                     let layout = IslandApprovalPreview.Layout(details:approvalPreview,available:available,queue:approvalQueue)
+                    #if AGENTDASH_SYNTHETIC_ONLY
+                    let bridge = controller.model.islandIntegration
+                    let qualification = bridge.qualificationApprovals.first.map { request in
+                        ApprovalQualification(request:request,total:bridge.qualificationApprovals.count,
+                                              waitingForWrite:bridge.qualificationInFlight == request.id,
+                                              answer:{ bridge.answerQualification(request,$0) })
+                    }
+                    #else
+                    let qualification: ApprovalQualification? = nil
+                    #endif
                     ears(foldedQueue:layout.foldedCount).foregroundStyle(.white).frame(height:top)
-                    IslandApprovalPreview(details:approvalPreview,queue:approvalQueue,layout:layout,
+                    IslandApprovalPreview(details:approvalPreview,queue:approvalQueue,layout:layout,qualification:qualification,
                                           close:controller.close,openDashboard:{ controller.dashboard() })
+                        .id(qualification?.request.id)
                 } else if open {
                     let belowEars = geometry.size.height-top
                     let narrow = geometry.size.width<560
@@ -644,10 +655,18 @@ private struct IslandPlanPreview: View {
     }
 }
 
+private struct ApprovalQualification {
+    let request: IslandPermissionQualification.Request
+    let total: Int
+    let waitingForWrite: Bool
+    let answer: (IslandPermissionQualification.Choice) -> Void
+}
+
 private struct IslandApprovalPreview: View {
     let details: IslandApprovalDetails
     let queue: IslandApprovalQueue?
     let layout: Layout
+    let qualification: ApprovalQualification?
     let close, openDashboard: () -> Void
     private static let rowHeight: CGFloat = 20
     private static let queueRowHeight: CGFloat = 24
@@ -686,13 +705,22 @@ private struct IslandApprovalPreview: View {
         VStack(spacing:0) {
             VStack(alignment:.leading,spacing:4) {
                 HStack {
-                    Text("Approval details preview").lineLimit(1)
+                    Text(qualification == nil ? "Approval details preview" : "Fixture permission request").lineLimit(1)
                         .accessibilityIdentifier("island.approval.heading")
                     Spacer(minLength:6)
                     if let queue {
                         Text("1 of \(queue.waitingCount+1)").monospacedDigit().foregroundStyle(.secondary)
                             .lineLimit(1).fixedSize(horizontal:true,vertical:false)
                             .accessibilityIdentifier("island.approval.queue.count")
+                    }
+                    if let qualification {
+                        Text("1 of \(qualification.total)").monospacedDigit().foregroundStyle(.secondary)
+                            .lineLimit(1).fixedSize(horizontal:true,vertical:false)
+                            .accessibilityIdentifier("island.approval.queue.count")
+                        TimelineView(.periodic(from:.now,by:1)) { context in
+                            Text("\(max(0,Int(ceil(qualification.request.expires.timeIntervalSince(context.date))))) s")
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }.accessibilityIdentifier("island.approval.countdown")
                     }
                 }.font(.caption.weight(.semibold))
                 if let queue {
@@ -720,14 +748,32 @@ private struct IslandApprovalPreview: View {
             } else {
                 summary.frame(maxHeight:.infinity).padding(.horizontal,14)
             }
-            HStack {
-                if hasMore || !layout.showsBody || queue.map({ $0.waitingCount > $0.waiting.count }) == true {
-                    Button("Open Dashboard",action:openDashboard)
-                        .accessibilityIdentifier("island.approval.dashboard")
+            if let qualification {
+                TimelineView(.periodic(from:.now,by:1)) { context in
+                    HStack(spacing:8) {
+                        Button("Collapse",action:close).accessibilityIdentifier("island.approval.close")
+                        Spacer(minLength:4)
+                        Group {
+                            Button("Deny") { qualification.answer(.deny) }
+                                .accessibilityIdentifier("island.approval.deny")
+                            Button("Answer in terminal") { qualification.answer(.release) }
+                                .accessibilityIdentifier("island.approval.release")
+                            Button("Allow once") { qualification.answer(.allowOnce) }
+                                .accessibilityIdentifier("island.approval.allow")
+                        }.disabled(qualification.waitingForWrite || qualification.request.expires <= context.date)
+                    }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14)
+                        .frame(height:IslandMonitorLayout.footer)
                 }
-                Spacer()
-                Button("Collapse",action:close).accessibilityIdentifier("island.approval.close")
-            }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
+            } else {
+                HStack {
+                    if hasMore || !layout.showsBody || queue.map({ $0.waitingCount > $0.waiting.count }) == true {
+                        Button("Open Dashboard",action:openDashboard)
+                            .accessibilityIdentifier("island.approval.dashboard")
+                    }
+                    Spacer()
+                    Button("Collapse",action:close).accessibilityIdentifier("island.approval.close")
+                }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).frame(height:IslandMonitorLayout.footer)
+            }
         }.accessibilityElement(children:.contain).accessibilityIdentifier("island.approval.preview")
     }
 

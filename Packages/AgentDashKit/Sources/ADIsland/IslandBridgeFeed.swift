@@ -7,14 +7,53 @@ public struct IslandBridgeUpdate: Sendable {
     public let status: BridgeInstallStatus
     public let lastEvent: Date?
     public let rejected, unknownVersion: Int
+    public let qualificationApprovals: [IslandPermissionQualification.Request]
+}
+
+/// Narrow API for the separately opted-in SyntheticQA App. No caller
+/// receives the Reader or can hold its lease beyond the scoped worker.
+public enum IslandPermissionQualification {
+    public struct Request: Equatable, Sendable {
+        fileprivate let source: BridgePermissionRequest
+        public var id: UUID { source.id }
+        public var issued: Date { source.issued }
+        public var expires: Date { source.expires }
+    }
+    public enum Choice: Sendable {
+        case allowOnce, deny, release
+        fileprivate var decision: BridgePermissionDecision {
+            switch self { case .allowOnce: .allowOnce; case .deny: .deny(nil); case .release: .release }
+        }
+    }
+    public struct Intent: Sendable {
+        fileprivate let request: Request
+        fileprivate let choice: Choice
+        public init(request: Request, choice: Choice) { self.request = request; self.choice = choice }
+    }
 }
 
 /// No model or window owns this loop. Subscribe before the snapshot so writes
 /// during launch cannot be missed. Closing the scope cancels its two children.
 public enum IslandBridgeFeed {
     public static func run(_ spool: IslandSpool, report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
+        try await run(spool,qualification:nil,report:report)
+    }
+
+    public static func runPermissionQualification(_ spool: IslandSpool, intents: AsyncStream<IslandPermissionQualification.Intent>,
+                                                   completed: @escaping @Sendable (UUID, Bool) async -> Void,
+                                                   report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
+        try await run(spool,qualification:.init(intents:intents,completed:completed),report:report)
+    }
+
+    private struct Qualification: Sendable {
+        let intents: AsyncStream<IslandPermissionQualification.Intent>
+        let completed: @Sendable (UUID, Bool) async -> Void
+    }
+
+    private static func run(_ spool: IslandSpool, qualification: Qualification?,
+                            report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
         try Task.checkCancellation()
-        let reader = try spool.acquireReader()
+        let reader = try qualification == nil ? spool.acquireReader() : spool.acquirePermissionReader()
         let signals = try spool.changes()
         let refresh = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
         try reader.prune()
@@ -74,8 +113,11 @@ public enum IslandBridgeFeed {
                             } catch {}
                         }
                     }
+                    let approvals = try qualification == nil ? [] : reader.pendingPermissions().map {
+                        IslandPermissionQualification.Request(source:$0)
+                    }
                     await report(.init(connections:state, status:current, lastEvent:latest.values.max(),
-                                       rejected:rejected, unknownVersion:unknown))
+                                       rejected:rejected, unknownVersion:unknown, qualificationApprovals:approvals))
                 }
                 throw BridgeFailure.changed
             }
@@ -87,6 +129,30 @@ public enum IslandBridgeFeed {
                     if ContinuousClock.now >= nextPrune {
                         try reader.prune(); nextPrune = .now.advanced(by:.seconds(3600))
                         refresh.continuation.yield(())
+                    }
+                }
+            }
+            if let qualification {
+                group.addTask {
+                    for await intent in qualification.intents {
+                        try Task.checkCancellation()
+                        let written: Bool
+                        do {
+                            try reader.answerPermission(intent.request.source,decision:intent.choice.decision)
+                            written = true
+                        } catch { written = false }
+                        await qualification.completed(intent.request.id,written)
+                        refresh.continuation.yield(())
+                    }
+                }
+                group.addTask {
+                    // This sampling task is confined to the test lane. A
+                    // request directory is not watched by the ordinary feed.
+                    var previous: [BridgePermissionRequest]?
+                    while !Task.isCancelled {
+                        let current = try reader.pendingPermissions()
+                        if previous != current { previous = current; refresh.continuation.yield(()) }
+                        try await Task.sleep(for:.milliseconds(40))
                     }
                 }
             }

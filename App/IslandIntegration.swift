@@ -31,6 +31,27 @@ import Observation
     @ObservationIgnored private var active = false
     @ObservationIgnored private var shuttingDown = false
     private let preference: String?
+    #if AGENTDASH_SYNTHETIC_ONLY
+    private(set) var qualificationApprovals: [IslandPermissionQualification.Request] = []
+    private(set) var qualificationInFlight: UUID?
+    @ObservationIgnored private var qualificationChannel: AsyncStream<IslandPermissionQualification.Intent>.Continuation?
+    private static let qualifyPermission =
+        ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_APPROVAL"] == "mailbox"
+
+    func answerQualification(_ request: IslandPermissionQualification.Request, _ choice: IslandPermissionQualification.Choice) {
+        guard active, !shuttingDown, state == .connected, qualificationApprovals.first == request,
+              request.expires > .now, qualificationInFlight == nil,
+              let qualificationChannel else { return }
+        guard case .enqueued = qualificationChannel.yield(.init(request:request,choice:choice)) else { return }
+        qualificationInFlight = request.id
+        changed?()
+    }
+
+    private func endQualification() {
+        qualificationChannel?.finish()
+        qualificationChannel = nil
+    }
+    #endif
 
     init(prefix: String?) {
         preference = prefix.map { $0 + "island.spoolGrant" }
@@ -111,20 +132,39 @@ import Observation
     /// only this process's heartbeat before the ordinary Quit path completes.
     func finishForTermination() async {
         shuttingDown = true; generation += 1
+        #if AGENTDASH_SYNTHETIC_ONLY
+        endQualification()
+        #endif
         let current = worker; current?.cancel()
         if let current { await current.value }
         clear(.observe)
     }
     private func clear(_ next: State) {
         state = next; connectedFolder = nil; connections = .init(); statuses = [:]; registrations = [:]
+        #if AGENTDASH_SYNTHETIC_ONLY
+        qualificationApprovals = []; qualificationInFlight = nil
+        #endif
         lastEvent = nil; installerReport = nil; rejected = 0; unknownVersion = 0; changed?()
     }
     private func restart() {
         generation += 1; let stamp = generation
         let old = worker; old?.cancel()
+        #if AGENTDASH_SYNTHETIC_ONLY
+        endQualification()
+        #endif
         clear(.observe)
         guard active, let grant, let host else { return }
         state = .connecting
+        #if AGENTDASH_SYNTHETIC_ONLY
+        let qualification = Self.qualifyPermission
+            ? AsyncStream<IslandPermissionQualification.Intent>.makeStream(bufferingPolicy:.bufferingOldest(1))
+            : nil
+        qualificationChannel = qualification?.continuation
+        let completed: @MainActor @Sendable (UUID, Bool) -> Void = { [weak self] id, written in
+            guard let self, self.generation == stamp, self.qualificationInFlight == id, !written else { return }
+            self.qualificationInFlight = nil; self.changed?()
+        }
+        #endif
         let receive: @MainActor @Sendable (URL, IslandBridgeUpdate) -> Void = { [weak self] url, update in
             guard let self,self.generation == stamp else { return }
             self.state = .connected; self.connectedFolder = .init(url:url,generation:stamp)
@@ -134,10 +174,23 @@ import Observation
             self.registrations = Dictionary(uniqueKeysWithValues:update.status.installations.map { agent,id in
                 (agent == .claude ? AgentKind.claudeCode : AgentKind.copilot,id)
             })
-            self.rejected = update.rejected; self.unknownVersion = update.unknownVersion; self.changed?()
+            self.rejected = update.rejected; self.unknownVersion = update.unknownVersion
+            #if AGENTDASH_SYNTHETIC_ONLY
+            self.qualificationApprovals = update.qualificationApprovals.sorted {
+                if $0.issued != $1.issued { return $0.issued < $1.issued }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+            if let id = self.qualificationInFlight, !self.qualificationApprovals.contains(where:{$0.id == id}) {
+                self.qualificationInFlight = nil
+            }
+            #endif
+            self.changed?()
         }
         let failed: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self,self.generation == stamp else { return }
+            #if AGENTDASH_SYNTHETIC_ONLY
+            self.endQualification()
+            #endif
             self.clear(.unavailable)
         }
         worker = Task.detached(priority:.utility) {
@@ -148,6 +201,13 @@ import Observation
                 guard root.startAccessingSecurityScopedResource() else { throw BridgeFailure.unsafeFile }
                 defer { root.stopAccessingSecurityScopedResource() }
                 let spool = try IslandSpool(selectedDirectory:root,hostHome:host,identity:grant.identity)
+                #if AGENTDASH_SYNTHETIC_ONLY
+                if let qualification {
+                    try await IslandBridgeFeed.runPermissionQualification(spool,intents:qualification.stream,
+                        completed:{ id, written in await completed(id,written) }) { update in await receive(root,update) }
+                    return
+                }
+                #endif
                 try await IslandBridgeFeed.run(spool) { update in await receive(root,update) }
             } catch {
                 if !Task.isCancelled { await failed() }
