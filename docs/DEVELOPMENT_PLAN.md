@@ -93,7 +93,9 @@ supports it. Each independently acceptable work item gets its own branch and PR.
 
 The [signed fixture latency report](reports/M6-RESPOND-LATENCY.md) measures
 NFR-I2 for explicit Write, question and manual plan approval on the pinned
-CLI. It does not close the production Respond gate or the queued workload.
+CLI. The [packaged queue report](reports/M6-PACKAGED-QUEUE.md) covers the
+representative 30-session, 10-request workload on the signed packaged path.
+Neither run qualifies the real-provider or distribution gates.
 The [packaged capability record](FORMATS.md#qualified-packaged-claude-decisions)
 identifies what subsequent signed runs proved for Write, questions and plans.
 Separate provider, installation and distribution evidence is still required.
