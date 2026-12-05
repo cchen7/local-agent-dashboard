@@ -115,6 +115,10 @@ struct IslandPreferences: Codable, Equatable {
     @ObservationIgnored private var sawJumpTargetNotice = false
     @ObservationIgnored private var sawJumpTargetFrontmost = false
     private var leftKeyboardOrigin: Bool { sawJumpTargetNotice || sawJumpTargetFrontmost }
+    private var handingOffKeyboard: Bool {
+        guard let keyboardOrigin, let expectedJumpForeground else { return false }
+        return keyboardOrigin != expectedJumpForeground.pid
+    }
     @ObservationIgnored private var observedConnections: [SessionKey:IslandConnectionScope] = [:]
     private(set) var keyboardOrigin: pid_t?
     @ObservationIgnored private var panels: [UInt32: OverlayPanel] = [:]
@@ -284,7 +288,7 @@ struct IslandPreferences: Codable, Equatable {
         outsideClicks.observe(expanded.flatMap { panels[$0] }) { [weak self] in self?.close() }
         // Merely hovering (or clicking the island to inspect it) must not
         // reinterpret panel shortcuts typed into the foreground terminal.
-        let keyboard = expanded != nil && keyboardOrigin != nil && !leftKeyboardOrigin &&
+        let keyboard = expanded != nil && keyboardOrigin != nil && !leftKeyboardOrigin && !handingOffKeyboard &&
                        keyboardOrigin == NSWorkspace.shared.frontmostApplication?.processIdentifier
         setPanelKeyboard(keyboard)
         syncUsage()
@@ -403,13 +407,18 @@ struct IslandPreferences: Codable, Equatable {
 
     func chooseJump(_ choice: IslandJumpChoice) {
         guard let intent = jumpIntent, jumpChoices.contains(choice), isCurrent(intent) else {
-            cancelJump()
+            dismissJumpChoices()
             return
         }
         performJump(intent,choosing:choice)
     }
 
-    func cancelJump() {
+    func dismissJumpChoices() {
+        cancelJump()
+        render()
+    }
+
+    private func cancelJump() {
         jumpTask?.cancel()
         jumpTask = nil; jumpID = nil; jumpIntent = nil; jumpChoices = []; expectedJumpForeground = nil
         if leftKeyboardOrigin {
@@ -418,6 +427,13 @@ struct IslandPreferences: Codable, Equatable {
             hoverTask?.cancel(); expanded = nil; keyboardOrigin = nil
         }
         sawJumpTargetNotice = false; sawJumpTargetFrontmost = false
+    }
+
+    private func prepareJumpForeground(_ target: IslandJumpApp) {
+        expectedJumpForeground = target
+        // The target may take keyboard input before its activation notice.
+        // Release the panel shortcuts while we still own the origin.
+        if handingOffKeyboard { setPanelKeyboard(false) }
     }
 
     private func isCurrent(_ intent: JumpIntent) -> Bool {
@@ -439,7 +455,7 @@ struct IslandPreferences: Codable, Equatable {
             guard let self else { return }
             let current: @MainActor @Sendable () -> Bool = { self.jumpID == id && self.isCurrent(intent) }
             let result = await self.jump.jump(intent.hint,preciseOptIn:intent.precise,choosing:choice,
-                                              willChangeForeground:{ self.expectedJumpForeground = $0 },
+                                              willChangeForeground:self.prepareJumpForeground,
                                               isCurrent:current)
             guard current(), !Task.isCancelled else {
                 if self.jumpID == id { self.cancelJump(); self.render() }
@@ -465,6 +481,7 @@ struct IslandPreferences: Codable, Equatable {
             let screen = screens.first { NSMouseInRect(NSEvent.mouseLocation,$0.frame,false) } ?? screens.first
             if let screen { open(Self.number(screen), keyboard:true) }
         case 2,3,IslandHotKeys.muteID:
+            guard !handingOffKeyboard else { return }
             guard expanded != nil, let owner = keyboardOrigin, !leftKeyboardOrigin,
                   owner == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
                 close(); return

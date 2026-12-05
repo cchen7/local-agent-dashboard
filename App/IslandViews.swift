@@ -389,7 +389,7 @@ struct IslandSurface: View {
         HStack {
             Text("Choose a terminal surface").font(.caption.weight(.semibold))
             Spacer()
-            Button("Cancel") { controller.cancelJump() }
+            Button("Cancel") { controller.dismissJumpChoices() }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("island.jump.cancel")
         }

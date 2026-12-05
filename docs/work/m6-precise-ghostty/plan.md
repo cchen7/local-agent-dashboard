@@ -34,3 +34,8 @@ The driver must recheck the request at dispatch, after asynchronous
 preparation. For a panel opened by shortcut, accept a foreground handoff
 only once dispatch has started and only to the same verified process;
 other app switches dismiss the panel and invalidate the request.
+
+Cancel returns to Monitor and immediately refits the panel. When dispatch
+is about to hand focus to a different process, release the panel shortcuts
+before the send. Keep them released during the handoff; restore them on
+failure only if the original foreground still owns the open panel.
