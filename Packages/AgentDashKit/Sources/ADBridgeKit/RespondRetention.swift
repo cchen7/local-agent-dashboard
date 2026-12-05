@@ -39,7 +39,9 @@ final class RespondRetention: Sendable {
             switch self {
             case .requests: IslandPermissionMailbox.recognizesRetention(data,name:name,reply:false)
             case .responses: IslandPermissionMailbox.recognizesRetention(data,name:name,reply:true)
-            case .invocations: RespondInvocationStore.recognizesRetention(data,name:name)
+            case .invocations:
+                RespondInvocationStore.recognizesRetention(data,name:name)
+                    || CodexShellInvocationStore.recognizesRetention(data,name:name)
             }
         }
 

@@ -10,8 +10,9 @@ package enum BridgePermissionKind: Int, Sendable {
     case respondWrite = 4
     case respondQuestion = 5
     case respondPlan = 6
+    case codexShellNotice = 7
 
-    var isRespond: Bool { self == .respondWrite || self == .respondQuestion || self == .respondPlan }
+    var isRespond: Bool { self == .respondWrite || self == .respondQuestion || self == .respondPlan || self == .codexShellNotice }
     var recordLimit: Int {
         switch self {
         case .respondPlan: Self.maximumRecordBytes
@@ -22,11 +23,15 @@ package enum BridgePermissionKind: Int, Sendable {
     static let maximumRecordBytes = 256 * 1024
 }
 
-package enum BridgePermissionLane: Sendable {
-    case fixture, respond
+package enum BridgePermissionLane: Equatable, Sendable {
+    case fixture, respond, codexShell
 
     fileprivate func supports(_ kind: BridgePermissionKind) -> Bool {
-        (self == .respond) == kind.isRespond
+        switch self {
+        case .fixture: !kind.isRespond
+        case .respond: kind.isRespond && kind != .codexShellNotice
+        case .codexShell: kind == .codexShellNotice
+        }
     }
 }
 
@@ -47,7 +52,8 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
                  planPreview: RespondPlanPreview? = nil, sourceProcess: BridgeProcessIdentity? = nil) {
         self.v = v; self.id = id; self.heartbeatOwner = heartbeatOwner; self.sessionID = sessionID
         self.issued = issued; self.expires = expires
-        self.writePreview = writePreview; self.questionPreview = questionPreview; self.planPreview = planPreview; self.sourceProcess = sourceProcess
+        self.writePreview = writePreview; self.questionPreview = questionPreview; self.planPreview = planPreview
+        self.sourceProcess = sourceProcess
     }
 
     package var kind: BridgePermissionKind? { .init(rawValue:v) }
@@ -59,6 +65,12 @@ package struct BridgePermissionRequest: Codable, Equatable, Sendable {
             && (kind == .respondWrite ? writePreview?.valid == true : writePreview == nil)
             && (kind == .respondQuestion ? questionPreview?.valid == true : questionPreview == nil)
             && (kind == .respondPlan ? planPreview?.valid == true : planPreview == nil)
+            && (kind != .codexShellNotice || sourceProcess?.valid == true)
+    }
+
+    fileprivate func maySendDecision(_ decision: BridgePermissionDecision) -> Bool {
+        if case .release = decision { return true }
+        return decision != .allowOnce || writePreview?.truncated != true
     }
 
     fileprivate func isCurrent(at now: Date) -> Bool { valid && issued <= now && now < expires }
@@ -75,7 +87,8 @@ package enum BridgePermissionDecision: Equatable, Sendable {
     case release
 
     fileprivate func supports(_ kind: BridgePermissionKind, preview: RespondQuestionPreview? = nil) -> Bool {
-        switch self {
+        guard kind != .codexShellNotice else { return false }
+        return switch self {
         case .allowOnce, .deny: kind == .writeFixture || kind == .respondWrite
         case .answerQuestion(let selections):
             kind == .questionFixture && IslandQuestionFixture.answers(selections,for:IslandQuestionFixture.questions) != nil
@@ -213,11 +226,16 @@ package struct IslandPermissionMailbox: Sendable {
 
     /// A new reader's global lock cannot vouch for a previous heartbeat.
     static func leaseName(_ owner: UUID, lane: BridgePermissionLane = .fixture) -> String {
-        (lane == .respond ? "respond-reader-" : "permission-reader-") + owner.uuidString + ".lock"
+        let prefix: String = switch lane {
+        case .fixture: "permission-reader-"
+        case .respond: "respond-reader-"
+        case .codexShell: "codex-shell-reader-"
+        }
+        return prefix + owner.uuidString + ".lock"
     }
 
     package func currentRespondOwner() throws -> UUID? {
-        guard lane == .respond else { return nil }
+        guard lane != .fixture else { return nil }
         try checkNames()
         return try liveOwner(at:.now)
     }
@@ -273,7 +291,7 @@ package struct IslandPermissionMailbox: Sendable {
         let response = try BridgeJSON.decode(PermissionResponse.self,file.data)
         guard response.requestID == request.id, response.heartbeatOwner == request.heartbeatOwner,
               let decision = response.decision(for:request),
-              decision != .allowOnce || request.writePreview?.truncated != true
+              request.maySendDecision(decision)
         else { return .released }
         try responses.remove(request.name,previous:file)
         // A replaced scope, changed owner or elapsed deadline never
@@ -340,7 +358,7 @@ package struct IslandPermissionMailbox: Sendable {
               try BridgeJSON.decode(BridgePermissionRequest.self,pending.data) == request
         else { throw BridgeFailure.changed }
         guard decision.supports(kind,preview:request.questionPreview),
-              decision != .allowOnce || request.writePreview?.truncated != true else { throw BridgeFailure.badConfiguration }
+              request.maySendDecision(decision) else { throw BridgeFailure.badConfiguration }
         if oldestOnly {
             let head = try list(owner:owner,lease:lease,now:now).min {
                 if $0.issued != $1.issued { return $0.issued < $1.issued }

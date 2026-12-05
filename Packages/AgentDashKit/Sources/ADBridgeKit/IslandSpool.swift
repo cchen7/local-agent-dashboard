@@ -97,12 +97,16 @@ public struct IslandSpool: Sendable {
         try acquireReader(lane:.respond)
     }
 
+    package func acquireCodexShellReader() throws -> Reader {
+        try acquireReader(lane:.codexShell)
+    }
+
     private func acquireReader(lane: BridgePermissionLane?) throws -> Reader {
         guard selected != nil else { throw BridgeFailure.unowned }
         let dir = try root()
         let lease = try dir.lock("reader-lock")
         let owner = UUID()
-        if lane == .respond {
+        if lane == .respond || lane == .codexShell {
             // Created only after explicit App opt-in in the selected private
             // spool. The app produces no requests and touches no agent config.
             for name in ["requests","responses"] { _ = try dir.child(name,create:true,privateMode:true) }

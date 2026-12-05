@@ -33,6 +33,7 @@ import Observation
     private let preference: String?
     private let timeoutPreference: String?
     private(set) var respondEnabled = false
+    private(set) var codexShellEnabled = false
     private(set) var respondReviewTimeout = RespondReviewTimeout.standard
     private(set) var qualificationApprovals: [IslandPermissionQualification.Request] = []
     private(set) var qualificationQueue: IslandApprovalQueue?
@@ -51,7 +52,23 @@ import Observation
     func setRespondEnabled(_ value: Bool) {
         guard respondEnabled != value, !value || canEnableRespond else { return }
         respondEnabled = value
+        if value { codexShellEnabled = false }
         restart()
+    }
+
+    func setCodexShellEnabled(_ value: Bool) {
+        guard codexShellEnabled != value, !value || canEnableRespond else { return }
+        codexShellEnabled = value
+        if value { respondEnabled = false }
+        restart()
+    }
+
+    func copyCodexShellCommand() {
+        guard codexShellEnabled, canEnableRespond, let folder = connectedFolder else { return }
+        let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers",isDirectory:true)
+        if let command = CodexShellLaunch.terminalCommand(helpers:helpers,spool:folder.url) {
+            _ = SessionActionFooter.copy(command)
+        }
     }
 
     func setRespondReviewTimeout(_ timeout: RespondReviewTimeout) {
@@ -77,7 +94,7 @@ import Observation
     }
 
     func answerQualification(_ request: IslandPermissionQualification.Request, _ choice: IslandPermissionQualification.Choice) {
-        guard active, !shuttingDown, state == .connected, qualificationApprovals.first == request,
+        guard active, !shuttingDown, state == .connected, !request.isCodexShellNotice, qualificationApprovals.first == request,
               request.expires > .now, qualificationInFlight == nil,
               let qualificationChannel else { return }
         guard case .enqueued = qualificationChannel.yield(.init(request:request,choice:choice)) else { return }
@@ -111,7 +128,7 @@ import Observation
         host = hostPath.map { URL(fileURLWithPath:$0,isDirectory:true) }
         #endif
         guard host != self.host || active != self.active else { return }
-        respondEnabled = false
+        respondEnabled = false; codexShellEnabled = false
         self.host = host; self.active = active; restart()
     }
     func choose() {
@@ -132,13 +149,13 @@ import Observation
                                                           includingResourceValuesForKeys:nil,relativeTo:nil),
                                 identity:spool.selectedIdentity())
             if let preference { UserDefaults.standard.set(try JSONEncoder().encode(new),forKey:preference) }
-            respondEnabled = false
+            respondEnabled = false; codexShellEnabled = false
             grant = new; hasSelection = true; selectionFailed = false; restart()
         } catch { selectionFailed = true }
     }
     func disconnect() {
         if let preference { UserDefaults.standard.removeObject(forKey:preference) }
-        respondEnabled = false
+        respondEnabled = false; codexShellEnabled = false
         grant = nil; hasSelection = false; selectionFailed = false; restart()
     }
 
@@ -194,8 +211,8 @@ import Observation
         clear(.observe)
         guard active, let grant, let host else { return }
         state = .connecting
-        let respond = respondEnabled
-        let qualification = Self.qualifyPermission || respond
+        let respond = respondEnabled, codexShell = codexShellEnabled
+        let qualification = Self.qualifyPermission || respond || codexShell
             ? AsyncStream<IslandPermissionQualification.Intent>.makeStream(bufferingPolicy:.bufferingOldest(1))
             : nil
         qualificationChannel = qualification?.continuation
@@ -229,6 +246,7 @@ import Observation
         let failed: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self,self.generation == stamp else { return }
             self.respondEnabled = false
+            self.codexShellEnabled = false
             self.endQualification()
             self.clear(.unavailable)
         }
@@ -243,6 +261,9 @@ import Observation
                 if let qualification {
                     if respond {
                         try await IslandBridgeFeed.runRespond(spool,intents:qualification.stream,
+                            completed:{ id, written in await completed(id,written) }) { update in await receive(root,update) }
+                    } else if codexShell {
+                        try await IslandBridgeFeed.runCodexShell(spool,intents:qualification.stream,
                             completed:{ id, written in await completed(id,written) }) { update in await receive(root,update) }
                     } else {
                         try await IslandBridgeFeed.runPermissionQualification(spool,intents:qualification.stream,

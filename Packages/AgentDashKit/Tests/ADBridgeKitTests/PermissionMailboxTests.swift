@@ -350,6 +350,28 @@ func respondWriteRefusesApprovalForAnIncompletePreview() throws {
     #expect(mailbox.poll(pending) == .released)
 }
 
+@Test("Codex notices cannot accept or consume an approval decision")
+func codexNoticeIsOnlyAReaderHint() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let codex = try IslandPermissionMailbox(directory:f.root,lane:.codexShell)
+    let claude = try IslandPermissionMailbox(directory:f.root,lane:.respond)
+    let reader = try f.readerSpool.acquireCodexShellReader()
+    let owner = try #require(try codex.currentRespondOwner())
+    let process = try #require(BridgeProcessIdentity.running(getpid()))
+    #expect(try claude.currentRespondOwner() == nil)
+    let notice = try #require(try codex.open(sessionID:"fixture",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,
+                                           expectedOwner:owner,sourceProcess:process))
+    let record = try #require(try reader.pendingPermissions().first)
+    let file = try #require(try BridgeDirectory.anchor(f.root).child("requests").read(record.id.uuidString + ".json"))
+    let object = try #require(try JSONSerialization.jsonObject(with:file.data) as? [String:Any])
+    #expect(Set(object.keys) == ["v","id","heartbeatOwner","sessionID","issued","expires","sourceProcess"])
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(record,decision:.allowOnce) }
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(record,decision:.deny(nil)) }
+    #expect(throws: BridgeFailure.badConfiguration) { try reader.answerOldestPermission(record,decision:.release) }
+    #expect(try f.responseDir().names().isEmpty)
+    #expect(codex.poll(notice,instant:notice.deadline) == .released)
+}
+
 @Test("ISL-20: explicit Write denial masks the reason before publication and cannot allow Write")
 func respondWriteProtectsItsDenialReason() throws {
     let f = try PermissionFixture(); defer { f.cleanup() }

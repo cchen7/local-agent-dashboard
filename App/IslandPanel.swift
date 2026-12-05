@@ -573,7 +573,8 @@ struct IslandWriteDenialEditor: Equatable {
         let surface = IslandSurface(controller:self,screenID:id,gap:gap,top:top,
                                     compact:compact,open:open,banner:banner,confirmation:receipt,
                                     planPreview:planPreview,approvalPreview:approvalPreview,
-                                    approvalQueue:approvalQueue,pendingQualificationCount:liveQueue.map { $0.waitingCount + 1 } ?? 0,
+                                    approvalQueue:approvalQueue,pendingQualificationCount:approvalSource?.isCodexShellNotice == true
+                                        ? 0 : liveQueue.map { $0.waitingCount + 1 } ?? 0,
                                     qualificationPresentation:qualification)
         let panel: OverlayPanel
         var replacedHoveredPanel = false
@@ -964,6 +965,7 @@ struct IslandWriteDenialEditor: Equatable {
               bridge.state == .connected, responseEditor == nil, NSApp.modalWindow == nil,
               model.islandPreferences.shortcut,
               let request = bridge.qualificationApprovals.first, approvalSource == request,
+              !request.isCodexShellNotice,
               liveQualificationQueue != nil,
               bridge.qualificationInFlight == nil, request.expires > now,
               bridge.enabledAgents.contains(request.session.agent),

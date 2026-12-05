@@ -16,7 +16,7 @@ public enum IslandPermissionQualification {
     public struct Request: Equatable, Sendable {
         fileprivate let source: BridgePermissionRequest
         public var id: UUID { source.id }
-        public var session: SessionKey { .init(agent:.claudeCode,nativeID:source.sessionID) }
+        public var session: SessionKey { .init(agent:isCodexShellNotice ? .codex : .claudeCode,nativeID:source.sessionID) }
         public var sourceProcess: IslandProcessIdentity? {
             source.sourceProcess.map { .init(pid:$0.pid,startedAtMicros:$0.startedAtMicros) }
         }
@@ -56,7 +56,8 @@ public enum IslandPermissionQualification {
 
         public var isWriteFixture: Bool { source.kind == .writeFixture }
         public var isRespondWrite: Bool { source.kind == .respondWrite }
-        public var canAllowOnce: Bool { source.writePreview?.truncated != true }
+        public var isCodexShellNotice: Bool { source.kind == .codexShellNotice }
+        public var canAllowOnce: Bool { source.writePreview?.truncated != true && !isCodexShellNotice }
 
         public func acceptsWriteDenialReason(_ text: String) -> Bool {
             isRespondWrite && RespondWriteDenial.protectedReason(text) != nil
@@ -80,9 +81,12 @@ public enum IslandPermissionQualification {
                 guard let preview = request.source.writePreview else { return nil }
                 tool = "Write"; project = preview.project
                 details = .write(target:preview.target,contents:preview.contents,truncated:preview.truncated)
+            case .codexShellNotice:
+                tool = "Bash"; project = nil
+                details = .unavailable
             case nil: return nil
             }
-            return .init(id:request.id,agent:.claudeCode,project:project,
+            return .init(id:request.id,agent:request.session.agent,project:project,
                          tool:tool,received:request.issued,details:details)
         }
         guard summaries.count == requests.count else { return nil }
@@ -126,7 +130,8 @@ public enum IslandPermissionQualification {
         case approvePlan(PlanApprovalMode), planFeedback(String)
 
         fileprivate func decision(for request: Request) -> BridgePermissionDecision? {
-            switch self {
+            guard !request.isCodexShellNotice else { return nil }
+            return switch self {
             case .allowOnce: .allowOnce
             case .deny: .deny(nil)
             case .denyWithReason(let text):
@@ -155,17 +160,23 @@ public enum IslandBridgeFeed {
     public static func runPermissionQualification(_ spool: IslandSpool, intents: AsyncStream<IslandPermissionQualification.Intent>,
                                                    completed: @escaping @Sendable (UUID, Bool) async -> Void,
                                                    report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
-        try await run(spool,qualification:.init(respond:false,intents:intents,completed:completed),report:report)
+        try await run(spool,qualification:.init(lane:.fixture,intents:intents,completed:completed),report:report)
     }
 
     public static func runRespond(_ spool: IslandSpool, intents: AsyncStream<IslandPermissionQualification.Intent>,
                                   completed: @escaping @Sendable (UUID, Bool) async -> Void,
                                   report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
-        try await run(spool,qualification:.init(respond:true,intents:intents,completed:completed),report:report)
+        try await run(spool,qualification:.init(lane:.respond,intents:intents,completed:completed),report:report)
+    }
+
+    public static func runCodexShell(_ spool: IslandSpool, intents: AsyncStream<IslandPermissionQualification.Intent>,
+                                     completed: @escaping @Sendable (UUID, Bool) async -> Void,
+                                     report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
+        try await run(spool,qualification:.init(lane:.codexShell,intents:intents,completed:completed),report:report)
     }
 
     private struct Qualification: Sendable {
-        let respond: Bool
+        let lane: BridgePermissionLane
         let intents: AsyncStream<IslandPermissionQualification.Intent>
         let completed: @Sendable (UUID, Bool) async -> Void
     }
@@ -174,10 +185,11 @@ public enum IslandBridgeFeed {
                             report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
         try Task.checkCancellation()
         let reader: IslandSpool.Reader
-        if let qualification {
-            reader = try qualification.respond ? spool.acquireRespondReader() : spool.acquirePermissionReader()
-        } else {
-            reader = try spool.acquireReader()
+        switch qualification?.lane {
+        case .fixture: reader = try spool.acquirePermissionReader()
+        case .respond: reader = try spool.acquireRespondReader()
+        case .codexShell: reader = try spool.acquireCodexShellReader()
+        case nil: reader = try spool.acquireReader()
         }
         let signals = try spool.changes()
         let refresh = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
