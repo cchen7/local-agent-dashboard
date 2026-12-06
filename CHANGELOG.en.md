@@ -4,6 +4,17 @@
 
 To upgrade, replace the old app; your existing index is kept.
 
+## 0.2.0 — 2026-12-06
+
+The first release with the Dynamic Island. After upgrading from 0.1.x the Island is on; turn it off in **Settings → Island**.
+
+- **Dynamic Island.** The top of the screen shows running Claude Code, Codex and Copilot CLI sessions: Working, Needs you, Done and Failed. On a notched display it sits beside the notch; on other displays it is a pill at the top center. Hover or press `⌃⌥Space` to open the session list, and click to jump to the session's terminal or app. Choose which displays show it, what the right side shows, compact ears, sounds (including local sound packs) and whether it hides in full screen. By default it is left out of screen recordings and screen sharing.
+- **Connect your CLI agents (optional).** In **Settings → Island**, install hooks for Claude Code, Codex CLI and Copilot CLI. You review the exact changes before anything is written, and you can update, repair or uninstall them later, which restores the original file. Once connected, the Island updates instantly: Needs you when the CLI asks for permission, and Done as soon as a turn ends. The hooks write events only to a private folder on your Mac.
+- **Respond to Claude from the Island (optional, off by default).** For Claude Code CLI 2.1.337, launch Claude with a command copied from Settings to approve, deny (with an optional reason) or answer a single Write, question or plan request in the Island. If you don't respond in time, the terminal's own prompt takes over. Buttons wait a moment after they appear, so a double-click cannot decide a request you haven't seen.
+- **Codex approval reminders.** Verified Homebrew Codex CLI builds (0.173.0 and 0.174.0) can remind you in the Island to handle approvals in the terminal. Other builds start normally without the reminder.
+- **More reliable Jump.** If macOS doesn't switch to the terminal, Jump opens that app as if you clicked its Dock icon.
+- Known limits: notch alignment on 14″ and 16″ MacBook Pro models and ProMotion refresh rates were not tested on real hardware; VS Code-family editors are brought forward but no project folder is opened; system notifications come in a later release.
+
 ## 0.1.3 — 2026-11-30
 
 - **Less background work during long live sessions.** Topics are refreshed about 30 seconds after new messages arrive instead of after every write. A session's previous topics stay visible until then.
