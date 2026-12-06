@@ -434,3 +434,57 @@ func recoveryBacklogConvergesAcrossCallbacksWithoutLosingTiedStarts() throws {
     let next = try #require(installer.status().installations[.claude])
     #expect(next != first)
 }
+
+@Test("IN-6: status from a second copy of the App keeps a working registration")
+func statusFromAnotherAppCopyKeepsTheInstallation() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let fm = FileManager.default
+    try fm.createDirectory(at:root.appendingPathComponent(".claude"),withIntermediateDirectories:false)
+    let first = try installerFixture(root)
+    try first.apply(first.plan(.install,agent:.claude))
+    let installation = try #require(first.status().installations[.claude])
+    let other = root.appendingPathComponent("Other.app/Contents/Helpers")
+    try fm.createDirectory(at:other,withIntermediateDirectories:true)
+    for name in ["adb-hook","adb-hooks"] {
+        let url = other.appendingPathComponent(name); try Data("other".utf8).write(to:url); chmod(url.path,0o700)
+    }
+    let second = BridgeInstaller(home:root,helpersDirectory:other)
+    #expect(try second.refreshStatus().installations[.claude] == installation)
+    #expect(first.status().installations[.claude] == installation)
+    // Once the linked copy is gone, the registration really is broken.
+    try fm.removeItem(at:root.appendingPathComponent("Test.app"))
+    #expect(second.status().agents.first(where:{ $0.agent == .claude })?.state == .error)
+    // Installing from the remaining copy repairs the links.
+    try second.apply(second.plan(.install,agent:.claude))
+    #expect(second.status().installations[.claude] == installation)
+}
+
+@Test("IN-2/IN-3: a deleted backup still allows removing only the owned entries")
+func uninstallWithoutBackupRemovesOnlyOwnedEntries() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let fm = FileManager.default, profile = root.appendingPathComponent(".claude")
+    try fm.createDirectory(at:profile,withIntermediateDirectories:false)
+    let cfg = profile.appendingPathComponent("settings.json")
+    try Data("{\"user\":true}\n".utf8).write(to:cfg)
+    let installer = try installerFixture(root)
+    try installer.apply(installer.plan(.install,agent:.claude))
+    for name in try fm.contentsOfDirectory(atPath:profile.path) where name.hasPrefix("settings.json.adb-backup-") {
+        try fm.removeItem(at:profile.appendingPathComponent(name))
+    }
+    let plan = try installer.plan(.uninstall,agent:.claude)
+    #expect(plan.changed && plan.summary.contains("Backup not found"))
+    try installer.apply(plan)
+    let remaining = String(decoding:try Data(contentsOf:cfg),as:UTF8.self)
+    #expect(remaining.contains("\"user\"") && !remaining.contains("adb-hook"))
+    #expect(installer.status().agents.first(where:{ $0.agent == .claude })?.state == .notInstalled)
+    #expect(try installer.plan(.install,agent:.claude).changed)
+}
+
+@Test("IN-5: confirmed changes print the remaining steps")
+func installerFollowUpNamesTheRemainingSteps() {
+    #expect(followUp(.install,agents:[.claude]).contains("Claude Code sessions that were already running"))
+    #expect(!followUp(.install,agents:[.claude]).contains("Copilot"))
+    #expect(followUp(.install,agents:[.claude,.copilot]).contains("Claude Code and Copilot CLI"))
+    #expect(followUp(.install,agents:[.copilot]).contains("Choose hook folder"))
+    #expect(followUp(.uninstall,agents:[.copilot]).contains("Copilot CLI sessions"))
+}

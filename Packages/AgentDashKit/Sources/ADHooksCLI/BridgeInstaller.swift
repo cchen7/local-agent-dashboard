@@ -71,7 +71,11 @@ public struct BridgeInstaller: Sendable {
                 let cfg = try HookConfig(agent:agent,existing:readConfig(agent)?.data,installation:record?.id)
                 if record?.revoked != true, record != nil, (try? cfg.namesInstalled()) == true {
                     try validateHelpers()
-                    state = (try existingLinks()) == wantedLinks ? .installed : .error
+                    // Compare with the links the last confirmed install published,
+                    // so `status` from another copy of the App cannot report a
+                    // working registration as broken (and stop event capture).
+                    let links = try existingLinks()
+                    state = links == (try publishedLinks() ?? wantedLinks) && Self.usable(links) ? .installed : .error
                     if state == .installed { installation = record?.id }
                 }
                 else if record != nil || (try? cfg.managedCount()) != 0 { state = .error }
@@ -103,7 +107,7 @@ public struct BridgeInstaller: Sendable {
         let installation = record?.id ?? (action == .install ? UUID() : nil)
         var cfg = try HookConfig(agent:agent,existing:file?.data,installation:installation)
         let beforeConfig = cfg
-        var after = file?.data
+        var after = file?.data, backupMissing = false
         switch action {
         case .install:
             // Finish a failed uninstall before creating a new registration.
@@ -114,14 +118,16 @@ public struct BridgeInstaller: Sendable {
         case .uninstall:
             if let record {
                 let (dir,_) = try config(agent)
-                let original: Data?
+                var original: Data?, restorable = true
                 if let backup = record.backup {
-                    guard let saved = try dir.read(backup,limit:HookConfig.limit) else { throw BridgeFailure.changed }
-                    original = saved.data
-                } else { original = nil }
+                    // A deleted backup only rules out the byte-for-byte restore;
+                    // removing the owned entries is still possible and safe.
+                    if let saved = try dir.read(backup,limit:HookConfig.limit) { original = saved.data }
+                    else { restorable = false; backupMissing = true }
+                }
                 var installed = try HookConfig(agent:agent,existing:original,installation:installation)
                 try installed.add()
-                if installed.data == file?.data { after = original } // restore original formatting (or absence)
+                if restorable && installed.data == file?.data { after = original } // restore original formatting (or absence)
                 else if file != nil { try cfg.remove(); after = cfg.data }
             }
         }
@@ -133,6 +139,9 @@ public struct BridgeInstaller: Sendable {
         let repair = action == .install && links != wantedLinks
         let changes = after != file?.data || (action == .uninstall && record != nil) || repair
         var lines = [agent.configPath + " (non-blocking callbacks only)"]
+        if backupMissing {
+            lines.append("Backup not found: removing only Agent Dashboard entries; other content, including any empty hook lists, stays as it is now.")
+        }
         if changes {
             if repair { for key in wantedLinks.keys.sorted() where wantedLinks[key] != links[key] {
                 lines.append(links[key] == nil ? "+ stable helper link: " + key : "~ back up and repair stable link: " + key)
@@ -151,6 +160,20 @@ public struct BridgeInstaller: Sendable {
         return Plan(agent:agent,changed:changes,summary:lines.joined(separator:"\n"),action:action,
                     before:file?.data,after:after,owner:record?.id,installation:installation,
                     mode:file?.mode,inode:file?.inode,linkTargets:links)
+    }
+    private func publishedLinks() throws -> [String:String]? {
+        do {
+            guard let file = try receipts().read("helper-links.json") else { return nil }
+            return try BridgeJSON.decode([String:String].self,file.data)
+        } catch BridgeFailure.absent { return nil }
+    }
+    /// Both stable links name executable regular files directly, as
+    /// `validateHelpers` requires of the running copy (no further symlink).
+    private static func usable(_ links: [String:String]) -> Bool {
+        links.count == 2 && links.values.allSatisfy { target in
+            var st = stat()
+            return lstat(target,&st) == 0 && st.st_mode & S_IFMT == S_IFREG && st.st_mode & 0o111 != 0
+        }
     }
     private var wantedLinks: [String:String] {
         Dictionary(uniqueKeysWithValues:["adb-hook","adb-hooks"].map { ($0,helpersDirectory.appendingPathComponent($0).path) })
