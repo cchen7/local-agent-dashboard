@@ -1374,7 +1374,8 @@ local notifications, health and compact ears (ISL-5–6, 30–31, 40–41, 52–
 are P2 (ISL-42, 64); ISL-56 lists unsupported jumps. Priority never overrides
 agent evidence or the user's consent. For 0.2.0, DEV-163 defers ISL-51's
 editor folder and ISL-65 local notifications, and records the ISL-87 cases this
-test Mac lacks hardware for (14″/16″ notch alignment, ProMotion).
+test Mac lacks hardware for (14″/16″ notch alignment and their 1512×982 and
+1728×1117 sizes) and untested ProMotion refresh rates (NFR-I5).
 
 ### 19.1 Installation tiers and user actions
 

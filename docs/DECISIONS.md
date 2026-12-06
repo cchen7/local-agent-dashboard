@@ -1982,7 +1982,8 @@ with these exceptions:
   as unverified.
 - **Apple Pinyin in the Island's text fields** (the question's Other answer and
   the deny reason) is not run for 0.2.0; the product owner waived it on
-  2026-12-06. The ABC and click-driven checks still apply.
+  2026-12-06. The case stays open. The ABC lane for these fields was not run
+  either. The input rules in AGENTS.md are unchanged.
 
 The Island stays on by default. Precise Jump (Apple Events), Codex Respond,
 EXP-I7/EXP-I8 and P2 items are outside this release, as before.

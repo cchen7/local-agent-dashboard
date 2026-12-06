@@ -3,8 +3,9 @@
 All runs on 2026-12-06, on a 13″ MacBook Air (Mac17,3, notched, 60 Hz) with a Dell U3223QE external display, macOS 27.
 Display, Dock and mouse automation used a developer driver outside the App and test targets: session-only display
 modes, window bounds from the window server, synthetic pointer events and accessibility reads. Display modes,
-arrangement and Dock settings were recorded first and verified restored afterwards. No keyboard events were sent and
-no input source was changed. Screenshots stayed on the test Mac.
+arrangement and Dock settings were recorded first and verified restored afterwards. No system keyboard events were
+posted and no input source was changed; the Respond runs typed their prompts into the CLI through `tmux send-keys`.
+Screenshots stayed on the test Mac.
 
 ## Display matrix (ISL-80–88, NFR-I7) — signed SyntheticQA from `e25ba9e`, synthetic data only
 
@@ -14,16 +15,20 @@ no input source was changed. Screenshots stayed on the test Mac.
 |---|---:|
 | Monitor, a 10-request approval queue and a long plan × built-in 1024×640, 1024×666, 1280×800, 1280×832, 1470×956, 1710×1112 and external 1920×1080, 2560×1440, 3008×1692 | 27 |
 | Dock left, bottom and auto-hidden × the three views × built-in 1024×640 and 1470×956 | 18 |
-| Light English, dark and light Simplified Chinese × Monitor and queue × both displays | 12 |
+| Light English, dark and light Simplified Chinese × Monitor and queue × both displays (the 8 Chinese cases were re-run after fixing the driver, which first matched only the English window title) | 12 |
 | Lid closed, external display only (primary): default Primary-display setting shows the Island there; the three views | 4 |
 
 Each case checks the collapsed and expanded window: top at the display top (±1 pt); centred on the camera housing on
 notched modes or on the display otherwise; inside the display; width ≤ display width − 32 pt; the expanded bottom at
 least 12 pt above the visible-frame bottom and clear of a side Dock; and the pinned action (Open Dashboard or
 Collapse) inside the window without scrolling. On notched modes both ears measured 111.5–112.5 pt (≤ 1 pt apart).
+The queue and plan views here are the static previews: they draw Collapse but no Allow, Deny or plan Terminal button,
+so the matrix does not cover those controls. Live decision controls were checked separately below, on the default
+display modes only.
 
-The small built-in sizes ran as real display modes of the 13″ panel, not as physical small panels. Not covered: 14″
-and 16″ MacBook Pro notch alignment and ProMotion refresh rates (no hardware; DEV-163).
+The small built-in sizes ran as real display modes of the 13″ panel, not as physical small panels. Not covered: the
+SPEC sizes 1512×982 and 1728×1117 (nearest run: 1470×956 and 1710×1112) and 14″/16″ MacBook Pro notch alignment
+(no hardware; DEV-163). ProMotion refresh rates (NFR-I5) are untested.
 
 Observed, by design: the default display setting is Primary, so with the MacBook as primary the external display shows
 no Island until "All displays" or "External displays" is chosen; in non-notch modes the pill sits over the menu-bar
@@ -59,7 +64,7 @@ folder, per-launch commands copied from Settings. Respond was enabled only for t
   approves nothing; Approve after arming leaves plan mode and Claude continues.
 
 The review timeout (default 60 s) returns an unanswered request to the terminal. Launching the versioned CLI binary
-made macOS show its Local Network prompt for `claude`; the owner answered it.
+made macOS show its Local Network prompt for `claude`; the owner handled it (choice not recorded).
 
 ## In-App uninstall and reinstall on the owner's profile (DEV-161)
 
@@ -71,6 +76,7 @@ next to the configuration.
 
 ## Not run
 
-- Apple Pinyin in the Island's Other and deny-reason fields: waived by the product owner for 0.2.0 (DEV-163).
+- Keyboard entry in the Island's Other and deny-reason fields: the Apple Pinyin lane was waived by the product owner
+  for 0.2.0 (DEV-163) and the ABC lane was not run; both stay open.
 - Clean-account first launch (DEV-163), translocated launch, notarization and BR-1 on the final 0.2.0 package: release
   steps.
