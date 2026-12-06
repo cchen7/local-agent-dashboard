@@ -2,7 +2,7 @@
 
 | Item | Value |
 |---|---|
-| Version | 1.2 (2026-12-04; adds the accepted FR-001 v0.3 requirements for M6; see §17 and §19). For shipped behavior see the [0.1.x release scope](RELEASE-SCOPE.md). |
+| Version | 1.2 (2026-12-04; adds the accepted FR-001 v0.3 requirements for M6; see §17 and §19). For shipped behavior see the [0.2.x release scope](RELEASE-SCOPE.md). |
 | Product owner | Xin Chen |
 | Platform | macOS 27 only, Apple silicon (arm64) only |
 | Design | Agent Dashboard macOS prototype (maintainer-shared Figma file; see §11) |
@@ -35,7 +35,7 @@ The user runs several coding agents side by side — Claude Code, Codex (CLI and
 
 ### 1.2 Goals (v1)
 
-These are product goals. The [0.1.x release scope](RELEASE-SCOPE.md)
+These are product goals. The [0.2.x release scope](RELEASE-SCOPE.md)
 includes Claude Code, Codex and GitHub Copilot CLI. Grok Build support
 remains a goal for a later release, after format capture and validation.
 
