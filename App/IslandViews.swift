@@ -77,6 +77,7 @@ struct IslandSettingsPane: View {
         .onAppear { model.islandHookSetup.refresh() }
         .onChange(of:model.islandIntegration.installerReport) { model.islandHookSetup.refresh() }
         .onChange(of:model.islandIntegration.state) { model.islandHookSetup.refresh() }
+        .onChange(of:model.islandIntegration.hostHome) { model.islandHookSetup.refresh() }
     }
     @ViewBuilder private var integration: some View {
         let bridge = model.islandIntegration

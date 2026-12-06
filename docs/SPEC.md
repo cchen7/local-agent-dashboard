@@ -1505,8 +1505,9 @@ Island settings control displays, expansion, readout, sounds
 and response timeout; Respond is off until eligible hooks exist and the user opts in.
 Show per-agent hook status, trust/error and config path, with Install, Update,
 Repair and Uninstall actions (DEV-161): a system panel grants each needed folder
-on first use, an exact preview lists every change, and nothing is written until
-the user confirms. A copy-command alternative remains. Read installer status from
+on first use, a preview lists every hook entry, link and hook file the action adds
+or removes (not backups, receipts or status), and nothing is written until the
+user confirms, except the empty `~/.agent-dashboard` the user names in a save panel. A copy-command alternative remains. Read installer status from
 the spool and show last event/pending count. Show the verified hook folder when
 Connected. Recheck the selected bookmark and directory identity on the explicit
 Finder action. The App never runs the installer without confirmation and never

@@ -35,7 +35,8 @@ import Observation
     @ObservationIgnored private var grant: Grant?
     @ObservationIgnored private var worker: Task<Void,Never>?
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var host: URL?
+    /// Observed so Settings refreshes hook status when the home becomes known.
+    private var host: URL?
     @ObservationIgnored private var active = false
     @ObservationIgnored private var shuttingDown = false
     private let preference: String?

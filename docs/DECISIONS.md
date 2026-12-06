@@ -1880,7 +1880,9 @@ rule that the App never runs the installer, and only in this way:
   the bytes/mode/inode check between preview and write, the installer lock,
   link repair, exact restore and the status rules of DEV-155 and DEV-159.
   The CLI's output is unchanged, except that refused access (EACCES/EPERM)
-  now always prints the permissions message.
+  now prints "Permission was refused; inspect status and the private backup
+  before retrying." An uninstall can be refused after it withdrew its
+  receipt, so the message keeps the backup advice.
 - After an install, the App connects through the `~/.agent-dashboard` grant, so
   choosing the `island` folder is no longer needed. A legacy `island` grant
   keeps working.

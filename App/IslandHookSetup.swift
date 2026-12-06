@@ -194,12 +194,13 @@ import Observation
 
     /// Status rows and which profiles exist. Reads only; never publishes.
     func refresh() {
+        // Also retires a read still in flight when this refresh exits early.
+        refreshGeneration += 1; let generation = refreshGeneration
         guard let host else { rows = nil; found = []; return }
         found = Set(BridgeAgent.allCases.filter {
             FileManager.default.fileExists(atPath:host.appendingPathComponent(Folder($0).rawValue).path)
         })
         guard let dashboard = bookmark(.dashboard) else { rows = nil; return }
-        refreshGeneration += 1; let generation = refreshGeneration
         Task {
             let status = await Task.detached(priority:.utility) { Self.status(host:host,dashboard:dashboard) }.value
             // An older read finishing late must not replace a newer one.
