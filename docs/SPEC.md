@@ -1278,7 +1278,7 @@ select input sources. See the [input QA matrix](reports/FIXED-INPUT-QA.md).
 - [ ] Minimum / default / large window screenshots match Figma
 - [ ] Light mode works
 - [ ] Cost: for each supported agent, 3 sessions hand-priced from the price table match the app
-- [ ] The exact final Developer ID ZIP matches the approved revision and digest, passes notarization and distribution checks, and first launch/reopen is verified on a clean account. See [Release verification](RELEASE-VERIFY.md).
+- [ ] The exact final Developer ID ZIP matches the approved revision and digest, passes notarization and distribution checks, and first launch/reopen is verified on a clean account (not run for 0.2.0, recorded as unverified; DEV-163). See [Release verification](RELEASE-VERIFY.md).
 
 ---
 
@@ -1372,7 +1372,8 @@ capture exclusion, questions, Claude plans, precise Jump, sound controls,
 local notifications, health and compact ears (ISL-5–6, 30–31, 40–41, 52–55,
 62–63, 65, 73–74, 86 and 88). Other agents' plan flows and imported sound packs
 are P2 (ISL-42, 64); ISL-56 lists unsupported jumps. Priority never overrides
-agent evidence or the user's consent.
+agent evidence or the user's consent. For 0.2.0, DEV-163 defers ISL-51's
+editor folder and ISL-65 local notifications.
 
 ### 19.1 Installation tiers and user actions
 
@@ -1488,7 +1489,8 @@ session start binds the requesting CLI generation to the exact frontmost
 terminal process. An unverified binding leaves the sound enabled. Silencing
 the first display does not queue a sound for later. With the keyboard-opened
 panel shown and its originating app still frontmost, ⇧⌘M toggles Island sounds. Hover and pointer-only expansion
-do not bind the chord. Use a local needs-you notification if the island is hidden.
+do not bind the chord. Use a local needs-you notification if the island is hidden
+(ISL-65; deferred after 0.2.0, DEV-163).
 Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
 malformed packs). Choose the folder in Island Settings. Example UTF-8 manifest:
 
@@ -1510,7 +1512,7 @@ Repair and Uninstall actions (DEV-161): a system panel grants each needed folder
 on first use, a preview lists each hook entry and hook file the action adds or
 removes and each helper link an install creates or repairs (not the folders the
 installer creates or removes, the helper links the last uninstall removes,
-backups, receipts or status), and nothing is written until the
+the installer lock file, backups, receipts or status), and nothing is written until the
 user confirms, except the empty `~/.agent-dashboard` the user names in a save panel. A copy-command alternative remains. Read installer status from
 the spool and show last event/pending count. Show the verified hook folder when
 Connected. Recheck the selected bookmark and directory identity on the explicit

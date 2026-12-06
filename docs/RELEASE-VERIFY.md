@@ -69,7 +69,8 @@ Developer ID step. No checks are skipped based on the host policy.
 The host assessment does not replace clean-account installation, first
 authorization, indexing, or relaunch acceptance of the exact package.
 Do not distribute a ZIP until those and the other SPEC release gates
-have been reviewed.
+have been reviewed. For 0.2.0 the clean-account run is not done and is
+recorded as unverified (DEV-163).
 
 Apple references: [Code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements),
 [Notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow),
