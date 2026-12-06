@@ -99,6 +99,11 @@ The [constrained viewport report](reports/M6-ISLAND-VIEWPORT-FIT.md) checks
 Monitor, Write, Plan and Question in two signed test viewports. It records
 the display and Dock geometry tests separately from native window evidence.
 
+The [0.2.0 native evidence report](reports/M6-NATIVE-0.2.0.md) records the
+display matrix in real display modes of the test Mac (including lid closed),
+capture exclusion, decision arming, real-service Respond and an in-App
+reinstall, and names the hardware gaps left by DEV-163.
+
 The [current Connected idle report](reports/M6-CURRENT-CONNECTED-IDLE.md)
 measures NFR-I4 on one signed build with the Island disabled, in Observe,
 and Connected to an empty disposable spool. It separates early idle after
