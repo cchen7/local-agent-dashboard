@@ -23,6 +23,20 @@ public struct IslandConnectionEvent: Sendable {
         if kind != previous.kind { return kind.rawValue > previous.kind.rawValue }
         return recordID.uuidString > previous.recordID.uuidString
     }
+
+    /// Copilot CLI 1.0.89 reports `sessionStart` lazily, about 20 ms after
+    /// the first prompt of a new or resumed session (EXP-I1). That start
+    /// is a boundary, but it must not hide the turn its prompt began.
+    static let lazyStartWindow: TimeInterval = 5
+    fileprivate func replacesActivity(_ previous: Self) -> Bool {
+        if session.agent == .copilot {
+            if kind == .start, previous.kind == .prompt, previous.at <= at,
+               at.timeIntervalSince(previous.at) <= Self.lazyStartWindow { return false }
+            if kind == .prompt, previous.kind == .start, at <= previous.at,
+               previous.at.timeIntervalSince(at) <= Self.lazyStartWindow { return true }
+        }
+        return follows(previous)
+    }
 }
 
 public struct IslandTerminalRecord: Equatable, Sendable {
@@ -124,7 +138,7 @@ public struct IslandConnections: Sendable {
         for event in events where event.at >= cutoff && event.at <= latestAllowed {
             let key = event.session
             var history = histories[key] ?? History(latest:event, boundary:nil)
-            if event.follows(history.latest) { history.latest = event }
+            if event.replacesActivity(history.latest) { history.latest = event }
             if event.kind == .start || event.kind == .end {
                 if let boundary = history.boundary,
                    event.kind == .start, boundary.kind == .start, event.at == boundary.at {

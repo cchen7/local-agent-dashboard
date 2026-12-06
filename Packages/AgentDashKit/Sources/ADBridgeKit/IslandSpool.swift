@@ -239,6 +239,12 @@ public struct IslandSpool: Sendable {
            }) {
             result.insert(tied,at:0)
         }
+        // A lazy Copilot start follows the prompt it answers (EXP-I1). Recovery
+        // must replay that prompt too, not only the newer boundary.
+        if boundary.event.agent == .copilot, boundary.event.event == .sessionStart, latest.name == boundary.name,
+           let activity = history.last(where: { !$0.event.event.isBoundary }) {
+            result.insert(activity,at:0)
+        }
         if latest.name != boundary.name { result.append(latest) }
         return result
     }

@@ -575,3 +575,62 @@ func olderRegistrationReportsUpdateAndReinstallAddsCallbacks() throws {
     try JSONSerialization.data(withJSONObject:edited).write(to:cfg)
     #expect(row()?.state == .error)
 }
+
+// EXP-I1 (Copilot CLI 1.0.89): sanitized shapes of the observed callbacks.
+private func copilotCallback(_ extra: [String:Any] = [:]) throws -> Data {
+    var object: [String:Any] = ["sessionId":"synthetic-session","timestamp":1_700_000_000_000,"cwd":"/synthetic/work"]
+    object.merge(extra) { $1 }
+    return try JSONSerialization.data(withJSONObject:object)
+}
+
+@Test("EXP-I1: Copilot permission notices and agentStop become content-free events")
+func copilotAttentionAndTurnEndCallbacks() throws {
+    func parse(_ name: String, _ extra: [String:Any] = [:]) throws -> BridgeEvent? {
+        try BridgeInput.event(agent:.copilot,installationID:fixtureInstallation,callback:name,
+                              input:copilotCallback(extra),environment:[:])
+    }
+    let notice = try #require(try parse("notification",["hook_event_name":"Notification","notification_type":"permission_prompt",
+                                                        "title":"Permission needed","message":"fictional command text"]))
+    #expect(notice.event == .permissionNotice && notice.terminal == nil && notice.sessionID == "synthetic-session")
+    #expect(try parse("notification",["notification_type":"idle_prompt","message":"fictional"]) == nil)
+    let stop = try #require(try parse("agentStop",["stopReason":"end_turn","stop_hook_active":false,
+                                                   "transcriptPath":"/synthetic/events.jsonl"]))
+    #expect(stop.event == .turnStop)
+    let encoded = String(decoding:try BridgeJSON.encode(stop),as:UTF8.self) + String(decoding:try BridgeJSON.encode(notice),as:UTF8.self)
+    #expect(!encoded.contains("fictional") && !encoded.contains("/synthetic") && !encoded.contains("end_turn"))
+    // errorOccurred repeats once per retry and does not end a turn; it is not registered.
+    #expect(throws: BridgeFailure.self) {
+        try parse("errorOccurred",["errorContext":"model_call","recoverable":true])
+    }
+}
+
+@Test("EXP-I1: recovery replays the Copilot prompt that its lazy start follows")
+func recoveryKeepsCopilotPromptBeforeLazyStart() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let spool = try spoolFixture(root), now = Date.now
+    for (i,name) in ["userPromptSubmitted","sessionStart"].enumerated() {
+        let e = try #require(try BridgeInput.event(agent:.copilot,installationID:fixtureInstallation,callback:name,
+                                                   input:copilotCallback(["source":"new"]),environment:["TERM_PROGRAM":"iTerm.app"],
+                                                   now:now.addingTimeInterval(Double(i)/50)))
+        try spool.record(e)
+    }
+    #expect(try IslandSpool(directory:root).sessionSnapshot().map(\.event) == [.promptSubmit,.sessionStart])
+}
+
+@Test("IN-6: a Copilot install registers notification and agentStop; an older file reports an update")
+func copilotInstallRegistersAttentionCallbacks() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    try FileManager.default.createDirectory(at:root.appendingPathComponent(".copilot"),withIntermediateDirectories:false)
+    let installer = try installerFixture(root)
+    try installer.apply(installer.plan(.install,agent:.copilot))
+    func row() -> BridgeInstallRow? { installer.status().agents.first(where:{ $0.agent == .copilot }) }
+    let file = root.appendingPathComponent(".copilot/hooks/agent-dashboard.json")
+    var document = try #require(try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as? [String:Any])
+    var hooks = try #require(document["hooks"] as? [String:Any])
+    #expect(Set(hooks.keys) == ["sessionStart","userPromptSubmitted","sessionEnd","notification","agentStop"])
+    #expect(row()?.state == .installed && row()?.updateAvailable == false)
+    for name in ["notification","agentStop"] { hooks.removeValue(forKey:name) }
+    document["hooks"] = hooks
+    try JSONSerialization.data(withJSONObject:document).write(to:file)
+    #expect(row()?.state == .installed && row()?.updateAvailable == true)
+}

@@ -10,7 +10,7 @@ public enum BridgeAgent: String, CaseIterable, Codable, Sendable {
     /// registration; later ones are added by a confirmed reinstall.
     package var callbacks: [String] {
         switch self { case .claude: ["SessionStart","UserPromptSubmit","SessionEnd","Notification","Stop","StopFailure"]
-        case .copilot: ["sessionStart","userPromptSubmitted","sessionEnd"] }
+        case .copilot: ["sessionStart","userPromptSubmitted","sessionEnd","notification","agentStop"] }
     }
     /// A registration with these keeps working; it lacks only later callbacks.
     package var requiredCallbacks: [String] { Array(callbacks.prefix(3)) }
@@ -19,8 +19,8 @@ public enum BridgeAgent: String, CaseIterable, Codable, Sendable {
         case "SessionStart","sessionStart": .sessionStart
         case "UserPromptSubmit","userPromptSubmitted": .promptSubmit
         case "SessionEnd","sessionEnd": .sessionEnd
-        case "Notification": .permissionNotice
-        case "Stop": .turnStop
+        case "Notification","notification": .permissionNotice
+        case "Stop","agentStop": .turnStop
         case "StopFailure": .turnFail
         default: nil
         }

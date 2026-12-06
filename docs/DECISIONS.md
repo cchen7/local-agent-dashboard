@@ -1694,3 +1694,20 @@ adds only the missing entries. None of the callbacks blocks, prints or
 answers; the CLI keeps its native prompt. Because choosing No or pressing
 Escape produces no later callback, the App must not treat a notice as
 pending once the indexed transcript records newer activity.
+
+## DEV-157 — Register Copilot permission notices and turn ends; accept its lazy start (EXP-I1, ISL-4, ISL-60)
+
+EXP-I1 on Copilot CLI 1.0.89 observed `notification` with
+`notification_type: "permission_prompt"` before the CLI's own permission
+prompt and `agentStop` at the end of each turn. The Copilot registration adds
+both, with the same meaning and privacy limits as Claude Code's `Notification`
+and `Stop` (DEV-156). `errorOccurred` is not registered: it repeats for each
+retry, always as recoverable, and does not end the turn.
+
+Copilot reports `sessionStart` about 20 ms after the first prompt of a new or
+resumed session. A Copilot start no more than 5 seconds after a prompt
+therefore keeps that prompt as the session's latest activity, in either
+arrival order; it is still the lifecycle boundary that supplies terminal
+evidence. Session journals also keep that prompt, so recovery after an App
+restart gives the same state. Claude Code reports its start at launch, so its
+ordering is unchanged.
