@@ -1,5 +1,6 @@
 #if !ADBRIDGE_EMBEDDED
 import ADBridgeKit
+import ADHooksKit
 #endif
 import Darwin
 import Foundation

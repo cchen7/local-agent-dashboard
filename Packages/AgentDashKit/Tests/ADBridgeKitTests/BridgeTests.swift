@@ -3,6 +3,7 @@ import Darwin
 import Testing
 @testable import ADBridgeKit
 @testable import ADHooksCLI
+@testable import ADHooksKit
 
 private let fixtureInstallation = UUID()
 
@@ -424,7 +425,7 @@ func recoveryBacklogConvergesAcrossCallbacksWithoutLosingTiedStarts() throws {
     try fm.setAttributes([.posixPermissions:0o500],ofItemAtPath:profile.path)
     do {
         defer { try? fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:profile.path) }
-        #expect(throws:BridgeFailure.io) { try installer.apply(uninstall) }
+        #expect(throws:BridgeFailure.denied) { try installer.apply(uninstall) }
         #expect(try installer.refreshStatus().installations[.claude] == nil)
         #expect(throws:BridgeFailure.changed) { try installer.plan(.install,agent:.claude) }
     }

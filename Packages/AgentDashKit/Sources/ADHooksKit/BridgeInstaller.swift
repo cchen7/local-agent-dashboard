@@ -5,15 +5,37 @@ import ADBridgeKit
 import Foundation
 
 public struct BridgeInstaller: Sendable {
-    private static func profile(_ agent: BridgeAgent) -> String {
-        switch agent { case .claude: ".claude"; case .copilot: ".copilot"; case .codex: ".codex" }
-    }
     public enum Action: String, Sendable { case install, uninstall }
+    /// One previewed change. Entries are the exact JSON written or removed;
+    /// the user's other configuration content never appears here.
+    public enum Change: Sendable, Equatable {
+        case link(name: String, repair: Bool)
+        case createFile, removeFile
+        case callback(event: String, entry: String, adding: Bool)
+    }
     public struct Plan: Sendable {
         public let agent: BridgeAgent
+        public let action: Action
         public let changed: Bool
-        public let summary: String
-        fileprivate let action: Action
+        public let changes: [Change]
+        /// The original file's backup is gone: only owned entries are removed.
+        public let backupMissing: Bool
+        public var summary: String {
+            var lines = [agent.configPath + " (non-blocking callbacks only)"]
+            if backupMissing {
+                lines.append("Backup not found: removing only Agent Dashboard entries; other content, including any empty hook lists, stays as it is now.")
+            }
+            guard changed else { return (lines + ["No change."]).joined(separator:"\n") }
+            for change in changes {
+                switch change {
+                case let .link(name,repair): lines.append(repair ? "~ back up and repair stable link: " + name : "+ stable helper link: " + name)
+                case .createFile: lines.append("+ personal hook file")
+                case .removeFile: lines.append("- personal hook file (originally absent)")
+                case let .callback(event,entry,adding): lines.append((adding ? "+ " : "- ") + event + ": " + entry)
+                }
+            }
+            return lines.joined(separator:"\n")
+        }
         fileprivate let before, after: Data?
         fileprivate let owner: UUID?
         fileprivate let installation: UUID?
@@ -31,23 +53,25 @@ public struct BridgeInstaller: Sendable {
 
     let home: URL
     let helpersDirectory: URL
-    public init(home: URL, helpersDirectory: URL) { self.home = home; self.helpersDirectory = helpersDirectory }
-    private func homeDir() throws -> BridgeDirectory { try .anchor(home) }
+    private let roots: BridgeInstallRoots
+    /// The user-run installer.
+    public init(home: URL, helpersDirectory: URL) { self.init(roots:.walking(home:home),helpersDirectory:helpersDirectory) }
+    public init(roots: BridgeInstallRoots, helpersDirectory: URL) {
+        self.roots = roots; home = roots.home; self.helpersDirectory = helpersDirectory
+    }
     public func profileExists(_ agent: BridgeAgent) throws -> Bool {
-        do { _ = try homeDir().child(Self.profile(agent)); return true }
+        do { _ = try roots.open(.init(agent),false); return true }
         catch BridgeFailure.absent { return false }
     }
-    private func meta(create: Bool = false) throws -> BridgeDirectory {
-        try homeDir().child(".agent-dashboard",create:create,privateMode:true)
-    }
+    private func meta(create: Bool = false) throws -> BridgeDirectory { try roots.open(.dashboard,create) }
     private func receipts(create: Bool = false) throws -> BridgeDirectory {
         try meta(create:create).child("installer",create:create,privateMode:true)
     }
     private func config(_ agent: BridgeAgent, createHooks: Bool = false) throws -> (BridgeDirectory,String) {
         switch agent {
-        case .claude: return (try homeDir().child(".claude"),"settings.json")
-        case .codex: return (try homeDir().child(".codex"),"hooks.json")
-        case .copilot: return (try homeDir().child(".copilot").child("hooks",create:createHooks),"agent-dashboard.json")
+        case .claude: return (try roots.open(.claude,false),"settings.json")
+        case .codex: return (try roots.open(.codex,false),"hooks.json")
+        case .copilot: return (try roots.open(.copilot,false).child("hooks",create:createHooks),"agent-dashboard.json")
         }
     }
     private func readConfig(_ agent: BridgeAgent) throws -> BridgeDirectory.File? {
@@ -150,27 +174,24 @@ public struct BridgeInstaller: Sendable {
             if record == nil, links.contains(where: { wantedLinks[$0.key] != $0.value }) {throw BridgeFailure.unowned}
         }
         let repair = action == .install && links != wantedLinks
-        let changes = after != file?.data || (action == .uninstall && record != nil) || repair
-        var lines = [agent.configPath + " (non-blocking callbacks only)"]
-        if backupMissing {
-            lines.append("Backup not found: removing only Agent Dashboard entries; other content, including any empty hook lists, stays as it is now.")
-        }
-        if changes {
+        let changed = after != file?.data || (action == .uninstall && record != nil) || repair
+        var changes: [Change] = []
+        if changed {
             if repair { for key in wantedLinks.keys.sorted() where wantedLinks[key] != links[key] {
-                lines.append(links[key] == nil ? "+ stable helper link: " + key : "~ back up and repair stable link: " + key)
+                changes.append(.link(name:key,repair:links[key] != nil))
             } }
-            if file == nil && after != nil { lines.append("+ personal hook file") }
-            if file != nil && after == nil { lines.append("- personal hook file (originally absent)") }
+            if file == nil && after != nil { changes.append(.createFile) }
+            if file != nil && after == nil { changes.append(.removeFile) }
             let afterConfig = try HookConfig(agent:agent,existing:after,installation:installation)
             for event in agent.callbacks {
                 guard try beforeConfig.has(event) != afterConfig.has(event) else { continue }
                 guard let installation else { throw BridgeFailure.unowned }
                 let entry = try JSONSerialization.data(withJSONObject: HookConfig.entry(agent,event,installation:installation),
                                                        options:[.sortedKeys,.withoutEscapingSlashes])
-                lines.append((action == .install ? "+ " : "- ") + event + ": " + String(decoding:entry,as:UTF8.self))
+                changes.append(.callback(event:event,entry:String(decoding:entry,as:UTF8.self),adding:action == .install))
             }
-        } else { lines.append("No change.") }
-        return Plan(agent:agent,changed:changes,summary:lines.joined(separator:"\n"),action:action,
+        }
+        return Plan(agent:agent,action:action,changed:changed,changes:changes,backupMissing:backupMissing,
                     before:file?.data,after:after,owner:record?.id,installation:installation,
                     mode:file?.mode,inode:file?.inode,linkTargets:links)
     }
@@ -209,7 +230,7 @@ public struct BridgeInstaller: Sendable {
                                    st.st_mode & 0o111 != 0 else { throw BridgeFailure.notBundled }
         }
     }
-    func prepareRespond(spool: URL, executable: URL, session: UUID, tool: RespondTool,
+    package func prepareRespond(spool: URL, executable: URL, session: UUID, tool: RespondTool,
                         reviewTimeout: RespondReviewTimeout?) throws {
         try validateHelpers()
         guard RespondWriteLaunch.validSpool(spool) else { throw BridgeFailure.invalidPath }
@@ -225,7 +246,7 @@ public struct BridgeInstaller: Sendable {
         guard try mailbox.currentRespondOwner() == owner else { throw BridgeFailure.changed }
     }
 
-    func prepareCodexNotice(spool: URL, executable: URL, permit: UUID) throws {
+    package func prepareCodexNotice(spool: URL, executable: URL, permit: UUID) throws {
         try validateHelpers()
         guard RespondWriteLaunch.validSpool(spool) else { throw BridgeFailure.invalidPath }
         let mailbox = try IslandPermissionMailbox(directory:spool,lane:.codexShell)
@@ -266,7 +287,7 @@ public struct BridgeInstaller: Sendable {
         if p.action == .install, currentReceipt?.revoked == true { throw BridgeFailure.changed }
         // Never invent an agent installation; only a verified personal hook
         // subdirectory (Copilot) may need creating inside an existing profile.
-        let profile = try homeDir().child(Self.profile(p.agent))
+        let profile = try roots.open(.init(p.agent),false)
         var createdHooksDirectory = false
         if p.agent == .copilot && p.action == .install {
             do { _ = try profile.child("hooks") } catch BridgeFailure.absent { createdHooksDirectory = true }

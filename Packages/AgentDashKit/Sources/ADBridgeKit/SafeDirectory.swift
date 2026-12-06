@@ -3,6 +3,8 @@ import Foundation
 
 public enum BridgeFailure: Error, Equatable {
     case invalidPath, absent, unsafeFile, io, tooLarge, badConfiguration, changed, unsupported, notBundled, unowned
+    /// Access was refused: file permissions, or no current sandbox grant.
+    case denied
 }
 
 /// Anchor all access to an opened directory. Never follow a symlink in a
@@ -15,13 +17,17 @@ package final class BridgeDirectory: @unchecked Sendable {
 
     /// A scoped bookmark grants access to the directory, not its ancestors.
     /// Verify the path of the opened descriptor before reading or deleting anything.
-    package static func selected(_ url: URL, expectedPath: String) throws -> BridgeDirectory {
+    package static func selected(_ url: URL, expectedPath: String, privateMode: Bool = true) throws -> BridgeDirectory {
         guard url.isFileURL else { throw BridgeFailure.invalidPath }
         let fd = open(url.path, dirFlags)
-        guard fd >= 0 else { throw BridgeFailure.absent }
+        guard fd >= 0 else { throw Self.openFailure(errno) }
         let selected = BridgeDirectory(fd)
-        try selected.checkPath(expectedPath)
+        try selected.checkPath(expectedPath,privateMode:privateMode)
         return selected
+    }
+    /// Missing, refused by the sandbox, or unsafe (for example a symlink).
+    private static func openFailure(_ code: Int32) -> BridgeFailure {
+        switch code { case ENOENT: .absent; case EPERM, EACCES: .denied; default: .unsafeFile }
     }
     package func checkPath(_ expected: String, privateMode: Bool = true) throws {
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
@@ -124,9 +130,11 @@ package final class BridgeDirectory: @unchecked Sendable {
     package func child(_ name: String, create: Bool = false, ownership: Bool = true,
                privateMode: Bool = false) throws -> BridgeDirectory {
         try Self.name(name)
-        if create, mkdirat(fd, name, 0o700) == -1, errno != EEXIST { throw BridgeFailure.io }
+        if create, mkdirat(fd, name, 0o700) == -1, errno != EEXIST {
+            throw errno == EPERM || errno == EACCES ? BridgeFailure.denied : .io
+        }
         let next = openat(fd, name, Self.dirFlags, 0)
-        guard next >= 0 else { throw errno == ENOENT ? BridgeFailure.absent : .unsafeFile }
+        guard next >= 0 else { throw Self.openFailure(errno) }
         let result = BridgeDirectory(next)
         try result.validate(owner: ownership, privateMode: privateMode)
         return result
@@ -202,7 +210,7 @@ package final class BridgeDirectory: @unchecked Sendable {
         try Self.name(name)
         let tmp = ".adb-" + UUID().uuidString + ".tmp"
         let file = openat(fd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard file >= 0 else { throw BridgeFailure.io }
+        guard file >= 0 else { throw errno == EPERM || errno == EACCES ? BridgeFailure.denied : .io }
         defer { close(file); unlinkat(fd, tmp, 0) }
         try data.withUnsafeBytes { buffer in
             guard let start = buffer.baseAddress else { return }

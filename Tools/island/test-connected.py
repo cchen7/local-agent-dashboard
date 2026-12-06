@@ -25,7 +25,8 @@ def run():
                     "do { exit(try run(home: home, helpersDirectory: URL(fileURLWithPath:" +json.dumps(str(helpers))+
                     "), arguments: Array(CommandLine.arguments.dropFirst()))) } catch { exit(1) }")
             main.write_text("import Foundation\nimport Darwin\nlet home = URL(fileURLWithPath:"+json.dumps(str(home))+")\n"+body)
-            sources = sorted((ROOT/"ADBridgeKit").glob("*.swift")) + [
+            sources = sorted((ROOT/"ADBridgeKit").glob("*.swift")) + (
+                sorted((ROOT/"ADHooksKit").glob("*.swift")) if target=="ADHooksCLI" else []) + [
                 p for p in sorted((ROOT/target).glob("*.swift")) if p.name!="main.swift"]
             subprocess.run(["/usr/bin/xcrun","swiftc","-swift-version","6","-O","-whole-module-optimization",
                             "-module-cache-path",str(root/"modules"),"-package-name","AgentDashKit",
