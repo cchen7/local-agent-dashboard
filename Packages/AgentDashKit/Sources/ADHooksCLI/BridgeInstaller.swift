@@ -139,7 +139,9 @@ public struct BridgeInstaller: Sendable {
         let repair = action == .install && links != wantedLinks
         let changes = after != file?.data || (action == .uninstall && record != nil) || repair
         var lines = [agent.configPath + " (non-blocking callbacks only)"]
-        if backupMissing { lines.append("Backup not found: removing only Agent Dashboard entries; other content stays as it is now.") }
+        if backupMissing {
+            lines.append("Backup not found: removing only Agent Dashboard entries; other content, including any empty hook lists, stays as it is now.")
+        }
         if changes {
             if repair { for key in wantedLinks.keys.sorted() where wantedLinks[key] != links[key] {
                 lines.append(links[key] == nil ? "+ stable helper link: " + key : "~ back up and repair stable link: " + key)
@@ -165,11 +167,12 @@ public struct BridgeInstaller: Sendable {
             return try BridgeJSON.decode([String:String].self,file.data)
         } catch BridgeFailure.absent { return nil }
     }
-    /// Both stable links resolve to executable regular files.
+    /// Both stable links name executable regular files directly, as
+    /// `validateHelpers` requires of the running copy (no further symlink).
     private static func usable(_ links: [String:String]) -> Bool {
         links.count == 2 && links.values.allSatisfy { target in
             var st = stat()
-            return stat(target,&st) == 0 && st.st_mode & S_IFMT == S_IFREG && st.st_mode & 0o111 != 0
+            return lstat(target,&st) == 0 && st.st_mode & S_IFMT == S_IFREG && st.st_mode & 0o111 != 0
         }
     }
     private var wantedLinks: [String:String] {

@@ -450,7 +450,7 @@ func statusFromAnotherAppCopyKeepsTheInstallation() throws {
     }
     let second = BridgeInstaller(home:root,helpersDirectory:other)
     #expect(try second.refreshStatus().installations[.claude] == installation)
-    #expect(try first.status().installations[.claude] == installation)
+    #expect(first.status().installations[.claude] == installation)
     // Once the linked copy is gone, the registration really is broken.
     try fm.removeItem(at:root.appendingPathComponent("Test.app"))
     #expect(second.status().agents.first(where:{ $0.agent == .claude })?.state == .error)
@@ -482,7 +482,9 @@ func uninstallWithoutBackupRemovesOnlyOwnedEntries() throws {
 
 @Test("IN-5: confirmed changes print the remaining steps")
 func installerFollowUpNamesTheRemainingSteps() {
-    #expect(followUp(.install).contains("Restart running Claude Code"))
-    #expect(followUp(.install).contains("Choose hook folder"))
-    #expect(followUp(.uninstall).contains("Restart running"))
+    #expect(followUp(.install,agents:[.claude]).contains("Claude Code sessions that were already running"))
+    #expect(!followUp(.install,agents:[.claude]).contains("Copilot"))
+    #expect(followUp(.install,agents:[.claude,.copilot]).contains("Claude Code and Copilot CLI"))
+    #expect(followUp(.install,agents:[.copilot]).contains("Choose hook folder"))
+    #expect(followUp(.uninstall,agents:[.copilot]).contains("Copilot CLI sessions"))
 }

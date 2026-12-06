@@ -1670,8 +1670,10 @@ Uninstall refused to proceed when the user had deleted the config backup,
 leaving the hooks registered and reinstall a no-op. It now removes only the
 owned entries, as it already did after intervening edits, and says that the
 backup is missing. Confirmed install and uninstall print the remaining steps:
-restart running sessions, connect the folder in Settings, and uninstall or
-reinstall when the App moves.
+sessions already running may need a restart (agent reload behavior is not
+claimed), connect the folder in Settings, and uninstall or reinstall when the
+App moves. Status requires both stable links to name regular executable files
+directly, like the running copy's own helper check.
 
 Spool expiry stays with the App (FR-001 §5.3, SPEC §19.2): while the App is
 not connected, lifecycle records remain until it next connects and prunes.

@@ -73,20 +73,21 @@ func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 
     if dry || !plans.contains(where:\.changed) { return 0 }
     if !yes { print("Apply the changes shown above? Type yes to continue:"); guard readLine()=="yes" else { print("No changes applied."); return 0 } }
     for p in plans { try installer.apply(p) }
-    if plans.contains(where:\.changed) { print(followUp(action)) }
+    print(followUp(action, agents:plans.filter(\.changed).map(\.agent)))
     return 0
 }
 
 /// IN-5: what the user still has to do after a confirmed change.
-func followUp(_ action: BridgeInstaller.Action) -> String {
+func followUp(_ action: BridgeInstaller.Action, agents: [BridgeAgent]) -> String {
+    let names = agents.map { $0 == .claude ? "Claude Code" : "Copilot CLI" }.joined(separator:" and ")
     switch action {
     case .install:
         return """
-        Done. Restart running Claude Code or Copilot CLI sessions so they load the new hooks.
+        Done. \(names) sessions that were already running may not report to Agent Dashboard until restarted.
         In Agent Dashboard, open Settings > Island and use Choose hook folder… to connect ~/.agent-dashboard/island.
         If you move or delete Agent Dashboard, run uninstall first, or run install again from the new location.
         """
     case .uninstall:
-        return "Done. Restart running Claude Code or Copilot CLI sessions so they stop calling the removed hooks."
+        return "Done. \(names) sessions that were already running may still try the removed hooks until restarted."
     }
 }
