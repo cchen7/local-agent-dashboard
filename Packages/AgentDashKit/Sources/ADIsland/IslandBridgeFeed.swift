@@ -305,6 +305,7 @@ public enum IslandBridgeFeed {
         let key = SessionKey(agent:agentKind(event.agent), nativeID:event.sessionID)
         let kind: IslandConnectionEvent.Kind = switch event.event {
         case .sessionStart: .start; case .promptSubmit: .prompt; case .sessionEnd: .end
+        case .permissionNotice: .attention; case .turnStop: .stop; case .turnFail: .fail
         }
         return .init(key, at:event.timestamp, kind:kind, terminal:event.terminal.map {
             .init(bundleID:$0.bundleID,directory:$0.cwd,tty:$0.tty,

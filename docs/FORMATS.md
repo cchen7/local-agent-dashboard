@@ -242,8 +242,12 @@ immutable Copilot records can fill missing evidence without replacing the text.
 ## Island lifecycle spool (local protocol v1)
 
 Terminal and directory evidence originates in a validated `session_start`
-record. The snapshot replays the latest start/end and the latest prompt when
-it follows that boundary. Each keeps its own timestamp. The App ignores copied
+record. Claude Code callbacks also produce `notify_permission` (a
+`Notification` whose `notification_type` is `permission_prompt`),
+`turn_stop` (`Stop`) and `turn_fail` (`StopFailure`). These carry only the
+session ID and time; other notification types are ignored. Only start and end
+are lifecycle boundaries. The snapshot replays the latest start/end and the
+latest activity (prompt, notice or turn end) when it follows that boundary. Each keeps its own timestamp. The App ignores copied
 terminal fields in prompt records from older helpers; those fields did not
 establish a new lifecycle or extend the start's 24-hour validity. If distinct
 starts share the latest boundary's millisecond, retain two of them in the
@@ -276,7 +280,7 @@ Automation from the ordinary App. See the [M6 gates](DEVELOPMENT_PLAN.md#m6-dyna
 
 | Experiment | Verified scope and disposition |
 |---|---|
-| EXP-I1 · Callback and session fields | The [Connected report](reports/M6-CONNECTED.md) limits shared registration to six lifecycle callbacks. The merged contract uses `SessionStart`, `UserPromptSubmit`, `SessionEnd` and `session_id` for Claude Code, and `sessionStart`, `userPromptSubmitted`, `sessionEnd` and `sessionId` for Copilot CLI. The bridge validates and normalizes these fields to start, prompt and end. [PR #52](https://github.com/cchen7/local-agent-dashboard/pull/52) exercised the helper subprocesses on disposable profiles and the signed App with synthetic events. A separate packaged Respond path qualifies only the scoped Claude callbacks described below. |
+| EXP-I1 · Callback and session fields | The [Connected report](reports/M6-CONNECTED.md) limits shared registration to non-blocking lifecycle callbacks (six for Claude Code, three for Copilot CLI). The merged contract uses `SessionStart`, `UserPromptSubmit`, `SessionEnd`, `Notification` (permission prompts only), `Stop`, `StopFailure` and `session_id` for Claude Code; the [Claude lifecycle report](reports/M6-CLAUDE-LIFECYCLE-EVENTS.md) records their observed order on CLI 2.1.337, including that choosing No or pressing Escape produces no later callback. Copilot CLI uses `sessionStart`, `userPromptSubmitted`, `sessionEnd` and `sessionId`. The bridge validates and normalizes these fields to start, prompt, end, permission notice, turn stop and turn failure. [PR #52](https://github.com/cchen7/local-agent-dashboard/pull/52) exercised the helper subprocesses on disposable profiles and the signed App with synthetic events. A separate packaged Respond path qualifies only the scoped Claude callbacks described below. |
 | EXP-I2 · Safe release back to the client | The [attached-terminal test of Claude Code CLI 2.1.337](reports/M6-CLAUDE-CLI-PERMISSION-FALLBACK.md) verified that empty output, no-decision JSON and timeout left the native Write prompt without execution. The packaged runs below extend that evidence to explicit single-session Claude launches. A separate [Codex CLI 0.173.0 run](reports/M6-CODEX-CLI-PERMISSION-FALLBACK.md) verified native shell confirmation with no execution on the same fallback conditions, plus one-time launch isolation. It did not qualify packaged Codex Respond, a desktop client, shared registration or an actual provider. |
 | EXP-I3 · Other agents' questions or plans | No supported answer round trip has been verified. Keep such decisions in the native client; the Island cannot grant or answer them. |
 | EXP-I4 · Signed sandbox and consent | PR #52 verified explicit folder selection, bookmark restore, and rejection of a replaced directory in the signed SyntheticQA App. The distribution helper signature check was a separate run. This qualifies the selected-spool path; the ordinary App has no Apple Events grant or precise Jump qualification. |

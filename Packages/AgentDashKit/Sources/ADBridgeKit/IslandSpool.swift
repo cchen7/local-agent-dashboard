@@ -231,7 +231,7 @@ public struct IslandSpool: Sendable {
     }
     private static func retained(_ history: [Checkpoint]) -> [Checkpoint] {
         guard let latest = history.last else { return [] }
-        guard let boundary = history.last(where: { $0.event.event != .promptSubmit }) else { return [latest] }
+        guard let boundary = history.last(where: { $0.event.event.isBoundary }) else { return [latest] }
         var result = [boundary]
         if boundary.event.event == .sessionStart,
            let tied = history.last(where: {
@@ -243,7 +243,10 @@ public struct IslandSpool: Sendable {
         return result
     }
     private static func order(_ e: BridgeEvent) -> Int {
-        switch e.event {case .sessionStart: 0; case .promptSubmit: 1; case .sessionEnd: 2}
+        switch e.event {
+        case .sessionStart: 0; case .promptSubmit: 1; case .permissionNotice: 2
+        case .turnStop: 3; case .turnFail: 4; case .sessionEnd: 5
+        }
     }
     private static func older(_ l: BridgeEvent, _ r: BridgeEvent) -> Bool {
         if l.timestamp != r.timestamp { return l.timestamp < r.timestamp }

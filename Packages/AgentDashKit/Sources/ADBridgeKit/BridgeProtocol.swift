@@ -6,14 +6,34 @@ public enum BridgeAgent: String, CaseIterable, Codable, Sendable {
     public var configPath: String {
         switch self { case .claude: "~/.claude/settings.json"; case .copilot: "~/.copilot/hooks/agent-dashboard.json" }
     }
+    /// Every registered non-blocking callback. The first three are the original
+    /// registration; later ones are added by a confirmed reinstall.
     package var callbacks: [String] {
-        switch self { case .claude: ["SessionStart","UserPromptSubmit","SessionEnd"]
+        switch self { case .claude: ["SessionStart","UserPromptSubmit","SessionEnd","Notification","Stop","StopFailure"]
         case .copilot: ["sessionStart","userPromptSubmitted","sessionEnd"] }
+    }
+    /// A registration with these keeps working; it lacks only later callbacks.
+    package var requiredCallbacks: [String] { Array(callbacks.prefix(3)) }
+    package func kind(of callback: String) -> BridgeEventKind? {
+        switch callback {
+        case "SessionStart","sessionStart": .sessionStart
+        case "UserPromptSubmit","userPromptSubmitted": .promptSubmit
+        case "SessionEnd","sessionEnd": .sessionEnd
+        case "Notification": .permissionNotice
+        case "Stop": .turnStop
+        case "StopFailure": .turnFail
+        default: nil
+        }
     }
 }
 
 public enum BridgeEventKind: String, Codable, Sendable {
     case sessionStart = "session_start", promptSubmit = "prompt_submit", sessionEnd = "session_end"
+    /// The CLI shows its own permission prompt (EXP-I1). Not a request.
+    case permissionNotice = "notify_permission"
+    /// The turn ended normally, or with an API failure.
+    case turnStop = "turn_stop", turnFail = "turn_fail"
+    package var isBoundary: Bool { self == .sessionStart || self == .sessionEnd }
 }
 public struct BridgeTerminal: Codable, Equatable, Sendable {
     public let bundleID: String
@@ -147,8 +167,13 @@ public struct BridgeInstallRow: Codable, Sendable {
     public let state: BridgeInstallState
     public let configPath: String
     public let installationID: UUID?
-    package init(agent: BridgeAgent, state: BridgeInstallState, configPath: String, installationID: UUID? = nil) {
+    /// Installed and working, but a confirmed reinstall would add callbacks
+    /// that this version understands (absent in records from older installers).
+    public let updateAvailable: Bool?
+    package init(agent: BridgeAgent, state: BridgeInstallState, configPath: String, installationID: UUID? = nil,
+                 updateAvailable: Bool? = nil) {
         self.agent = agent; self.state = state; self.configPath = configPath; self.installationID = installationID
+        self.updateAvailable = updateAvailable
     }
 }
 public struct BridgeInstallStatus: Codable, Sendable {
@@ -184,17 +209,19 @@ package enum BridgeJSON {
 }
 
 /// Only observed lifecycle hooks are parsed. No tool arguments, prompts,
-/// transcript paths, free text or decisions are written to disk.
+/// messages, errors, transcript paths, free text or decisions are written to disk.
 public enum BridgeInput {
     public static func event(agent: BridgeAgent, installationID: UUID, callback: String, input: Data,
                              environment: [String:String], tty: String? = nil, parent: Int32? = nil,
                              now: Date = .now) throws -> BridgeEvent? {
         if agent == .claude, environment["GROK_SESSION_ID"] != nil || environment["GROK_HOOK_EVENT"] != nil { return nil }
-        guard let index = agent.callbacks.firstIndex(of: callback) else { throw BridgeFailure.unsupported }
+        guard agent.callbacks.contains(callback), let action = agent.kind(of: callback) else { throw BridgeFailure.unsupported }
         guard input.count <= 256 * 1024, let p = try JSONSerialization.jsonObject(with: input) as? [String:Any],
               let sid = p[agent == .claude ? "session_id" : "sessionId"] as? String, BridgeEvent.validID(sid),
               agent != .claude || (p["hook_event_name"] as? String) == callback else { throw BridgeFailure.badConfiguration }
-        let action: BridgeEventKind = [.sessionStart,.promptSubmit,.sessionEnd][index]
+        // Other notifications (idle reminders, authentication) are not
+        // the user's attention to a pending terminal decision.
+        if action == .permissionNotice, p["notification_type"] as? String != "permission_prompt" { return nil }
         let terminal = action == .sessionStart
             ? BridgeTerminal.capture(agent:agent,environment:environment,cwd:p["cwd"] as? String,tty:tty,from:parent)
             : nil

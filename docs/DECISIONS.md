@@ -1678,3 +1678,19 @@ directly, like the running copy's own helper check.
 Spool expiry stays with the App (FR-001 §5.3, SPEC §19.2): while the App is
 not connected, lifecycle records remain until it next connects and prunes.
 Uninstalling every agent leaves the private folder for the user to remove.
+
+## DEV-156 — Register Claude permission notices and turn ends as lifecycle callbacks (EXP-I1, ISL-4, ISL-60)
+
+EXP-I1 on Claude Code CLI 2.1.337 observed a non-blocking `Notification`
+with `notification_type: "permission_prompt"` whenever the CLI showed its own
+permission prompt, `Stop` at the end of each turn and `StopFailure` after an
+API error. The shared Claude registration adds these three callbacks. The
+bridge keeps only the event kind, session ID and time; idle and other
+notifications produce no record. Start and end remain the only lifecycle
+boundaries, so terminal hints and recovery are unchanged. A registration
+made by an earlier installer keeps working: status stays installed and
+reports that a confirmed reinstall would add the new callbacks, and install
+adds only the missing entries. None of the callbacks blocks, prints or
+answers; the CLI keeps its native prompt. Because choosing No or pressing
+Escape produces no later callback, the App must not treat a notice as
+pending once the indexed transcript records newer activity.

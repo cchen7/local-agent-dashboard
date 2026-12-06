@@ -2,7 +2,10 @@ import Foundation
 
 /// Facts learned from a validated local non-blocking hook; never a permission request.
 public struct IslandConnectionEvent: Sendable {
-    public enum Kind: Int, Sendable { case start, prompt, end }
+    /// The raw value orders events stamped in the same millisecond.
+    /// `attention` means the CLI shows its own permission prompt; `stop` and
+    /// `fail` end a turn. Only `start` and `end` are lifecycle boundaries.
+    public enum Kind: Int, Sendable { case start, prompt, attention, stop, fail, end }
     public let session: SessionKey
     public let at: Date
     public let kind: Kind
@@ -40,6 +43,8 @@ public struct ConnectedIslandSession: Identifiable, Equatable, Sendable {
     public var at: Date
     public var terminal: IslandTerminalRecord?
     public var prompted: Bool
+    /// The latest non-boundary activity, or `start` when there is none.
+    public var latest: IslandConnectionEvent.Kind
     fileprivate let boundaryID: UUID?
     fileprivate let ambiguousStart: Bool
 }
@@ -120,7 +125,7 @@ public struct IslandConnections: Sendable {
             let key = event.session
             var history = histories[key] ?? History(latest:event, boundary:nil)
             if event.follows(history.latest) { history.latest = event }
-            if event.kind != .prompt {
+            if event.kind == .start || event.kind == .end {
                 if let boundary = history.boundary,
                    event.kind == .start, boundary.kind == .start, event.at == boundary.at {
                     // The wire timestamp has millisecond precision. Different
@@ -144,7 +149,7 @@ public struct IslandConnections: Sendable {
             guard latest.kind != .end else { active.removeValue(forKey:key); continue }
             let boundary = history.boundary.flatMap { $0.at >= cutoff ? $0 : nil }
             active[key] = .init(id:key, at:latest.at, terminal:history.terminal(since:cutoff),
-                                prompted:latest.kind == .prompt, boundaryID:boundary?.recordID,
+                                prompted:latest.kind == .prompt, latest:latest.kind, boundaryID:boundary?.recordID,
                                 ambiguousStart:boundary != nil && history.ambiguousStart)
         }
     }

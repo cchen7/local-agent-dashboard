@@ -145,9 +145,14 @@ struct HookConfig {
     }
     func managedCount() throws -> Int { try agent.callbacks.reduce(0) { try $0 + owned($1).count } }
     func has(_ event: String) throws -> Bool { try owned(event).contains { !$0.foreign } }
-    func namesInstalled() throws -> Bool { try agent.callbacks.allSatisfy {
-        let rows=try owned($0); return rows.count == 1 && rows.first?.modified == false && rows.first?.foreign == false
+    /// The original callbacks are present exactly once and unmodified; a later
+    /// callback is either absent (an older registration) or present the same way.
+    func namesInstalled() throws -> Bool { try agent.callbacks.allSatisfy { name in
+        let rows=try owned(name)
+        if rows.isEmpty { return !agent.requiredCallbacks.contains(name) }
+        return rows.count == 1 && rows.first?.modified == false && rows.first?.foreign == false
     } }
+    func missingCallbacks() throws -> [String] { try agent.callbacks.filter { try owned($0).isEmpty } }
     mutating func add() throws {
         guard let installation else { throw BridgeFailure.unowned }
         if agent == .copilot, try root().fields?["version"] == nil {
