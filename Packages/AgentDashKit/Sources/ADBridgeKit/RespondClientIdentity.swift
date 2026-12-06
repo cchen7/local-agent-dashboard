@@ -18,7 +18,7 @@ package enum RespondClientIdentity {
     private static let codexBuilds = CodexShellRegistration.verifiedBuilds
         .map { "cdhash H\"" + $0.cdhash + "\"" }.joined(separator:" or ")
 
-    private static func requirement(_ client: Client) -> SecRequirement? {
+    package static func requirement(_ client: Client) -> SecRequirement? {
         let constraint = client == .claude ? claudeRequirement : codexRequirement
         var requirement: SecRequirement?
         guard SecRequirementCreateWithString(constraint as CFString, [], &requirement) == errSecSuccess

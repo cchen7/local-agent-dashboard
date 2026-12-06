@@ -8,8 +8,9 @@ package struct CodexShellRegistration: Sendable {
     /// Homebrew Codex CLI builds that passed the reminder qualification
     /// (docs/reports/M6-CODEX-CLI-PERMISSION-FALLBACK.md): the declaration's
     /// trust hash, the callback fields, native fallback after empty output and
-    /// after a timeout, and the direct-parent binding. Add a build only after
-    /// repeating that check on its exact signed binary.
+    /// after a timeout, the direct-parent binding, and coexistence with trusted
+    /// `hooks.json` entries. Add a build only after repeating that check on its
+    /// exact signed binary.
     package static let verifiedBuilds: [(version: String, cdhash: String)] = [
         ("0.173.0","7276e4c63cee1ed08136769b0762924dd20f0c8b"),
         ("0.174.0","210255e0490ae2adec1210cf3c40fb558e0ef5e7"),

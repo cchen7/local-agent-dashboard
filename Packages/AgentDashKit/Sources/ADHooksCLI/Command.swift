@@ -27,8 +27,8 @@ func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 
                                             executable:URL(fileURLWithPath:args[3]),permit:permit)
         } catch {
             // The copied launch command starts Codex without reminders next.
-            let note = "adb-hooks: Agent Dashboard is not ready to show Codex reminders. Open it and keep "
-                + "Codex reminders on in Settings > Island, then copy a new launch command.\n"
+            let note = "adb-hooks: Agent Dashboard could not prepare reminders for this launch: it is not "
+                + "ready, or this command was already used. Copy a new launch command from Settings > Island.\n"
             FileHandle.standardError.write(Data(note.utf8))
             return 1
         }

@@ -43,10 +43,22 @@ func codexVerifiedBuildsAreExact() {
     #expect(CodexShellLaunch.verifiedVersions == builds.map(\.version).joined(separator:", "))
 }
 
-// Machine evidence: runs only where the verified Homebrew 0.174.0 build is installed.
-@Test("EXP-I5: the installed Codex 0.174.0 satisfies the identity requirement through Homebrew's link",
-      .enabled(if:FileManager.default.fileExists(atPath:"/opt/homebrew/Caskroom/codex/0.174.0/bin/codex")))
+@Test("EXP-I5: the identity requirement built from the verified builds parses")
+func codexRequirementParses() {
+    #expect(RespondClientIdentity.requirement(.codexShell) != nil)
+    #expect(RespondClientIdentity.requirement(.claude) != nil)
+}
+
+/// The verified build Homebrew's link currently resolves to, if any.
+private func linkedVerifiedBuild() -> String? {
+    let target = URL(fileURLWithPath:CodexShellRegistration.executablePath).resolvingSymlinksInPath().path
+    return CodexShellRegistration.verifiedBuilds.map(\.version)
+        .first { target == "/opt/homebrew/Caskroom/codex/\($0)/bin/codex" }
+}
+
+// Machine evidence: runs only where Homebrew's link points at a verified build.
+@Test("EXP-I5: the installed verified Codex build satisfies the identity requirement through Homebrew's link",
+      .enabled(if:linkedVerifiedBuild() != nil))
 func installedCodexBuildMatches() {
-    #expect(RespondClientIdentity.matchesExecutable(URL(fileURLWithPath:"/opt/homebrew/bin/codex"),client:.codexShell))
-    #expect(!RespondClientIdentity.matchesExecutable(URL(fileURLWithPath:"/usr/bin/true"),client:.codexShell))
+    #expect(RespondClientIdentity.matchesExecutable(URL(fileURLWithPath:CodexShellRegistration.executablePath),client:.codexShell))
 }

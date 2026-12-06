@@ -1804,9 +1804,9 @@ cannot be changed safely (for example a symlink) and exit with status 1 after
 handling the others (also when the user then declines to apply them).
 
 Not verified: Codex versions before 0.173.0 (0.173.0 accepted `Interrupt`);
-and `CODEX_HOME` (the installer always uses `~/.codex`). On 0.174.0 the
-reminder launch's `-c hooks=` declaration and trusted `hooks.json` entries
-both run in one session (DEV-160). The end-to-end run used the installer-written entries with only the
+`CODEX_HOME` (the installer always uses `~/.codex`); and, on 0.173.0, whether
+the reminder launch's `-c hooks=` declaration coexists with these trusted
+entries. On 0.174.0 both run in one session (DEV-160). The end-to-end run used the installer-written entries with only the
 helper path made absolute; hooks are on by default in 0.174.0 and no extra
 setting was needed. Uninstall leaves Codex's own trust entries in
 `config.toml`; they name hashes of entries that no longer exist.
@@ -1832,9 +1832,12 @@ direct-parent process and its arguments, and coexistence with trusted
 `hooks.json` entries. Add a build only after repeating these checks on its
 exact binary.
 
-When preparation fails, the copied command prints the reason and starts the
-user's own Codex without the session declaration. Reasons include an
-unverified build, or an App that is not running or has reminders off. This is
-a plain launch with the user's settings: no callback runs, so nothing is
-approved or blocked. Settings lists the verified versions.
+When preparation fails, the copied command prints a short message and starts
+Homebrew's `/opt/homebrew/bin/codex` without the session declaration. The
+message names an unverified build separately; other failures (an App that is
+not running or has reminders off, or a command already used) share one
+message. This is a plain launch with the user's settings: no reminder callback
+runs, so nothing is approved or blocked; the user's own `hooks.json` entries,
+including DEV-159's Connected entries, still run. Without a Homebrew Codex
+the launch fails as before. Settings lists the verified versions.
 

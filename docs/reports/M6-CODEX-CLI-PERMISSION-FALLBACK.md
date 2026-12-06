@@ -75,6 +75,6 @@ that saved their input. No personal Codex profile was used.
 | Direct parent of the callback | The Codex process itself. Its arguments start with `/opt/homebrew/bin/codex --no-daemon -c hooks={PermissionRequest…`; its image is the 0.174.0 Caskroom binary. |
 | Trusted `hooks.json` entries in the same session | Codex asked to review only the two file entries; trusting them persisted only those. `UserPromptSubmit` (file), `PermissionRequest` (launch), approval, then `Stop` (file) all ran. |
 
-When preparation is refused, the copied command printed the reason and
+When preparation was refused, the copied command printed a message and
 started `/opt/homebrew/bin/codex` with no arguments. The refusal cases were
 an unverified build and an App that is not holding the reminder reader.
