@@ -158,11 +158,15 @@ public enum IslandJumpMatcher {
 @MainActor public protocol IslandJumpWorkspace: AnyObject {
     func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp?
     func activate(_ app: IslandJumpApp) async -> Bool
+    func activate(_ app: IslandJumpApp, whileCurrent: @MainActor () -> Bool) async -> Bool
     func livePTYGeneration(for path: String) -> IslandPTYGeneration?
 }
 
 public extension IslandJumpWorkspace {
     func livePTYGeneration(for path: String) -> IslandPTYGeneration? { nil }
+    /// A workspace that can act later (the App's NSWorkspace fallback,
+    /// DEV-162) must check the router's current intent before it does.
+    func activate(_ app: IslandJumpApp, whileCurrent: @MainActor () -> Bool) async -> Bool { await activate(app) }
 }
 
 /// Deliberately absent in shipping builds until signed EXP-I4/I6 acceptance.
@@ -223,7 +227,7 @@ public enum IslandJumpOutcome: Equatable, Sendable {
             return actionIsCurrent()
         }
         func activate() async -> IslandJumpOutcome {
-            guard willAct(), await workspace.activate(app), stillCurrent() else { return .unavailable }
+            guard willAct(), await workspace.activate(app,whileCurrent:stillCurrent), stillCurrent() else { return .unavailable }
             return .activated
         }
         if let selection, selection.hint != hint || selection.app != app { return await activate() }

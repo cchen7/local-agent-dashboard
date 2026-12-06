@@ -337,3 +337,27 @@ func iTermRequiresBothTheExactTTYAndStableGUID() throws {
                               isCurrent:{ current }) == .unavailable)
     #expect(driver.focused.isEmpty && space.activated == 1)
 }
+
+/// DEV-162: a workspace that acts later (the App's NSWorkspace fallback)
+/// receives the router's own current-intent check, not only cancellation.
+@MainActor private final class CurrencyWorkspace: IslandJumpWorkspace {
+    let base = FakeWorkspace()
+    var observed: [Bool] = []
+    var flip: (() -> Void)?
+    func runningApp(bundleID: String, matching process: IslandProcessIdentity) -> IslandJumpApp? {
+        base.runningApp(bundleID:bundleID,matching:process)
+    }
+    func activate(_ app: IslandJumpApp) async -> Bool { true }
+    func activate(_ app: IslandJumpApp, whileCurrent: @MainActor () -> Bool) async -> Bool {
+        observed.append(whileCurrent()); flip?(); observed.append(whileCurrent())
+        return false
+    }
+}
+
+@Test @MainActor func routerPassesItsCurrentIntentToTheWorkspace() async {
+    let ws = CurrencyWorkspace(), router = IslandJumpRouter(workspace:ws)
+    var current = true
+    ws.flip = { current = false }
+    #expect(await router.jump(hint(),preciseOptIn:false,isCurrent:{ current }) == .unavailable)
+    #expect(ws.observed == [true,false])
+}
