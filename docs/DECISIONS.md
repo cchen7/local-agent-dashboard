@@ -1693,7 +1693,13 @@ reports that a confirmed reinstall would add the new callbacks, and install
 adds only the missing entries. None of the callbacks blocks, prints or
 answers; the CLI keeps its native prompt. Because choosing No or pressing
 Escape produces no later callback, the App must not treat a notice as
-pending once the indexed transcript records newer activity.
+pending once the indexed transcript records newer activity. A notice keeps the
+turn in progress for Connected state. An App copy older than this change
+counts the new records as skipped hook records and removes them. Uninstall
+rebuilds the registration that is actually present, so a file written by an
+earlier three-callback installer is still restored byte for byte. Only the
+versions named here were tested; whether older CLI versions accept the new
+callback names is unverified.
 
 ## DEV-157 — Register Copilot permission notices and turn ends; accept its lazy start (EXP-I1, ISL-4, ISL-60)
 
@@ -1705,9 +1711,9 @@ and `Stop` (DEV-156). `errorOccurred` is not registered: it repeats for each
 retry, always as recoverable, and does not end the turn.
 
 Copilot reports `sessionStart` about 20 ms after the first prompt of a new or
-resumed session. A Copilot start no more than 5 seconds after a prompt
-therefore keeps that prompt as the session's latest activity, in either
-arrival order; it is still the lifecycle boundary that supplies terminal
-evidence. Session journals also keep that prompt, so recovery after an App
-restart gives the same state. Claude Code reports its start at launch, so its
+resumed session. A Copilot start no more than 5 seconds after a prompt,
+with no end between them, therefore keeps that prompt as the session's latest
+activity in any arrival order; it is still the lifecycle boundary that
+supplies terminal evidence. Session journals also keep that prompt unless an
+end follows it, so recovery after an App restart gives the same state. Claude Code reports its start at launch, so its
 ordering is unchanged.

@@ -615,6 +615,16 @@ func recoveryKeepsCopilotPromptBeforeLazyStart() throws {
         try spool.record(e)
     }
     #expect(try IslandSpool(directory:root).sessionSnapshot().map(\.event) == [.promptSubmit,.sessionStart])
+    // An end between the prompt and a later start keeps only that start.
+    let other = try temp(); defer { try? FileManager.default.removeItem(at:other) }
+    let separated = try spoolFixture(other)
+    for (i,name) in ["userPromptSubmitted","sessionEnd","sessionStart"].enumerated() {
+        let e = try #require(try BridgeInput.event(agent:.copilot,installationID:fixtureInstallation,callback:name,
+                                                   input:copilotCallback(["source":"resume"]),environment:["TERM_PROGRAM":"iTerm.app"],
+                                                   now:now.addingTimeInterval(Double(i)/50)))
+        try separated.record(e)
+    }
+    #expect(try IslandSpool(directory:other).sessionSnapshot().map(\.event) == [.sessionStart])
 }
 
 @Test("IN-6: a Copilot install registers notification and agentStop; an older file reports an update")
@@ -633,4 +643,29 @@ func copilotInstallRegistersAttentionCallbacks() throws {
     document["hooks"] = hooks
     try JSONSerialization.data(withJSONObject:document).write(to:file)
     #expect(row()?.state == .installed && row()?.updateAvailable == true)
+}
+
+@Test("IN-6: uninstall restores the exact original after an earlier three-callback registration")
+func uninstallRestoresOlderRegistrationExactly() throws {
+    for agent in BridgeAgent.allCases {
+        let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+        let fm = FileManager.default
+        try fm.createDirectory(at:root.appendingPathComponent(agent == .claude ? ".claude" : ".copilot"),withIntermediateDirectories:false)
+        let file = root.appendingPathComponent(agent == .claude ? ".claude/settings.json" : ".copilot/hooks/agent-dashboard.json")
+        let original: Data? = agent == .claude ? Data("{\n  \"model\":  \"unchanged\"\n}\n".utf8) : nil
+        if let original { try original.write(to:file); chmod(file.path,0o600) }
+        let installer = try installerFixture(root)
+        try installer.apply(installer.plan(.install,agent:agent))
+        let installation = try #require(installer.status().agents.first(where:{ $0.agent == agent })?.installationID)
+        // Rewrite the file exactly as the previous installer produced it.
+        var older = try HookConfig(agent:agent,existing:original,installation:installation)
+        try older.add(only:agent.requiredCallbacks)
+        try older.data.write(to:file)
+        #expect(installer.status().agents.first(where:{ $0.agent == agent })?.updateAvailable == true)
+        let plan = try installer.plan(.uninstall,agent:agent)
+        #expect(!plan.summary.contains("Backup not found"))
+        try installer.apply(plan)
+        if let original { #expect(try Data(contentsOf:file) == original) }
+        else { #expect(!fm.fileExists(atPath:file.path)) }   // as after any uninstall, a safety backup may remain
+    }
 }

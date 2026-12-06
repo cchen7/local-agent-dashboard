@@ -151,4 +151,25 @@ func copilotLazyStartKeepsPrompt() {
     #expect(state.active[id]?.prompted == false)
     state.apply([.init(id, at: now.addingTimeInterval(8), kind: .stop)], now: now.addingTimeInterval(9))
     #expect(state.active[id]?.latest == .stop && state.active[id]?.prompted == false)
+    // A turn that ended before the start is not that start's prompt, in any arrival order.
+    let ended = SessionKey(agent: .copilot, nativeID: "ended")
+    let p = IslandConnectionEvent(ended, at: now, kind: .prompt)
+    let e = IslandConnectionEvent(ended, at: now.addingTimeInterval(1), kind: .end)
+    let s = IslandConnectionEvent(ended, at: now.addingTimeInterval(2), kind: .start)
+    for delivery in [[p, e, s], [p, s, e], [e, p, s], [e, s, p], [s, p, e], [s, e, p]] {
+        var order = IslandConnections()
+        order.apply(delivery, now: now.addingTimeInterval(3))
+        #expect(order.active[ended]?.latest == .start && order.active[ended]?.prompted == false)
+    }
+}
+
+@Test("ISL-60: a permission notice stays inside the turn")
+func attentionKeepsTheTurnInProgress() {
+    let now = Date(timeIntervalSince1970: 210_000), id = SessionKey(agent: .claudeCode, nativeID: "notice")
+    var state = IslandConnections()
+    state.apply([.init(id, at: now, kind: .start), .init(id, at: now.addingTimeInterval(1), kind: .prompt),
+                 .init(id, at: now.addingTimeInterval(2), kind: .attention)], now: now.addingTimeInterval(3))
+    #expect(state.active[id]?.latest == .attention && state.active[id]?.prompted == true)
+    state.apply([.init(id, at: now.addingTimeInterval(4), kind: .stop)], now: now.addingTimeInterval(5))
+    #expect(state.active[id]?.prompted == false)
 }

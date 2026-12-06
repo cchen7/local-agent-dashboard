@@ -249,7 +249,10 @@ record. Claude Code callbacks also produce `notify_permission` (a
 (`agentStop`). These carry only the session ID and time; other notification
 types are ignored. Only start and end are lifecycle boundaries. Copilot's
 `sessionStart` follows the session's first prompt by about 20 ms; a Copilot
-journal whose latest record is that start also keeps the prompt before it. The snapshot replays the latest start/end and the
+journal whose latest record is a start also keeps the newest earlier
+non-start record unless an end follows it, and the App treats a start no
+more than 5 s after a prompt, with no end between them, as that prompt's
+turn. An App older than these records counts them as skipped hook records. The snapshot replays the latest start/end and the
 latest activity (prompt, notice or turn end) when it follows that boundary. Each keeps its own timestamp. The App ignores copied
 terminal fields in prompt records from older helpers; those fields did not
 establish a new lifecycle or extend the start's 24-hour validity. If distinct

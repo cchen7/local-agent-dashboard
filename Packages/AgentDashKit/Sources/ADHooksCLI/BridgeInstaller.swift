@@ -126,8 +126,11 @@ public struct BridgeInstaller: Sendable {
                     if let saved = try dir.read(backup,limit:HookConfig.limit) { original = saved.data }
                     else { restorable = false; backupMissing = true }
                 }
+                // An earlier installer registered fewer callbacks; rebuild
+                // the registration that is actually present.
+                let missing = Set(try cfg.missingCallbacks())
                 var installed = try HookConfig(agent:agent,existing:original,installation:installation)
-                try installed.add()
+                try installed.add(only:agent.callbacks.filter { !missing.contains($0) })
                 if restorable && installed.data == file?.data { after = original } // restore original formatting (or absence)
                 else if file != nil { try cfg.remove(); after = cfg.data }
             }

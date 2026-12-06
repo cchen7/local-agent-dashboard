@@ -28,15 +28,6 @@ public struct IslandConnectionEvent: Sendable {
     /// the first prompt of a new or resumed session (EXP-I1). That start
     /// is a boundary, but it must not hide the turn its prompt began.
     static let lazyStartWindow: TimeInterval = 5
-    fileprivate func replacesActivity(_ previous: Self) -> Bool {
-        if session.agent == .copilot {
-            if kind == .start, previous.kind == .prompt, previous.at <= at,
-               at.timeIntervalSince(previous.at) <= Self.lazyStartWindow { return false }
-            if kind == .prompt, previous.kind == .start, at <= previous.at,
-               previous.at.timeIntervalSince(at) <= Self.lazyStartWindow { return true }
-        }
-        return follows(previous)
-    }
 }
 
 public struct IslandTerminalRecord: Equatable, Sendable {
@@ -56,8 +47,10 @@ public struct ConnectedIslandSession: Identifiable, Equatable, Sendable {
     public let id: SessionKey
     public var at: Date
     public var terminal: IslandTerminalRecord?
+    /// A turn is in progress: the latest event is a prompt or a permission notice.
     public var prompted: Bool
-    /// The latest non-boundary activity, or `start` when there is none.
+    /// The kind of the latest event (never `end` for an active session). A
+    /// Copilot start right after its prompt reports that prompt instead.
     public var latest: IslandConnectionEvent.Kind
     fileprivate let boundaryID: UUID?
     fileprivate let ambiguousStart: Bool
@@ -72,9 +65,21 @@ public struct IslandConnectionScope: Equatable, Sendable {
 public struct IslandConnections: Sendable {
     private static let lifetime: TimeInterval = 86_400
     private struct History: Sendable {
-        var latest: IslandConnectionEvent
+        /// Newest event of every kind, of non-boundary kinds, and of ends.
+        var newest: IslandConnectionEvent
+        var activity: IslandConnectionEvent?
+        var end: IslandConnectionEvent?
         var boundary: IslandConnectionEvent?
         var ambiguousStart = false
+
+        /// Independent of arrival order: a lazy Copilot start keeps the
+        /// prompt it follows only when no end lies between them.
+        var latest: IslandConnectionEvent {
+            if newest.kind == .start, newest.session.agent == .copilot, let activity, activity.kind == .prompt,
+               activity.at <= newest.at, newest.at.timeIntervalSince(activity.at) <= IslandConnectionEvent.lazyStartWindow,
+               end.map({ activity.follows($0) }) ?? true { return activity }
+            return newest
+        }
 
         func terminal(since cutoff: Date) -> IslandTerminalRecord? {
             guard !ambiguousStart, let boundary, boundary.kind == .start, boundary.at >= cutoff else { return nil }
@@ -121,7 +126,7 @@ public struct IslandConnections: Sendable {
         histories.values.lazy.map { history in
             let boundary = history.boundary
             let hintAt = (!history.ambiguousStart && boundary?.kind == .start && boundary?.terminal != nil) ? boundary?.at : nil
-            return hintAt ?? history.latest.at
+            return hintAt ?? history.newest.at
         }.min()?.addingTimeInterval(Self.lifetime)
     }
     public mutating func keepAgents(_ agents: Set<AgentKind>) {
@@ -137,8 +142,12 @@ public struct IslandConnections: Sendable {
         let latestAllowed = now.addingTimeInterval(5)
         for event in events where event.at >= cutoff && event.at <= latestAllowed {
             let key = event.session
-            var history = histories[key] ?? History(latest:event, boundary:nil)
-            if event.replacesActivity(history.latest) { history.latest = event }
+            var history = histories[key] ?? History(newest:event)
+            if event.follows(history.newest) { history.newest = event }
+            if event.kind == .end, history.end.map({ event.follows($0) }) ?? true { history.end = event }
+            if event.kind != .start, event.kind != .end, history.activity.map({ event.follows($0) }) ?? true {
+                history.activity = event
+            }
             if event.kind == .start || event.kind == .end {
                 if let boundary = history.boundary,
                    event.kind == .start, boundary.kind == .start, event.at == boundary.at {
@@ -154,7 +163,7 @@ public struct IslandConnections: Sendable {
         }
         for (key, history) in histories {
             let latest = history.latest
-            guard latest.at >= cutoff else {
+            guard history.newest.at >= cutoff else {
                 histories.removeValue(forKey:key)
                 active.removeValue(forKey:key)
                 continue
@@ -163,7 +172,8 @@ public struct IslandConnections: Sendable {
             guard latest.kind != .end else { active.removeValue(forKey:key); continue }
             let boundary = history.boundary.flatMap { $0.at >= cutoff ? $0 : nil }
             active[key] = .init(id:key, at:latest.at, terminal:history.terminal(since:cutoff),
-                                prompted:latest.kind == .prompt, latest:latest.kind, boundaryID:boundary?.recordID,
+                                prompted:latest.kind == .prompt || latest.kind == .attention, latest:latest.kind,
+                                boundaryID:boundary?.recordID,
                                 ambiguousStart:boundary != nil && history.ambiguousStart)
         }
     }

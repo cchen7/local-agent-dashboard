@@ -153,13 +153,14 @@ struct HookConfig {
         return rows.count == 1 && rows.first?.modified == false && rows.first?.foreign == false
     } }
     func missingCallbacks() throws -> [String] { try agent.callbacks.filter { try owned($0).isEmpty } }
-    mutating func add() throws {
+    /// Adds the owned entry for each callback, or only for `names`.
+    mutating func add(only names: [String]? = nil) throws {
         guard let installation else { throw BridgeFailure.unowned }
         if agent == .copilot, try root().fields?["version"] == nil {
             append("\"version\":1",into:try root())
         }
         if try root().fields?["hooks"] == nil { append("\"hooks\":{}",into:try root()) }
-        for name in agent.callbacks {
+        for name in agent.callbacks where names?.contains(name) ?? true {
             let owners = try owned(name); guard owners.count < 2 else { throw BridgeFailure.unowned }
             if let owner=owners.first { if owner.modified || owner.foreign {throw BridgeFailure.unowned}; continue }
             guard let hooks = try root().fields?["hooks"] else { throw BridgeFailure.badConfiguration }
