@@ -3,8 +3,9 @@
 All runs on 2026-12-06, on a 13″ MacBook Air (Mac17,3, notched, 60 Hz) with a Dell U3223QE external display, macOS 27.
 Display, Dock and mouse automation used a developer driver outside the App and test targets: session-only display
 modes, window bounds from the window server, synthetic pointer events and accessibility reads. Display modes,
-arrangement and Dock settings were recorded first and verified restored afterwards. No system keyboard events were
-posted and no input source was changed; the Respond runs typed their prompts into the CLI through `tmux send-keys`.
+arrangement and Dock settings were recorded first and verified restored afterwards. Outside the ABC run below, no
+system keyboard events were posted and no input source was changed. The Respond runs sent keys to the CLI through
+`tmux send-keys`: prompts, Enter, Shift-Tab and Escape.
 Screenshots stayed on the test Mac.
 
 ## Display matrix (ISL-80–88, NFR-I7) — signed SyntheticQA from `e25ba9e`, synthetic data only
@@ -23,8 +24,8 @@ notched modes or on the display otherwise; inside the display; width ≤ display
 least 12 pt above the visible-frame bottom and clear of a side Dock; and the pinned action (Open Dashboard or
 Collapse) inside the window without scrolling. On notched modes both ears measured 111.5–112.5 pt (≤ 1 pt apart).
 The queue and plan views here are the static previews: they draw Collapse but no Allow, Deny or plan Terminal button,
-so the matrix does not cover those controls. Live decision controls were checked separately below, on the default
-display modes only.
+so the matrix does not cover those controls. Live decision controls were checked separately below, with the displays
+in their original modes (the fixture runs on the external display only).
 
 The small built-in sizes ran as real display modes of the 13″ panel, not as physical small panels. Not covered: the
 SPEC sizes 1512×982 and 1728×1117 (nearest run: 1470×956 and 1710×1112) and 14″/16″ MacBook Pro notch alignment
@@ -51,6 +52,25 @@ SyntheticQA mailbox mode with the developer permission fixture on a disposable `
 - A press held from before the request appeared and released after arming decides nothing.
 - A double-click on "Prepare answers" whose second click lands inside the in-place "Send answers" sends nothing.
 
+## Keyboard input with ABC (ISL-30) — signed SyntheticQA, mailbox fixture
+
+A dedicated runner outside the App and test targets started after two idle minutes. It recorded the original input
+source, looked up only the already enabled ABC source and selected it for the whole run. It posted keys only while the
+synthetic App was frontmost with the expected focus, then restored and verified the original source and checked that
+no modifier stayed held. All pass:
+
+- From the Dashboard, ⌃⌥Space opened the pending question in keyboard mode. 2 chose the second option, Return moved
+  on, 1 and 2 both chose options in the multiple-choice step, Return, 1, and Return prepared the answers. Nothing
+  reached the Dashboard's search field. Send after arming returned exactly those answers.
+- In Other, typed ASCII text with Shift appeared verbatim in the native field; Return saved it, and Send returned it as
+  the answer.
+
+The deny-reason field was not typed into: only a Claude Respond Write request offers "Deny with reason…", and the
+developer fixture cannot present one. Two earlier attempts sent no usable input. Keys posted directly to the process
+carry no window, so the preview ignored them. A shortcut posted with modifier flags alone left Control and Option held
+in the system state for about two minutes until they were released. The runner now posts real modifier presses and
+releases.
+
 ## Respond with the real service (candidate `2565769`, tree equal to `e25ba9e`)
 
 Claude Code CLI 2.1.337 in an isolated `CLAUDE_CONFIG_DIR`, manual permission mode, invented prompts in a scratch
@@ -76,7 +96,8 @@ next to the configuration.
 
 ## Not run
 
-- Keyboard entry in the Island's Other and deny-reason fields: the Apple Pinyin lane was waived by the product owner
-  for 0.2.0 (DEV-163) and the ABC lane was not run; both stay open.
+- Apple Pinyin in the Island's Other and deny-reason fields: waived by the product owner for 0.2.0 (DEV-163); the case
+  stays open.
+- ABC in the deny-reason field (see above).
 - Clean-account first launch (DEV-163), translocated launch, notarization and BR-1 on the final 0.2.0 package: release
   steps.
