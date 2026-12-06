@@ -1568,7 +1568,10 @@ or `~/.grok/hooks/agent-dashboard.json`, respectively). Never touch project
 hooks. Provide status, dry-run, exact diff, confirmation, backup and scoped
 uninstall. Repeat install must change nothing. Uninstall removes only owned
 entries, preserving later user edits; with no intervening edits, the original
-config must be restored byte for byte. The installer reports required agent trust.
+config must be restored byte for byte; if the user deleted the backup, uninstall
+removes only the owned entries. Status from another copy of the App accepts the
+links the last confirmed install published while they still resolve. The
+installer reports required agent trust and the remaining restart and connect steps.
 
 ### 19.3 Display fit and release evidence
 

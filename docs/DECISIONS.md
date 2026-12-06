@@ -1656,3 +1656,23 @@ still stay out. In the Monitor, the empty Needs you filter now says "No
 pending requests" when Connected, the Codex readout label is localized, and
 "Terminal unavailable" clears when the Island closes and no longer appears
 for a ⌘-click on a card that has no indexed session.
+
+## DEV-155 — Installer status and uninstall survive a second App copy or a deleted backup (IN-2, IN-5, IN-6)
+
+`adb-hooks status` compared the stable links with the running copy's own
+helpers. Running it from a second copy of the App (a download next to the
+installed one) published an error status without an installation ID, and
+the event bridge then dropped every callback until status ran again from the
+original copy. Status now compares the links with the targets the last
+confirmed install recorded and requires both to resolve to executable files;
+a deleted original still reports an error and install repairs the links.
+Uninstall refused to proceed when the user had deleted the config backup,
+leaving the hooks registered and reinstall a no-op. It now removes only the
+owned entries, as it already did after intervening edits, and says that the
+backup is missing. Confirmed install and uninstall print the remaining steps:
+restart running sessions, connect the folder in Settings, and uninstall or
+reinstall when the App moves.
+
+Spool expiry stays with the App (FR-001 §5.3, SPEC §19.2): while the App is
+not connected, lifecycle records remain until it next connects and prunes.
+Uninstalling every agent leaves the private folder for the user to remove.
