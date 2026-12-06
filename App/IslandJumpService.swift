@@ -60,17 +60,20 @@ import os
             }
             return false
         }
-        // LaunchServices may start a replacement if a target quits between
-        // checking its PID and opening a folder URL. Only activate this instance.
         // Activation is a request (cooperative activation), and the Island's
-        // non-activating panel never makes this App active, so the first
-        // request can be declined or land only after a Space switch. Wait
-        // longer, and re-issue it once for the same verified instance.
+        // non-activating panel never makes this App active, so macOS can
+        // decline it (observed: requested=false) or finish it only after a
+        // Space switch. Ask the instance first; when that is declined or not
+        // confirmed, let NSWorkspace perform the cooperative activation.
         let started = ContinuousClock.now
         for attempt in 1...2 {
+            // LaunchServices would start a replacement for a target that has
+            // quit. Only proceed while this exact instance is still running.
             guard !Task.isCancelled, whileCurrent(), !app.isTerminated,
                   running(target.bundleID,matching:process)?.processIdentifier == target.pid else { return false }
-            let requested = app.activate(from:.current,options:[])
+            let requested = attempt == 1
+                ? app.activate(from:.current,options:[])
+                : await Self.openRunning(app,pid:target.pid)
             let focused = await confirmFront(attempt == 1 ? 20 : 40)
             let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
             Self.log.notice("jump activation attempt=\(attempt,privacy:.public) requested=\(requested,privacy:.public) focused=\(focused,privacy:.public) ms=\(elapsed,privacy:.public)")
@@ -78,6 +81,20 @@ import os
             if focused { return true }
         }
         return false
+    }
+    /// Activate the running instance through NSWorkspace, which handles
+    /// cooperative activation. Success only if that same instance answered.
+    private static func openRunning(_ app: NSRunningApplication, pid: pid_t) async -> Bool {
+        guard let url = app.bundleURL else { return false }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true; configuration.createsNewApplicationInstance = false
+        configuration.addsToRecentItems = false; configuration.promptsUserIfNeeded = false
+        let opened: pid_t? = await withCheckedContinuation { done in
+            NSWorkspace.shared.openApplication(at:url,configuration:configuration) { running, _ in
+                done.resume(returning:running?.processIdentifier)
+            }
+        }
+        return opened == pid
     }
     /// Counts and outcome codes only: no app, path or session content.
     private static let log = Logger(subsystem:"com.chenxin.AgentDashboard",category:"island-jump")
