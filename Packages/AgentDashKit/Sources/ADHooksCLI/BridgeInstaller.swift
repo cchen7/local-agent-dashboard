@@ -66,6 +66,8 @@ public struct BridgeInstaller: Sendable {
     public func status() -> BridgeInstallStatus { status(revoking: nil) }
 
     private func status(revoking: BridgeAgent?) -> BridgeInstallStatus {
+        // App copies and helpers from before Codex support reject a status
+        // that lists Codex. Omit an uninstalled Codex row so they keep working.
         .init(v:1,updatedAt:.now,agents:BridgeAgent.allCases.map { agent in
             if revoking == agent { return BridgeInstallRow(agent:agent,state:.notInstalled,configPath:agent.configPath) }
             let state: BridgeInstallState
@@ -87,7 +89,7 @@ public struct BridgeInstaller: Sendable {
             } catch { state = .error }
             return BridgeInstallRow(agent:agent,state:state,configPath:agent.configPath,installationID:installation,
                                     updateAvailable:update)
-        })
+        }.filter { $0.agent != .codex || $0.state != .notInstalled })
     }
     private func publish(_ state: BridgeInstallStatus) throws {
         do {

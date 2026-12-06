@@ -188,3 +188,18 @@ func attentionFreshnessAndExpiry() {
     state.apply([.init(id, at: t.addingTimeInterval(700), kind: .stop)], now: t.addingTimeInterval(700))
     #expect(state.active[id]?.attentionFresh == false && state.active[id]?.latest == .stop)
 }
+
+@Test("ISL-4: a Codex connection without a session end stops being active after its idle lifetime")
+func codexConnectionIdlesOut() {
+    let t = Date(timeIntervalSince1970: 400_000)
+    let codex = SessionKey(agent: .codex, nativeID: "codex"), claude = SessionKey(agent: .claudeCode, nativeID: "claude")
+    var state = IslandConnections()
+    state.apply([.init(codex, at: t, kind: .start), .init(codex, at: t.addingTimeInterval(1), kind: .stop),
+                 .init(claude, at: t, kind: .start)], now: t.addingTimeInterval(2))
+    #expect(state.active[codex] != nil && state.nextExpiry == t.addingTimeInterval(1 + IslandConnections.idleLifetime))
+    state.apply([], now: t.addingTimeInterval(1 + IslandConnections.idleLifetime + 0.001))
+    #expect(state.active[codex] == nil && state.active[claude] != nil)
+    // A new prompt makes it active again.
+    state.apply([.init(codex, at: t.addingTimeInterval(4_000), kind: .prompt)], now: t.addingTimeInterval(4_000))
+    #expect(state.active[codex]?.prompted == true)
+}

@@ -699,6 +699,9 @@ func codexLifecycleCallbacks() throws {
     #expect(throws: BridgeFailure.self) {
         try BridgeInput.event(agent:.codex,installationID:fixtureInstallation,callback:"Stop",input:codexCallback("Interrupt"),environment:[:])
     }
+    // The untested desktop app stays Observe when it identifies itself.
+    #expect(try BridgeInput.event(agent:.codex,installationID:fixtureInstallation,callback:"Stop",input:codexCallback("Stop"),
+                                  environment:["__CFBundleIdentifier":"com.openai.codex"]) == nil)
 }
 
 @Test("IN-6: Codex hooks.json is created, appended after the user's groups and restored exactly")
@@ -719,7 +722,9 @@ func codexInstallerKeepsUserHooksAndTrustIndexes() throws {
     #expect(command.contains("--agent codex --event Stop --installation "))
     #expect(row()?.state == .installed && row()?.updateAvailable == false)
     try installer.apply(installer.plan(.uninstall,agent:.codex))
-    #expect(!fm.fileExists(atPath:file.path) && row()?.state == .notInstalled)
+    // An uninstalled Codex is omitted, so App copies from before Codex support keep working.
+    #expect(!fm.fileExists(atPath:file.path) && row() == nil)
+    #expect(installer.status().agents.map(\.agent) == [.claude,.copilot])
     // A user's own group keeps index 0, so Codex keeps its trust key.
     let original = Data(#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/usr/bin/true"}]}]}}"#.utf8)
     try original.write(to:file); chmod(file.path,0o600)
@@ -746,4 +751,21 @@ func statusWithoutCodexRowIsAccepted() throws {
     let duplicate = BridgeInstallStatus(v:1,updatedAt:.now,agents:older.agents + [older.agents[1]])
     try dir.put(BridgeJSON.encode(duplicate),name:"installer-status.json",existing:dir.read("installer-status.json"))
     #expect(throws: BridgeFailure.self) { try spool.installerStatus() }
+}
+
+@Test("IN-5: install --all skips an agent whose hook file is unsafe and still installs the others")
+func installAllSkipsUnsafeCodexFile() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let fm = FileManager.default
+    for dir in [".claude",".codex"] { try fm.createDirectory(at:root.appendingPathComponent(dir),withIntermediateDirectories:false) }
+    let target = root.appendingPathComponent("dotfiles-hooks.json")
+    try Data("{}".utf8).write(to:target)
+    try fm.createSymbolicLink(at:root.appendingPathComponent(".codex/hooks.json"),withDestinationURL:target)
+    let helpers = root.appendingPathComponent("Test.app/Contents/Helpers")
+    _ = try installerFixture(root)
+    let code = try run(home:root,helpersDirectory:helpers,arguments:["install","--all","--yes"])
+    #expect(code == 1)
+    let installer = BridgeInstaller(home:root,helpersDirectory:helpers)
+    #expect(installer.status().agents.first(where:{ $0.agent == .claude })?.state == .installed)
+    #expect(try Data(contentsOf:target) == Data("{}".utf8))
 }

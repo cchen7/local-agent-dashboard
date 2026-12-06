@@ -73,13 +73,22 @@ func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 
             return false
         }
     }
-    let plans = try agents.map { try installer.plan(action,agent:$0) }
+    // With --all, one agent's unreadable or unsafe hook file (for example a
+    // symlink from a dotfile manager) does not block the others.
+    var plans: [BridgeInstaller.Plan] = [], skipped = false
+    for agent in agents {
+        do { plans.append(try installer.plan(action,agent:agent)) }
+        catch where agents.count > 1 {
+            print("Skipping \(agent.rawValue): its hook file could not be changed safely (\(error)).")
+            skipped = true
+        }
+    }
     for p in plans { print(p.summary) }
-    if dry || !plans.contains(where:\.changed) { return 0 }
+    if dry || !plans.contains(where:\.changed) { return skipped ? 1 : 0 }
     if !yes { print("Apply the changes shown above? Type yes to continue:"); guard readLine()=="yes" else { print("No changes applied."); return 0 } }
     for p in plans { try installer.apply(p) }
     print(followUp(action, agents:plans.filter(\.changed).map(\.agent)))
-    return 0
+    return skipped ? 1 : 0
 }
 
 /// IN-5: what the user still has to do after a confirmed change.

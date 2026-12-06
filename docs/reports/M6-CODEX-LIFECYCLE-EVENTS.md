@@ -53,10 +53,15 @@ was clamped to 3 seconds with a startup warning.
   entry kept the native question here and on 0.173.0 (EXP-I2), but the same
   file can reach clients that were not tested.
 
+Hooks were enabled by default (`codex features list`: `hooks stable true`);
+no `config.toml` setting was needed.
+
 ## End to end with the bridge
 
 The same CLI then ran with the four callbacks pointing to helpers built from
-this branch and bound to a disposable profile. One session produced
+this branch and bound to a disposable profile. The entries were those the
+installer wrote, with only the helper path made absolute, and produced no
+startup warning. One session produced
 `session_start` (terminal captured), `prompt_submit` 17 ms later,
 `turn_stop` after an approved command, then `prompt_submit` and `turn_stop`
 when a second question was cancelled with Escape.

@@ -1776,10 +1776,33 @@ end-of-turn record no Done appears. `SessionEnd` is not registered because
 it is missing on `/exit` and can carry an older session ID. `PermissionRequest`
 is not registered: EXP-I2 covered one CLI invocation, not every client that
 reads this file, so Codex keeps index-based approval inference and the
-explicit reminder launch. The App accepts an installer status written before
-Codex support (no Codex row means not installed). An App copy older than this
-change rejects a status that lists Codex and shows an installer error until it
-is updated.
+explicit reminder launch.
+
+Codex sends no reliable session end, so a Codex connection stops being active
+30 minutes after its last callback, as an indexed reply wait does; a new
+prompt makes it active again. The Codex desktop app's bundled backend can read
+the same personal file (EXP-I5). Whether it runs these hooks is untested; an
+event from a process that identifies itself as the desktop app is ignored, so
+the desktop app stays Observe.
+
+Mixed App versions: the status omits an uninstalled Codex row, and the App
+treats a missing row as not installed, so an App copy or helper from before
+Codex support keeps working until Codex is installed. After Codex is
+installed, such an older copy rejects the status (its events are dropped) and
+its own installer can rewrite the status without Codex or, when uninstalling
+its last agent, remove the shared helper links that the Codex entries use.
+Running install again from the current App repairs both; older binaries cannot
+be changed. `install --all` and `uninstall --all` skip an agent whose hook file
+cannot be changed safely (for example a symlink) and exit with status 1 after
+handling the others.
+
+Not verified: Codex versions before 0.173.0 (0.173.0 accepted `Interrupt`);
+`CODEX_HOME` (the installer always uses `~/.codex`); and whether the explicit
+0.173.0 reminder launch's `-c hooks=` override interacts with these trusted
+entries. The end-to-end run used the installer-written entries with only the
+helper path made absolute; hooks are on by default in 0.174.0 and no extra
+setting was needed. Uninstall leaves Codex's own trust entries in
+`config.toml`; they name hashes of entries that no longer exist.
 
 This extends the installer's listed personal hook entries (AGENTS.md hard
 rule; SPEC §19.2), so it is held for the product owner's approval before merge.

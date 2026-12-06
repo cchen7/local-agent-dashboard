@@ -22,7 +22,7 @@ public enum BridgeAgent: String, CaseIterable, Codable, Sendable {
         case .codex: ["SessionStart","UserPromptSubmit","Stop","Interrupt"] }
     }
     /// A registration with these keeps working; it lacks only later callbacks.
-    package var requiredCallbacks: [String] { self == .codex ? callbacks : Array(callbacks.prefix(3)) }
+    package var requiredCallbacks: [String] { Array(callbacks.prefix(self == .codex ? 4 : 3)) }
     package func kind(of callback: String) -> BridgeEventKind? {
         switch callback {
         case "SessionStart","sessionStart": .sessionStart
@@ -225,6 +225,9 @@ public enum BridgeInput {
                              environment: [String:String], tty: String? = nil, parent: Int32? = nil,
                              now: Date = .now) throws -> BridgeEvent? {
         if agent == .claude, environment["GROK_SESSION_ID"] != nil || environment["GROK_HOOK_EVENT"] != nil { return nil }
+        // The Codex desktop app's backend can read the same personal hooks file
+        // (EXP-I5); it is untested, so it stays Observe when it identifies itself.
+        if agent == .codex, environment["__CFBundleIdentifier"] == "com.openai.codex" { return nil }
         guard agent.callbacks.contains(callback), let action = agent.kind(of: callback) else { throw BridgeFailure.unsupported }
         guard input.count <= 256 * 1024, let p = try JSONSerialization.jsonObject(with: input) as? [String:Any],
               let sid = p[agent == .copilot ? "sessionId" : "session_id"] as? String, BridgeEvent.validID(sid),
