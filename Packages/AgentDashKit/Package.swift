@@ -7,7 +7,7 @@ let package = Package(
     products: [
         .library(name: "AgentDashKit", targets: [
             "ADCore", "ADAdapters", "ADStore", "ADIngest", "ADSearch",
-            "ADInsights", "ADPrivacy", "ADPricing", "ADZstd", "ADIsland", "ADBridgeKit"
+            "ADInsights", "ADPrivacy", "ADPricing", "ADZstd", "ADIsland", "ADBridgeKit", "ADHooksKit"
         ]),
         .executable(name: "AgentDashPricingTool", targets: ["ADPriceTool"]),
         .executable(name: "adb-hook", targets: ["ADHookCLI"]),
@@ -29,8 +29,11 @@ let package = Package(
                 resources: [.process("Resources")], swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
         .target(name: "ADBridgeKit"),
         .executableTarget(name: "ADHookCLI", dependencies: ["ADBridgeKit"]),
-        .executableTarget(name: "ADHooksCLI", dependencies: ["ADBridgeKit"]),
-        .testTarget(name: "ADBridgeKitTests", dependencies: ["ADBridgeKit", "ADHooksCLI"]),
+        // The installer, shared by the user-run CLI and the App's confirmed
+        // Settings action (DEV-161). The agent-invoked adb-hook never links it.
+        .target(name: "ADHooksKit", dependencies: ["ADBridgeKit"]),
+        .executableTarget(name: "ADHooksCLI", dependencies: ["ADBridgeKit", "ADHooksKit"]),
+        .testTarget(name: "ADBridgeKitTests", dependencies: ["ADBridgeKit", "ADHooksKit", "ADHooksCLI"]),
         .target(name: "ADPrivacy", dependencies: ["ADCore", "ADBridgeKit"], swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
         .target(name: "ADPricing", dependencies: ["ADCore"], swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]),
         .executableTarget(name: "ADPriceTool", dependencies: ["ADCore", "ADPricing", "ADPrivacy",

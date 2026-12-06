@@ -22,6 +22,10 @@
 		AD7000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPanel.swift; sourceTree = "<group>"; };
 		AD7200000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandIntegration.swift; sourceTree = "<group>"; };
 		AD7200000000000000000002 = { isa = PBXBuildFile; fileRef = AD7200000000000000000001; };
+		AD7300000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandHookSetup.swift; sourceTree = "<group>"; };
+		AD7300000000000000000002 = { isa = PBXBuildFile; fileRef = AD7300000000000000000001; };
+		AD7300000000000000000003 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandHookSetupViews.swift; sourceTree = "<group>"; };
+		AD7300000000000000000004 = { isa = PBXBuildFile; fileRef = AD7300000000000000000003; };
 		AD7000000000000000000002 = { isa = PBXBuildFile; fileRef = AD7000000000000000000001; };
 		AD7000000000000000000003 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandViews.swift; sourceTree = "<group>"; };
 		AD7000000000000000000004 = { isa = PBXBuildFile; fileRef = AD7000000000000000000003; };
@@ -194,6 +198,7 @@
 				AD6000000000000000000001,
 				AD7000000000000000000001, AD7000000000000000000003,
 				AD7200000000000000000001,
+				AD7300000000000000000001, AD7300000000000000000003,
 				AD6100000000000000000001,
 				AD6400000000000000000001,
 				AD6F00000000000000000001,
@@ -269,6 +274,7 @@
 				AD6000000000000000000002,
 				AD7000000000000000000002, AD7000000000000000000004,
 				AD7200000000000000000002,
+				AD7300000000000000000002, AD7300000000000000000004,
 				AD6100000000000000000002,
 				AD6400000000000000000002,
 				AD6F00000000000000000002,

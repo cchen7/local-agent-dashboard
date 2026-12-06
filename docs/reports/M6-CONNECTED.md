@@ -10,8 +10,9 @@ personal callbacks is not evidence that a desktop app consumes them.
 
 ## What the user runs
 
-The commands below refer to the installed App's actual location. Settings
-copies a command; the App must never execute it.
+Settings › Island can install, update and uninstall with the same installer
+code after a preview and confirmation (DEV-161). The commands below refer to
+the installed App's actual location; Settings can also copy them.
 
 ```sh
 "/Applications/AgentDashboard.app/Contents/Helpers/adb-hooks" install --agent claude --dry-run

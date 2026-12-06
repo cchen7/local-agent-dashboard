@@ -13,6 +13,8 @@ do {
     switch error as? BridgeFailure {
     case .absent: reason="The personal agent profile or spool does not exist."
     case .unsafeFile,.unowned,.invalidPath: reason="Unsafe path, permissions, or existing entry; no conflicting file was overwritten."
+    // An uninstall can be refused after it withdrew its receipt, so keep the backup advice.
+    case .denied: reason="Permission was refused; inspect status and the private backup before retrying."
     case .changed: reason="The configuration changed. Inspect it before retrying."
     case .notBundled: reason="Run the installer from AgentDashboard.app/Contents/Helpers."
     default: reason="Could not complete the operation; inspect status and the private backup before retrying."

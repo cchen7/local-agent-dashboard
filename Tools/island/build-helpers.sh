@@ -10,10 +10,12 @@ stage="$DERIVED_FILE_DIR/island-helpers"
 mkdir -p "$stage/cache" "$out"
 for name in adb-hook adb-hooks; do
     case "$name" in adb-hook) target=ADHookCLI;; adb-hooks) target=ADHooksCLI;; esac
+    # Only the user-run installer carries the installer library.
+    if [ "$name" = adb-hooks ]; then set -- "$src"/ADHooksKit/*.swift; else set --; fi
     /usr/bin/xcrun swiftc -swift-version 6 -target "arm64-apple-macos${MACOSX_DEPLOYMENT_TARGET}" \
       -sdk "$SDKROOT" -module-cache-path "$stage/cache" -O -whole-module-optimization \
       -D ADBRIDGE_EMBEDDED -module-name "$target" -package-name AgentDashKit \
-      "$src"/ADBridgeKit/*.swift "$src/$target"/*.swift -o "$stage/$name"
+      "$src"/ADBridgeKit/*.swift "$@" "$src/$target"/*.swift -o "$stage/$name"
     if [ "${CODE_SIGNING_ALLOWED:-YES}" != NO ]; then
         /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime \
           --identifier "com.chenxin.AgentDashboard.$name" "$stage/$name"

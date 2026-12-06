@@ -55,6 +55,7 @@ final class DashboardModel {
     private(set) var showsMenuBarThroughput: Bool
     private(set) var islandPreferences: IslandPreferences
     let islandIntegration: IslandIntegration
+    let islandHookSetup: IslandHookSetup
     let islandSounds: IslandSoundPacks
     let islandJump = IslandJumpService.forBuild()
     @ObservationIgnored var islandPreferencesChanged: (() -> Void)?
@@ -80,6 +81,7 @@ final class DashboardModel {
         #endif
         presentationPrefix = prefix
         islandIntegration = IslandIntegration(prefix:prefix)
+        islandHookSetup = IslandHookSetup(prefix:prefix,integration:islandIntegration)
         islandSounds = IslandSoundPacks(presentationPrefix:prefix)
         islandPreferences = prefix.flatMap { UserDefaults.standard.data(forKey: $0 + "island.preferences") }
             .flatMap { try? JSONDecoder().decode(IslandPreferences.self, from: $0) } ?? IslandPreferences()

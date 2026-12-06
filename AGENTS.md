@@ -25,7 +25,7 @@ The app is **fully local and never touches the network.**
 ## Hard rules (never break; details in SPEC §2)
 
 - **No network, ever**, including both planned M6 helpers. No `network.client` / `network.server` entitlements. No `URLSession`, `Network` framework, sockets, `WKWebView`, update frameworks, analytics or crash reporters. This includes localhost.
-- **Agent sources stay read-only.** The App, event bridge, tests and ordinary tools never change agent files; read external SQLite only from a snapshot copy. The sole M6 exception is the separate user-run `adb-hooks` installer for its listed personal hook entries and backups (SPEC §19.2). The App never runs it. Use disposable configs for automated tests.
+- **Agent sources stay read-only.** The App, event bridge, tests and ordinary tools never change agent files; read external SQLite only from a snapshot copy. The sole M6 exception is the hooks installer (ADHooksKit) for its listed personal hook entries, backups, receipts, stable links and status (SPEC §19.2). It runs as the user-run `adb-hooks`, or in-process in the App only after the user clicks Install, Update, Repair or Uninstall in Settings › Island, reviews the preview and confirms (the one earlier write creates the empty `~/.agent-dashboard` the user names in a save panel); write access comes only from folders the user grants in a system panel. Never automatically, in the background, or as a child process. Use disposable configs for automated tests.
 - **No AI.** No model calls of any kind, including Apple's on-device Foundation Models, NaturalLanguage embeddings, Core ML. Topics, titles and status come from deterministic rules (SPEC §10).
 - **Entitlements are frozen per shipping artifact** (SPEC §12.1). M6 additions are gated by EXP-I4 and confined to the private spool and opt-in precise Jump. Keep dependency rules unchanged: GRDB.swift (pinned); zstd only if `.jsonl.zst` files really exist.
 - **No child processes** in the product, including island helpers. The only M6 Apple Events exception is opt-in precise Jump from the App to Terminal, iTerm2 or Ghostty after consent; otherwise activate the app only.
@@ -103,6 +103,8 @@ the verified test app's windows and avoid tools that can auto-launch it.
 | `…/ADInsights` | Titles, keywords, latest progress, status inference |
 | `…/ADPrivacy` | Secret masking, exclusions |
 | `…/ADPricing` | Price table loading, matching, cost calculation |
+| `…/ADBridgeKit` | M6 hook file protocol, spool, masking (used by `adb-hook`, `adb-hooks` and the App) |
+| `…/ADHooksKit` | M6 hooks installer: plan, preview, apply, receipts, backups (used by `adb-hooks` and the App's confirmed Settings action) |
 | `Packages/AgentDashKit/Tests/Fixtures/` | Sanitized or synthetic fixtures only |
 | `pricing/` | `pricing.json`, schema, `UPDATE_PLAYBOOK.md` |
 | `Tools/` | fixture-capture, synthgen, pricing tools, guardrail scripts |
