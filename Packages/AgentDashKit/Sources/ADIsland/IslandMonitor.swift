@@ -37,9 +37,10 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
 
     /// Agents append bookkeeping records right after a callback (Claude Code's
     /// stop summary, Copilot CLI's hook end), and Codex CLI writes its turn-end
-    /// record after `Stop` (EXP-I1). A notice or turn end therefore covers
-    /// indexed activity up to this many milliseconds after it.
-    public static let hookSlack: Int64 = 2_000
+    /// record after `Stop` (EXP-I1), 5–13 ms later. A notice or turn end
+    /// therefore covers indexed activity up to this many milliseconds after
+    /// it; shorter than a person answering a prompt.
+    public static let hookSlack: Int64 = 500
 
     public init(_ row: IndexedIslandSession, connected: ConnectedIslandSession? = nil, indexed: Bool = true) {
         func preview(_ text: String?, limit: Int) -> String? {
@@ -193,9 +194,12 @@ public struct IslandMonitor: Sendable {
     /// withdraws that Done, so the real end can be announced.
     private mutating func retractContinuedTurns() {
         for row in rows {
+            // New work, or a new end-of-turn record, after the announced stop.
+            // A slow hook's bookkeeping line moves neither signal.
             guard let shown = announced[row.id], row.promptReference?.key == shown.key, row.statusConfirmed,
-                  row.status == .running, !row.turnFinished,
-                  let activity = row.activity, activity > shown.stop + IslandCard.hookSlack else { continue }
+                  row.status == .running,
+                  let latest = row.turnFinished ? row.turnFinishedAt : row.activity,
+                  latest > shown.stop + IslandCard.hookSlack else { continue }
             announced[row.id] = nil
             if banner?.id == row.id && banner?.promptReference?.key == shown.key { dismissBanner() }
         }
@@ -213,7 +217,7 @@ public struct IslandMonitor: Sendable {
                 : prior.prompt.map({ reference.follows($0) }) ?? true,
               let item = connections.active[row.id], item.latest == .stop, permitted(item,rule:rule),
               // A stop after a newer Connected prompt belongs to a later turn.
-              item.lastPrompt.map({ Int64($0.timeIntervalSince1970 * 1000) <= prompt + IslandCard.hookSlack }) ?? true
+              item.lastPrompt.map({ Int64($0.timeIntervalSince1970 * 1000) < prompt + IslandCard.hookSlack }) ?? true
         else { return false }
         return Int64(item.at.timeIntervalSince1970 * 1000) + IslandCard.hookSlack >= activity
     }

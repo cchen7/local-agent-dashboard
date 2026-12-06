@@ -1408,7 +1408,7 @@ cover working sessions. With Connected permission notices and turn ends
 (DEV-156, DEV-157), a session whose notice follows its latest indexed
 activity is Needs you until newer indexed activity appears, while the turn
 is still live or the notice is under 10 minutes old. Records written within
-2 seconds after a callback count as part of it. A turn end that no later
+half a second after a callback count as part of it. A turn end that no later
 indexed activity follows ends the turn at once: the card leaves Working, and Done
 appears as soon as the index holds the CLI's end-of-turn record rather than
 after the silence window. The right

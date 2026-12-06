@@ -13,10 +13,11 @@ private struct AttentionFixture {
     func at(_ seconds: Double) -> Date { Date(timeIntervalSince1970:seconds) }
 
     func snapshot(_ status: SessionStatus, activity: Int64 = 100_900, turnEnded: Bool = false, turnFinished: Bool = false,
-                  key: String = "synthetic-prompt", extra: [SessionKey] = []) -> IslandIndexSnapshot {
+                  finishedAt: Int64? = nil, key: String = "synthetic-prompt", extra: [SessionKey] = []) -> IslandIndexSnapshot {
         .init(rows:[.init(id:session,status:status,title:"Synthetic task",project:nil,prompt:"Synthetic prompt",tool:nil,
                           lastReply:"Synthetic reply",started:nil,activity:activity,promptTime:100_000,turnEnded:turnEnded,
-                          promptReference:.init(sequence:1,eventID:5,key:key),turnFinished:turnFinished)],
+                          promptReference:.init(sequence:1,eventID:5,key:key),turnFinished:turnFinished,
+                          turnFinishedAt:finishedAt ?? activity)],
               eligibleConnections:Set([session] + extra))
     }
     func use(_ state: IslandConnections, in monitor: inout IslandMonitor) -> Bool {
@@ -152,7 +153,7 @@ func indexedTurnFinishedCarriesTheReply() async throws {
     while let row = try await updates.next()?.rows.first {
         if row.turnFinished { finished = row; break }
     }
-    #expect(finished?.status == .running && finished?.lastReply == "synthetic reply")
+    #expect(finished?.status == .running && finished?.lastReply == "synthetic reply" && finished?.turnFinishedAt == 3000)
     // The Done banner's readout is available before the silence window.
     let row = try #require(finished)
     #expect(try store.islandTurnReadout(id,from:2000,through:3000,promptEventID:row.promptReference?.eventID) != nil)
@@ -233,4 +234,37 @@ func laterTurnStopDoesNotConfirmEarlierTurn() {
     state.apply([.init(f.session,at:f.at(110),kind:.prompt),.init(f.session,at:f.at(111),kind:.stop)],now:f.at(111.1))
     let announced = f.use(state,in:&monitor)
     #expect(!announced && monitor.banner == nil)
+}
+
+@Test("ISL-60: a short continuation after a blocked Stop gets its real Done; a slow hook's summary does not")
+func shortContinuationAfterBlockedStop() {
+    let f = AttentionFixture()
+    var state = f.started(), monitor = IslandMonitor()
+    _ = f.use(state,in:&monitor)
+    _ = monitor.ingest(f.snapshot(.running))
+    _ = monitor.ingest(f.snapshot(.running,turnFinished:true))
+    state.apply([.init(f.session,at:f.at(101),kind:.stop)],now:f.at(101.1))
+    let early = f.use(state,in:&monitor)
+    #expect(early)
+    // A slow third-party Stop hook: only its summary line moves the activity.
+    let slow = monitor.ingest(f.snapshot(.running,activity:104_000,turnFinished:true,finishedAt:100_900))
+    #expect(!slow && monitor.mode == .done)
+    // A blocked Stop whose continuation ends in one record: a later turn end.
+    let coalesced = monitor.ingest(f.snapshot(.running,activity:104_200,turnFinished:true,finishedAt:104_200))
+    #expect(!coalesced && monitor.banner == nil)
+    state.apply([.init(f.session,at:f.at(104.21),kind:.stop)],now:f.at(104.3))
+    let real = f.use(state,in:&monitor)
+    #expect(real && monitor.mode == .done)
+}
+
+@Test("ISL-60: a quick answer clears Needs you")
+func quickAnswerClearsNotice() {
+    let f = AttentionFixture()
+    var state = f.started(), monitor = IslandMonitor()
+    state.apply([.init(f.session,at:f.at(101),kind:.attention)],now:f.at(101.1))
+    _ = f.use(state,in:&monitor)
+    _ = monitor.ingest(f.snapshot(.running))
+    #expect(monitor.needsYou.count == 1)
+    _ = monitor.ingest(f.snapshot(.running,activity:101_600))   // denied or interrupted 0.6 s later
+    #expect(monitor.needsYou.isEmpty)
 }

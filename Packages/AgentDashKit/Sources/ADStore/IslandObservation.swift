@@ -28,16 +28,20 @@ public struct IndexedIslandSession: Identifiable, Equatable, Sendable {
     /// The index already has the CLI's own end-of-turn record; the status
     /// stays running only until the silence window confirms it (SPEC §10).
     public let turnFinished: Bool
+    /// When `turnFinished`, the time of that end-of-turn record. Bookkeeping
+    /// lines without a status signal move `activity`, not this.
+    public let turnFinishedAt: Int64?
 
     public init(id: SessionKey, status: SessionStatus, title: String?, project: String?,
                 prompt: String?, tool: String?, lastReply: String?, started: Int64?, activity: Int64?,
                 promptTime: Int64? = nil, turnEnded: Bool = false, toolTarget: String? = nil,
-                promptReference: IslandPromptReference? = nil, statusConfirmed: Bool = true, turnFinished: Bool = false) {
+                promptReference: IslandPromptReference? = nil, statusConfirmed: Bool = true, turnFinished: Bool = false,
+                turnFinishedAt: Int64? = nil) {
         self.id = id; self.status = status; self.title = title; self.project = project
         self.prompt = prompt; self.tool = tool; self.toolTarget = toolTarget; self.lastReply = lastReply
         self.started = started; self.activity = activity; self.promptTime = promptTime; self.turnEnded = turnEnded
         self.promptReference = promptReference; self.statusConfirmed = statusConfirmed
-        self.turnFinished = turnFinished
+        self.turnFinished = turnFinished; self.turnFinishedAt = turnFinished ? turnFinishedAt : nil
     }
 
     fileprivate init?(_ row: Row) {
@@ -53,6 +57,7 @@ public struct IndexedIslandSession: Identifiable, Equatable, Sendable {
         statusConfirmed = !(row["status_dirty"] as Bool)
         turnEnded = statusConfirmed && (row["status_reason"] as String?) == "waitingForReply"
         turnFinished = statusConfirmed && status == .running && (row["activity_action"] as String?) == "turnFinished"
+        turnFinishedAt = turnFinished ? row["activity_last_event_at"] : nil
         lastReply = row["reply"]; started = row["started_at"]; activity = row["last_event_at"]
     }
 }
@@ -95,7 +100,8 @@ public extension AgentStore {
                 for digest in denied { withheld.formUnion(digests[digest] ?? []) }
             }
             let result = try Row.fetchAll(db, sql: """
-                SELECT s.id,s.agent,s.native_id,s.status,s.status_reason,s.status_dirty,s.activity_action,s.display_title AS title,
+                SELECT s.id,s.agent,s.native_id,s.status,s.status_reason,s.status_dirty,s.activity_action,s.activity_last_event_at,
+                       s.display_title AS title,
                        coalesce(p.display_name,s.cwd) AS project,s.started_at,s.last_event_at,
                        CASE WHEN length(CAST(u.text AS BLOB))<=16384 THEN u.text END AS prompt,u.ts AS prompt_time,
                        u.id AS prompt_event_id,u.seq AS prompt_seq,u.dedupe_key AS prompt_key,

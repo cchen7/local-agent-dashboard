@@ -1735,8 +1735,9 @@ A notice stays Needs you only while the index still shows the turn live or
 the notice is fresh, so a CLI that exits at its own prompt does not leave it
 behind. Agents append bookkeeping records right after a callback (Claude
 Code's stop summary, Copilot CLI's hook end) and Codex CLI writes its
-end-of-turn record after `Stop`, so a notice or turn end covers indexed
-activity up to 2 seconds after it.
+end-of-turn record after `Stop` (5–13 ms later in EXP-I1), so a notice or
+turn end covers indexed activity up to half a second after it, shorter than a
+person answering the prompt.
 
 A Connected turn end (`Stop`, `agentStop`) that covers the indexed activity
 ends the turn at once: the card becomes a reply wait and leaves Working. A
@@ -1746,8 +1747,10 @@ the index now exposes for a running row together with that turn's reply.
 The banner then appears without the silence window, with the turn's readout,
 and the index's later confirmation of the same prompt does not announce it
 again. A stop after a newer Connected prompt does not finish the indexed
-turn. If another Stop hook blocks the end and the same prompt keeps working,
-the early Done is withdrawn and the real end is announced. `StopFailure`
+turn. If another Stop hook blocks the end and the same prompt keeps working
+(new indexed work, or a later end-of-turn record, after the announced stop),
+the early Done is withdrawn and the real end is announced. A hook that only
+delays the CLI's own bookkeeping line does not withdraw it. `StopFailure`
 marks a running card Failed; the Failed banner still comes from the index.
 Without Connected events nothing changes. The expanded ear shows "N running
 · M need you"; running excludes sessions that need the user, and the Running
