@@ -1965,12 +1965,12 @@ with these exceptions:
 
 - **Hardware this Mac lacks.** The test Mac is a 13″ MacBook Air (notched,
   60 Hz) with one external display. Notch alignment on 14″ and 16″ MacBook Pro
-  models and physical 1024×640 and 1280×800 panels are untested on real
-  hardware. The evidence is the software viewport caps and the modelled
-  geometry tests; runs in the scaled modes of the available displays are
-  planned before the release. ProMotion refresh rates are untested. The
-  reports name each case that lacks real hardware; these gaps do not block
-  the release.
+  models, their 1512×982 and 1728×1117 sizes, and physical 1024×640 and
+  1280×800 panels are untested on real hardware. For 14″ and 16″ notch
+  alignment the only evidence is the modelled geometry tests. The small sizes
+  also ran as real display modes of the 13″ panel
+  ([native evidence](reports/M6-NATIVE-0.2.0.md)). ProMotion refresh rates are
+  untested. These gaps do not block the release.
 - **ISL-51, editors.** Jump to a VS Code-family editor activates the recorded
   running editor, with the DEV-162 fallback, and sends no folder URL. A folder
   URL delivered in the same quit race would hand the folder to a replacement
@@ -1981,6 +1981,17 @@ with these exceptions:
   SyntheticQA build, a separate build whose Island default differs, gives
   partial evidence only; the release record lists clean-account first launch
   as unverified.
+- **Apple Pinyin in the Island's text fields** (the question's Other answer and
+  the deny reason) is not run for 0.2.0; the product owner waived it on
+  2026-12-06. The case stays open, and the input rules in AGENTS.md are
+  unchanged. The ABC lane for the question passed
+  ([native evidence](reports/M6-NATIVE-0.2.0.md)); it is not part of this
+  exception.
+- **ABC in the deny-reason field** is not run for 0.2.0; the product owner
+  waived it on 2026-12-06. Only a Claude Respond Write request offers the
+  field, and the developer fixture cannot present one. The question's Other
+  answer uses the same native field type and passed the ABC lane. The case
+  stays open.
 
 The Island stays on by default. Precise Jump (Apple Events), Codex Respond,
 EXP-I7/EXP-I8 and P2 items are outside this release, as before.
