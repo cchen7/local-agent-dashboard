@@ -12651,11 +12651,11 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "允许访问文件夹" } }
       }
     },
-    "To change hooks, Agent Dashboard needs access to these folders. It writes only its own hook entries, backups and records, and shows every change before writing.": {
+    "To change hooks, Agent Dashboard needs access to these folders. It writes only its own hook entries, backups and records, and shows each hook change before writing.": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "To change hooks, Agent Dashboard needs access to these folders. It writes only its own hook entries, backups and records, and shows every change before writing." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "要更改钩子，Agent Dashboard 需要访问以下文件夹。它只写入自己的钩子条目、备份和记录，并会在写入前列出每一处改动。" } }
+        "en": { "stringUnit": { "state": "translated", "value": "To change hooks, Agent Dashboard needs access to these folders. It writes only its own hook entries, backups and records, and shows each hook change before writing." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "要更改钩子，Agent Dashboard 需要访问以下文件夹。它只写入自己的钩子条目、备份和记录，并会在写入前列出每一处钩子改动。" } }
       }
     },
     "Create It…": {
@@ -12735,11 +12735,11 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "已是最新" } }
       }
     },
-    "Skipped %@: its hook file cannot be changed safely.": {
+    "Skipped %@: it cannot be changed now (a missing folder, no access, or an unsafe file).": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Skipped %@: its hook file cannot be changed safely." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已跳过 %@：其钩子文件无法安全修改。" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Skipped %@: it cannot be changed now (a missing folder, no access, or an unsafe file)." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已跳过 %@：目前无法修改（文件夹不存在、没有访问权限或文件不安全）。" } }
       }
     },
     "Install": {
@@ -12819,11 +12819,11 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "部分改动可能没有完成。Agent Dashboard 为它改过的每个文件都保留了备份；请检查状态后重试。" } }
       }
     },
-    "Nothing was changed.": {
+    "No hook file was changed.": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Nothing was changed." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "没有改动任何文件。" } }
+        "en": { "stringUnit": { "state": "translated", "value": "No hook file was changed." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "没有改动任何钩子文件。" } }
       }
     },
     "Close": {
@@ -12908,6 +12908,13 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "The operation could not be completed." } },
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法完成此操作。" } }
+      }
+    },
+    "An earlier uninstall did not finish. Choose Uninstall… to finish it, then install again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "An earlier uninstall did not finish. Choose Uninstall… to finish it, then install again." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "之前的卸载没有完成。请选择“卸载…”完成它，然后再安装。" } }
       }
     }
   },

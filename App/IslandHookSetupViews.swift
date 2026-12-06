@@ -26,7 +26,7 @@ struct IslandHookSetupSheet: View {
 
     @ViewBuilder private func access(_ request: IslandHookSetup.AccessRequest) -> some View {
         Text("Allow Access to Folders").font(.headline)
-        Text("To change hooks, Agent Dashboard needs access to these folders. It writes only its own hook entries, backups and records, and shows every change before writing.")
+        Text("To change hooks, Agent Dashboard needs access to these folders. It writes only its own hook entries, backups and records, and shows each hook change before writing.")
             .fixedSize(horizontal:false,vertical:true)
         ForEach(request.folders,id:\.self) { folder in
             HStack {
@@ -78,7 +78,7 @@ struct IslandHookSetupSheet: View {
                     }
                 }
                 ForEach(preview.skipped,id:\.self) { agent in
-                    Text("Skipped \(Self.name(agent)): its hook file cannot be changed safely.")
+                    Text("Skipped \(Self.name(agent)): it cannot be changed now (a missing folder, no access, or an unsafe file).")
                         .font(.caption).foregroundStyle(.orange)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
@@ -122,7 +122,7 @@ struct IslandHookSetupSheet: View {
             Text(outcome.action == .install ? "Hooks Were Not Installed" : "Hooks Were Not Uninstalled").font(.headline)
             Text(outcome.partial
                  ? "Some changes may not have completed. Agent Dashboard keeps a backup of each file it changed; check the status and try again."
-                 : "Nothing was changed.")
+                 : "No hook file was changed.")
                 .fixedSize(horizontal:false,vertical:true)
             Text(Self.message(problem)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             HStack {
@@ -153,6 +153,7 @@ struct IslandHookSetupSheet: View {
         switch problem {
         case .unsafe: "A hook file is a link, has unsafe permissions, is not supported, or contains entries Agent Dashboard did not install."
         case .changed: "A file changed after the preview, or another install is running. Try again to see a new preview."
+        case .unfinished: "An earlier uninstall did not finish. Choose Uninstall… to finish it, then install again."
         case .access: "Agent Dashboard cannot reach a needed folder. It may not exist, or access was not granted. Try again to grant access."
         case .moved: "Move Agent Dashboard to the Applications folder, open it from there, and try again."
         case .other: "The operation could not be completed."

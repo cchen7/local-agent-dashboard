@@ -68,12 +68,19 @@ func selectedRootsRefuseSymlinks() throws {
     try fm.createSymbolicLink(at:root.appendingPathComponent(".claude"),withDestinationURL:root.appendingPathComponent("elsewhere"))
     let app = BridgeInstaller(roots:.selected(home:root),helpersDirectory:bin)
     #expect(throws:BridgeFailure.unsafeFile) { try app.plan(.install,agent:.claude) }
-    // The same home reached through a symlink: the opened path is not the expected one.
     try fm.removeItem(at:root.appendingPathComponent(".claude")); try folder(root,".claude")
+    // A home path that is itself a symlink is refused before any folder opens.
     let alias = try home(); defer { try? fm.removeItem(at:alias) }
     let linkedHome = alias.appendingPathComponent("home")
     try fm.createSymbolicLink(at:linkedHome,withDestinationURL:root)
-    let through = BridgeInstaller(roots:.selected(home:linkedHome),helpersDirectory:bin)
+    let linked = BridgeInstaller(roots:.selected(home:linkedHome),helpersDirectory:bin)
+    #expect(throws:BridgeFailure.unsafeFile) { try linked.plan(.install,agent:.claude) }
+    // The same home reached through a symlinked ancestor: the opened path is
+    // not the expected one.
+    let parent = alias.appendingPathComponent("parent")
+    try fm.createSymbolicLink(at:parent,withDestinationURL:root.deletingLastPathComponent())
+    let through = BridgeInstaller(roots:.selected(home:parent.appendingPathComponent(root.lastPathComponent)),
+                                  helpersDirectory:bin)
     #expect(throws:BridgeFailure.changed) { try through.plan(.install,agent:.claude) }
 }
 
@@ -111,4 +118,17 @@ func planChangesMatchSummary() throws {
     let again = try app.plan(.install,agent:.codex)
     #expect(!again.changed && again.changes.isEmpty && again.summary.hasSuffix("No change."))
     #expect(BridgeInstallRoots.written(by:.codex) == [.dashboard,.codex])
+}
+
+@Test("DEV-161: exact-path roots refuse a group- or world-writable home, as the CLI does")
+func selectedRootsCheckTheHomeFolder() throws {
+    let root = try home(); defer { chmod(root.path,0o700); try? FileManager.default.removeItem(at:root) }
+    let bin = try helpers(root)
+    try folder(root,".claude"); try folder(root,".agent-dashboard")
+    let app = BridgeInstaller(roots:.selected(home:root),helpersDirectory:bin)
+    let cli = BridgeInstaller(home:root,helpersDirectory:bin)
+    _ = try app.plan(.install,agent:.claude)
+    chmod(root.path,0o775)
+    #expect(throws:BridgeFailure.unsafeFile) { try cli.plan(.install,agent:.claude) }
+    #expect(throws:BridgeFailure.unsafeFile) { try app.plan(.install,agent:.claude) }
 }

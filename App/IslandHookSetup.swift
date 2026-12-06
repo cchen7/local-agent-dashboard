@@ -18,6 +18,9 @@ import Observation
         /// Agent Dashboard did not install.
         case unsafe
         case changed
+        /// An earlier uninstall stopped after withdrawing its receipt;
+        /// only Uninstall can finish it.
+        case unfinished
         case access
         case moved
         case other
@@ -56,6 +59,7 @@ import Observation
     private(set) var found: Set<BridgeAgent> = []
     private(set) var createFailed = false
     @ObservationIgnored private let prefix: String?
+    @ObservationIgnored private var refreshGeneration = 0
     @ObservationIgnored private let integration: IslandIntegration
 
     init(prefix: String?, integration: IslandIntegration) {
@@ -148,7 +152,11 @@ import Observation
             case let .failure(error):
                 // A refused grant is useless; ask for it again next time.
                 if (error as? BridgeFailure) == .denied { grants.keys.forEach(forget) }
-                sheet = .outcome(.init(action:action,agents:agents,problem:Self.problem(error),partial:false))
+                var problem = Self.problem(error)
+                if problem == .changed, action == .install, agents.contains(where:{ rows?[$0]?.state == .error }) {
+                    problem = .unfinished
+                }
+                sheet = .outcome(.init(action:action,agents:agents,problem:problem,partial:false))
             }
         }
     }
@@ -191,8 +199,11 @@ import Observation
             FileManager.default.fileExists(atPath:host.appendingPathComponent(Folder($0).rawValue).path)
         })
         guard let dashboard = bookmark(.dashboard) else { rows = nil; return }
+        refreshGeneration += 1; let generation = refreshGeneration
         Task {
             let status = await Task.detached(priority:.utility) { Self.status(host:host,dashboard:dashboard) }.value
+            // An older read finishing late must not replace a newer one.
+            guard generation == refreshGeneration else { return }
             rows = status.map { Dictionary(uniqueKeysWithValues:$0.agents.map { ($0.agent,$0) }) }
         }
     }

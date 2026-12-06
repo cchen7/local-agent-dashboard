@@ -1851,26 +1851,36 @@ rule that the App never runs the installer, and only in this way:
 
 - The installer code moved into the library `ADHooksKit`, which the user-run
   `adb-hooks` and the App both link. The agent-invoked `adb-hook` does not.
-- The App writes only after an explicit click, an exact preview of every
-  callback entry, link and file, and a confirmation. Cancel is the default; the
-  writing button has no Return shortcut. Never automatically, in the background
-  or as a child process.
+- The App writes only after an explicit click, an exact preview of every hook
+  entry, link and hook file it adds or removes, and a confirmation. As in the
+  CLI, backups, receipts and status records are not listed. Cancel is the
+  Escape action and no button responds to Return. Never automatically, in the
+  background or as a child process. The one earlier write is creating the empty
+  private `~/.agent-dashboard` that the user names in a save panel.
 - No entitlement is added. The App writes only in folders the user granted in a
   system panel: `~/.agent-dashboard`, plus the agent's profile (`~/.claude`,
-  `~/.copilot` or `~/.codex`). Each grant is a security-scoped bookmark that is
-  accessed only for the operation, at its exact path. After a successful
-  uninstall the App forgets that agent folder's grant.
+  `~/.copilot` or `~/.codex`). Agent-folder grants are security-scoped
+  bookmarks accessed only during an operation, at their exact paths. The
+  `~/.agent-dashboard` grant is also held while the Island is connected, as
+  the `island` grant was. A folder chosen in a panel stays accessible until
+  the App quits, as for any panel selection. After a successful uninstall the
+  App forgets that agent folder's grant.
 - The App opens each folder directly at its exact path (`BridgeInstallRoots.selected`):
   a symlinked folder or a path through a symlinked ancestor is refused, as the
-  CLI's walk from `/` refuses it. It never creates `~/.agent-dashboard` by itself;
+  CLI's walk from `/` refuses it, and so is a home folder not owned by the
+  user or writable by group or others. It never creates `~/.agent-dashboard` by itself;
   when it does not exist, a save panel authorizes creating exactly that folder,
   and if macOS refuses the name the sheet offers a Terminal command instead.
   Agent folders the App has no grant for are read through its existing
-  read-only exception, so the status of other agents stays correct.
+  read-only exception, so the status of other agents stays correct. A probe
+  signed with the App's entitlements could read the metadata of the home
+  folder, of folders it had no grant for and of another App copy's helpers,
+  so the status does not report another copy's working links as broken.
 - Every installer guarantee is unchanged: receipts, revocation first, backups,
   the bytes/mode/inode check between preview and write, the installer lock,
   link repair, exact restore and the status rules of DEV-155 and DEV-159.
-  The CLI's output is unchanged.
+  The CLI's output is unchanged, except that refused access (EACCES/EPERM)
+  now always prints the permissions message.
 - After an install, the App connects through the `~/.agent-dashboard` grant, so
   choosing the `island` folder is no longer needed. A legacy `island` grant
   keeps working.
@@ -1891,6 +1901,7 @@ Verified on 2026-12-06 by the product owner with a signed Release candidate
   survived a relaunch.
 
 A file the App restores on uninstall has the original bytes but keeps the
-quarantine attribute. Not verified on a real profile: an in-App uninstall
-(covered by unit tests), another App copy's helpers in the status, and the
-refusal of a translocated launch.
+quarantine attribute. An install refused because an earlier uninstall did not
+finish says to choose Uninstall first. Not verified on a real profile: an
+in-App uninstall (covered by unit tests) and the refusal of a translocated
+launch.
