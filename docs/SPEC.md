@@ -1525,6 +1525,11 @@ The explicit Claude launch commands bind one verified tool (Write,
 AskUserQuestion, or ExitPlanMode) to one CLI launch; the unselected tools
 stay in the CLI.
 
+The installer can also register Codex CLI's non-blocking `SessionStart`,
+`UserPromptSubmit`, `Stop` and `Interrupt` in `~/.codex/hooks.json`, appended
+after the user's own groups; Codex runs them only after the user trusts them
+in its own review (DEV-159). No blocking-capable Codex entry is registered.
+
 The Codex reminder copy command configures one local CLI invocation.
 The helper verifies its exact signed process and launch arguments against
 the opted-in reader's permit. It publishes only a short-lived notice;

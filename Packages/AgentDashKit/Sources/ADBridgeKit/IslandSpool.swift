@@ -366,8 +366,10 @@ public struct IslandSpool: Sendable {
         catch BridgeFailure.unsafeFile { file = try directory.read("installer-status.json") }
         guard let f = file else { return nil }
         let status = try BridgeJSON.decode(BridgeInstallStatus.self, f.data)
-        guard status.v == 1, status.agents.count == BridgeAgent.allCases.count,
-              Set(status.agents.map(\.agent)) == Set(BridgeAgent.allCases),
+        // An installer from before Codex support lists only Claude Code and
+        // Copilot CLI; an agent it does not list is not installed.
+        guard status.v == 1, Set(status.agents.map(\.agent)).count == status.agents.count,
+              Set(status.agents.map(\.agent)).isSuperset(of:[.claude,.copilot]),
               status.agents.allSatisfy({
                   $0.configPath == $0.agent.configPath && ($0.state == .installed) == ($0.installationID != nil)
               }) else { throw BridgeFailure.badConfiguration }

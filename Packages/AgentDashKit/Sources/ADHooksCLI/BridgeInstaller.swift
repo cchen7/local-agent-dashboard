@@ -5,6 +5,9 @@ import ADBridgeKit
 import Foundation
 
 public struct BridgeInstaller: Sendable {
+    private static func profile(_ agent: BridgeAgent) -> String {
+        switch agent { case .claude: ".claude"; case .copilot: ".copilot"; case .codex: ".codex" }
+    }
     public enum Action: String, Sendable { case install, uninstall }
     public struct Plan: Sendable {
         public let agent: BridgeAgent
@@ -31,7 +34,7 @@ public struct BridgeInstaller: Sendable {
     public init(home: URL, helpersDirectory: URL) { self.home = home; self.helpersDirectory = helpersDirectory }
     private func homeDir() throws -> BridgeDirectory { try .anchor(home) }
     public func profileExists(_ agent: BridgeAgent) throws -> Bool {
-        do { _ = try homeDir().child(agent == .claude ? ".claude" : ".copilot"); return true }
+        do { _ = try homeDir().child(Self.profile(agent)); return true }
         catch BridgeFailure.absent { return false }
     }
     private func meta(create: Bool = false) throws -> BridgeDirectory {
@@ -43,6 +46,7 @@ public struct BridgeInstaller: Sendable {
     private func config(_ agent: BridgeAgent, createHooks: Bool = false) throws -> (BridgeDirectory,String) {
         switch agent {
         case .claude: return (try homeDir().child(".claude"),"settings.json")
+        case .codex: return (try homeDir().child(".codex"),"hooks.json")
         case .copilot: return (try homeDir().child(".copilot").child("hooks",create:createHooks),"agent-dashboard.json")
         }
     }
@@ -54,7 +58,7 @@ public struct BridgeInstaller: Sendable {
         do {
             guard let f = try receipts().read(agent.rawValue + ".json") else { return nil }
             let record = try JSONDecoder().decode(Receipt.self,from:f.data)
-            let base = agent == .claude ? "settings.json" : "agent-dashboard.json"
+            let base = switch agent { case .claude: "settings.json"; case .copilot: "agent-dashboard.json"; case .codex: "hooks.json" }
             guard record.backup == (record.originallyPresent ? base+".adb-backup-"+record.id.uuidString : nil) else { throw BridgeFailure.badConfiguration }
             return record
         } catch BridgeFailure.absent { return nil }
@@ -257,7 +261,7 @@ public struct BridgeInstaller: Sendable {
         if p.action == .install, currentReceipt?.revoked == true { throw BridgeFailure.changed }
         // Never invent an agent installation; only a verified personal hook
         // subdirectory (Copilot) may need creating inside an existing profile.
-        let profile = try homeDir().child(p.agent == .claude ? ".claude" : ".copilot")
+        let profile = try homeDir().child(Self.profile(p.agent))
         var createdHooksDirectory = false
         if p.agent == .copilot && p.action == .install {
             do { _ = try profile.child("hooks") } catch BridgeFailure.absent { createdHooksDirectory = true }

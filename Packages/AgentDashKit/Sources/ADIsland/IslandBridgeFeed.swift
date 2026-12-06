@@ -299,7 +299,9 @@ public enum IslandBridgeFeed {
         }
     }
 
-    private static func agentKind(_ agent: BridgeAgent) -> AgentKind { agent == .claude ? .claudeCode : .copilot }
+    private static func agentKind(_ agent: BridgeAgent) -> AgentKind {
+        switch agent { case .claude: .claudeCode; case .copilot: .copilot; case .codex: .codex }
+    }
 
     private static func connection(_ event: BridgeEvent) -> IslandConnectionEvent {
         let key = SessionKey(agent:agentKind(event.agent), nativeID:event.sessionID)

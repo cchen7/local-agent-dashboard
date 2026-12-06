@@ -1757,3 +1757,30 @@ Without Connected events nothing changes. The expanded ear shows "N running
 filter now lists the same turns in progress. Settings names an installation
 made by an earlier installer and offers its install command.
 
+## DEV-159 — Connected for Codex CLI through the shared hooks file (EXP-I1, ISL-4, ISL-60, IN-6) — owner approval requested
+
+The phase goal is an Island connected to Claude Code, Copilot CLI and Codex
+CLI. EXP-I1 on Codex CLI 0.174.0 ([report](reports/M6-CODEX-LIFECYCLE-EVENTS.md))
+found reliable non-blocking `SessionStart`, `UserPromptSubmit`, `Stop` and
+`Interrupt` callbacks with `session_id`, the same ID as the indexed session.
+The user-run installer gains a third agent: it registers these four in
+`~/.codex/hooks.json` with the Claude Code entry shape, only when `~/.codex`
+exists, and records ownership, backup and exact restore as for the other
+agents. Groups are appended after the user's own, so the trust keys Codex
+derives from group positions stay valid for existing hooks; Codex asks the
+user to trust the new ones at its next start, and the installer says so.
+The installer never writes Codex trust state.
+
+`Interrupt` (Escape) ends the turn like `Stop`; without the index's
+end-of-turn record no Done appears. `SessionEnd` is not registered because
+it is missing on `/exit` and can carry an older session ID. `PermissionRequest`
+is not registered: EXP-I2 covered one CLI invocation, not every client that
+reads this file, so Codex keeps index-based approval inference and the
+explicit reminder launch. The App accepts an installer status written before
+Codex support (no Codex row means not installed). An App copy older than this
+change rejects a status that lists Codex and shows an installer error until it
+is updated.
+
+This extends the installer's listed personal hook entries (AGENTS.md hard
+rule; SPEC §19.2), so it is held for the product owner's approval before merge.
+

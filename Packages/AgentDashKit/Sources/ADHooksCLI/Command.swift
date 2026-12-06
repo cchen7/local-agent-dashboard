@@ -4,7 +4,7 @@ import ADBridgeKit
 import Darwin
 import Foundation
 
-let usage = "adb-hooks status [--json] | install|uninstall (--agent claude|copilot | --all) [--dry-run] [--yes] | prepare-respond|prepare-respond-question|prepare-respond-plan --spool PATH --cli PATH --session UUID [--review-seconds 30|60|120] | prepare-codex-notice --spool PATH --cli PATH --permit UUID"
+let usage = "adb-hooks status [--json] | install|uninstall (--agent claude|copilot|codex | --all) [--dry-run] [--yes] | prepare-respond|prepare-respond-question|prepare-respond-plan --spool PATH --cli PATH --session UUID [--review-seconds 30|60|120] | prepare-codex-notice --spool PATH --cli PATH --permit UUID"
 func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 {
     var args = arguments
     guard let command = args.first else { print(usage); return 64 }
@@ -84,11 +84,16 @@ func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 
 
 /// IN-5: what the user still has to do after a confirmed change.
 func followUp(_ action: BridgeInstaller.Action, agents: [BridgeAgent]) -> String {
-    let names = agents.map { $0 == .claude ? "Claude Code" : "Copilot CLI" }.joined(separator:" and ")
+    let list = agents.map(\.displayName)
+    let names = list.count < 3 ? list.joined(separator:" and ") : list.dropLast().joined(separator:", ") + " and " + list[2]
     switch action {
     case .install:
+        // Codex runs new or changed hooks only after the user trusts them.
+        let trust = agents.contains(.codex)
+            ? "\nCodex CLI asks you to review the new hooks when it next starts; choose to trust them so it reports to Agent Dashboard."
+            : ""
         return """
-        Done. \(names) sessions that were already running may not report to Agent Dashboard until restarted.
+        Done. \(names) sessions that were already running may not report to Agent Dashboard until restarted.\(trust)
         In Agent Dashboard, open Settings > Island and use Choose hook folder… to connect ~/.agent-dashboard/island.
         If you move or delete Agent Dashboard, run uninstall first, or run install again from the new location.
         """
