@@ -67,8 +67,11 @@ public struct BridgeInstaller: Sendable {
 
     private func status(revoking: BridgeAgent?) -> BridgeInstallStatus {
         // App copies and helpers from before Codex support reject a status
-        // that lists Codex. Omit an uninstalled Codex row so they keep working.
-        .init(v:1,updatedAt:.now,agents:BridgeAgent.allCases.map { agent in
+        // that lists Codex. List Codex only while this installer has a Codex
+        // receipt, so an unrelated or unreadable ~/.codex/hooks.json (for
+        // example a dotfile-manager symlink) cannot stop their event capture.
+        let listsCodex = (try? receipts().read(BridgeAgent.codex.rawValue + ".json")) != nil
+        return .init(v:1,updatedAt:.now,agents:BridgeAgent.allCases.map { agent in
             if revoking == agent { return BridgeInstallRow(agent:agent,state:.notInstalled,configPath:agent.configPath) }
             let state: BridgeInstallState
             var installation: UUID?, update: Bool?
@@ -89,7 +92,7 @@ public struct BridgeInstaller: Sendable {
             } catch { state = .error }
             return BridgeInstallRow(agent:agent,state:state,configPath:agent.configPath,installationID:installation,
                                     updateAvailable:update)
-        }.filter { $0.agent != .codex || $0.state != .notInstalled })
+        }.filter { $0.agent != .codex || (listsCodex && $0.state != .notInstalled) })
     }
     private func publish(_ state: BridgeInstallStatus) throws {
         do {

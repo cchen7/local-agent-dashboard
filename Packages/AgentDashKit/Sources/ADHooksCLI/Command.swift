@@ -85,7 +85,7 @@ func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 
     }
     for p in plans { print(p.summary) }
     if dry || !plans.contains(where:\.changed) { return skipped ? 1 : 0 }
-    if !yes { print("Apply the changes shown above? Type yes to continue:"); guard readLine()=="yes" else { print("No changes applied."); return 0 } }
+    if !yes { print("Apply the changes shown above? Type yes to continue:"); guard readLine()=="yes" else { print("No changes applied."); return skipped ? 1 : 0 } }
     for p in plans { try installer.apply(p) }
     print(followUp(action, agents:plans.filter(\.changed).map(\.agent)))
     return skipped ? 1 : 0

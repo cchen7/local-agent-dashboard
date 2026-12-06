@@ -768,4 +768,10 @@ func installAllSkipsUnsafeCodexFile() throws {
     let installer = BridgeInstaller(home:root,helpersDirectory:helpers)
     #expect(installer.status().agents.first(where:{ $0.agent == .claude })?.state == .installed)
     #expect(try Data(contentsOf:target) == Data("{}".utf8))
+    // Without a Codex receipt, an unreadable Codex file is not listed, so
+    // App copies from before Codex support keep capturing Claude Code events.
+    #expect(installer.status().agents.map(\.agent) == [.claude,.copilot])
+    try fm.removeItem(at:root.appendingPathComponent(".codex/hooks.json"))
+    try Data("not json".utf8).write(to:root.appendingPathComponent(".codex/hooks.json"))
+    #expect(installer.status().agents.map(\.agent) == [.claude,.copilot])
 }
