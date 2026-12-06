@@ -2,6 +2,7 @@ import ADBridgeKit
 import ADCore
 import ADPrivacy
 import AppKit
+import os
 
 /// Uses the recorded identifier only; never discovers a terminal from its
 /// display name, guesses a PID, launches an agent, or sends it input.
@@ -49,8 +50,8 @@ import AppKit
     func activate(_ target: IslandJumpApp, whileCurrent: @MainActor () -> Bool) async -> Bool {
         guard let process = target.process, runningApp(bundleID:target.bundleID,matching:process) == target,
               let app = running(target.bundleID,matching:process), app.processIdentifier == target.pid else { return false }
-        func confirmFront() async -> Bool {
-            for _ in 0..<24 {
+        func confirmFront(_ steps: Int) async -> Bool {
+            for _ in 0..<steps {
                 if Task.isCancelled || app.isTerminated { return false }
                 if let front = NSWorkspace.shared.frontmostApplication,
                    front.processIdentifier == target.pid, front.bundleIdentifier == target.bundleID,
@@ -61,14 +62,25 @@ import AppKit
         }
         // LaunchServices may start a replacement if a target quits between
         // checking its PID and opening a folder URL. Only activate this instance.
-        guard !Task.isCancelled, whileCurrent(), !app.isTerminated, app.activate(options: []) else {
-            IslandJumpService.trace("activation declined")
-            return false
+        // Activation is a request (cooperative activation), and the Island's
+        // non-activating panel never makes this App active, so the first
+        // request can be declined or land only after a Space switch. Wait
+        // longer, and re-issue it once for the same verified instance.
+        let started = ContinuousClock.now
+        for attempt in 1...2 {
+            guard !Task.isCancelled, whileCurrent(), !app.isTerminated,
+                  running(target.bundleID,matching:process)?.processIdentifier == target.pid else { return false }
+            let requested = app.activate(from:.current,options:[])
+            let focused = await confirmFront(attempt == 1 ? 20 : 40)
+            let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
+            Self.log.notice("jump activation attempt=\(attempt,privacy:.public) requested=\(requested,privacy:.public) focused=\(focused,privacy:.public) ms=\(elapsed,privacy:.public)")
+            IslandJumpService.trace(focused ? "focus confirmed" : requested ? "focus not confirmed" : "activation declined")
+            if focused { return true }
         }
-        let focused = await confirmFront()
-        IslandJumpService.trace(focused ? "focus confirmed" : "focus not confirmed")
-        return focused
+        return false
     }
+    /// Counts and outcome codes only: no app, path or session content.
+    private static let log = Logger(subsystem:"com.chenxin.AgentDashboard",category:"island-jump")
 }
 
 @MainActor final class IslandJumpService {
