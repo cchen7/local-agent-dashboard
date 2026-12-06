@@ -8,11 +8,11 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "显示 Codex 终端提醒" } }
       }
     },
-    "Show brief reminders in one Codex CLI 0.173.0 session (Homebrew). Review and answer requests in its terminal.": {
+    "Show brief reminders in one Homebrew Codex CLI session (verified: %@; other builds start without reminders). Review and answer requests in its terminal.": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Show brief reminders in one Codex CLI 0.173.0 session (Homebrew). Review and answer requests in its terminal." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在一个 Codex CLI 0.173.0 会话（Homebrew）中显示短暂提醒。请在该终端审核并处理请求。" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Show brief reminders in one Homebrew Codex CLI session (verified: %@; other builds start without reminders). Review and answer requests in its terminal." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在一个 Homebrew 安装的 Codex CLI 会话中显示短暂提醒（已验证：%@；其他版本会不带提醒正常启动）。请在该终端审核并处理请求。" } }
       }
     },
     "Copy Codex reminder launch command": {

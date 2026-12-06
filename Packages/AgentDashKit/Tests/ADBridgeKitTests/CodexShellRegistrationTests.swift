@@ -20,3 +20,33 @@ func codexRegistrationRejectsNonliteralPaths() {
     let spool = URL(fileURLWithPath:"/private/tmp/${FIXTURE}/.agent-dashboard/island")
     #expect(CodexShellRegistration(helper:helper,spool:spool,permit:UUID()) == nil)
 }
+
+@Test("EXP-I5: the reminder launch uses Homebrew's link and falls back to a plain Codex launch")
+func codexReminderLaunchFallsBackToPlainCodex() throws {
+    let helpers = URL(fileURLWithPath:"/Applications/Agent's Dashboard.app/Contents/Helpers",isDirectory:true)
+    let spool = URL(fileURLWithPath:"/private/tmp/synthetic home/.agent-dashboard/island",isDirectory:true)
+    let command = try #require(CodexShellLaunch.terminalCommand(helpers:helpers,spool:spool))
+    #expect(CodexShellRegistration.executablePath == "/opt/homebrew/bin/codex")
+    #expect(!command.contains("Caskroom"))
+    // Reminder launch only after a successful preparation; otherwise a notice
+    // and the user's own Codex, with no session override.
+    #expect(command.contains("--permit") && command.contains(" && exec "))
+    #expect(command.hasSuffix(RespondWriteLaunch.quote("; echo " + RespondWriteLaunch.quote(CodexShellLaunch.fallbackNotice)
+        + " >&2; exec " + RespondWriteLaunch.quote("/opt/homebrew/bin/codex")).dropFirst()))
+}
+
+@Test("EXP-I5: verified Codex builds are distinct exact signatures")
+func codexVerifiedBuildsAreExact() {
+    let builds = CodexShellRegistration.verifiedBuilds
+    #expect(Set(builds.map(\.version)).count == builds.count && Set(builds.map(\.cdhash)).count == builds.count)
+    #expect(builds.allSatisfy { build in build.cdhash.count == 40 && build.cdhash.allSatisfy { "0123456789abcdef".contains($0) } })
+    #expect(CodexShellLaunch.verifiedVersions == builds.map(\.version).joined(separator:", "))
+}
+
+// Machine evidence: runs only where the verified Homebrew 0.174.0 build is installed.
+@Test("EXP-I5: the installed Codex 0.174.0 satisfies the identity requirement through Homebrew's link",
+      .enabled(if:FileManager.default.fileExists(atPath:"/opt/homebrew/Caskroom/codex/0.174.0/bin/codex")))
+func installedCodexBuildMatches() {
+    #expect(RespondClientIdentity.matchesExecutable(URL(fileURLWithPath:"/opt/homebrew/bin/codex"),client:.codexShell))
+    #expect(!RespondClientIdentity.matchesExecutable(URL(fileURLWithPath:"/usr/bin/true"),client:.codexShell))
+}

@@ -1,15 +1,26 @@
 import CryptoKit
 import Foundation
 
-/// One explicit 0.173.0 session declaration. This builder neither finds
-/// nor trusts existing hooks, and it does not read or write Codex settings.
+/// One explicit session declaration for a verified Codex CLI build. This
+/// builder neither finds nor trusts existing hooks, and it does not read or
+/// write Codex settings.
 package struct CodexShellRegistration: Sendable {
-    package static let version = "0.173.0"
+    /// Homebrew Codex CLI builds that passed the reminder qualification
+    /// (docs/reports/M6-CODEX-CLI-PERMISSION-FALLBACK.md): the declaration's
+    /// trust hash, the callback fields, native fallback after empty output and
+    /// after a timeout, and the direct-parent binding. Add a build only after
+    /// repeating that check on its exact signed binary.
+    package static let verifiedBuilds: [(version: String, cdhash: String)] = [
+        ("0.173.0","7276e4c63cee1ed08136769b0762924dd20f0c8b"),
+        ("0.174.0","210255e0490ae2adec1210cf3c40fb558e0ef5e7"),
+    ]
     private static let key = "/<session-flags>/config.toml:permission_request:0:0"
     private static let message = "Showing a local reminder"
     package let configOverride: String
     package let trustedHash: String
-    package static let executablePath = "/opt/homebrew/Caskroom/codex/0.173.0/bin/codex"
+    /// Homebrew's stable link. Its target changes on upgrade; the signed
+    /// image behind it must still be one of the verified builds.
+    package static let executablePath = "/opt/homebrew/bin/codex"
 
     private struct Hook: Encodable {
         let type = "command"
@@ -32,7 +43,7 @@ package struct CodexShellRegistration: Sendable {
         let command = "exec " + [helper.path,"--notify-codex-shell",spool.path,permit.uuidString]
             .map(RespondWriteLaunch.quote).joined(separator:" ")
         let hook = Hook(command:command, timeout:4)
-        // Codex 0.173.0 fingerprints its normalized TOML declaration via
+        // The verified builds fingerprint the normalized TOML declaration via
         // sorted compact JSON. This covers the one handler we generated.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
@@ -70,6 +81,14 @@ package struct CodexShellRegistration: Sendable {
 }
 
 public enum CodexShellLaunch {
+    /// For Settings text, e.g. "0.173.0, 0.174.0".
+    public static var verifiedVersions: String {
+        CodexShellRegistration.verifiedBuilds.map(\.version).joined(separator:", ")
+    }
+
+    /// The reminder launch, or a plain Codex launch when its preparation fails
+    /// (for example after an upgrade to a build not yet verified). Codex then
+    /// runs with the user's own settings and no reminder callback.
     public static func terminalCommand(helpers: URL, spool: URL) -> String? {
         guard helpers.isFileURL else { return nil }
         let permit = UUID()
@@ -80,6 +99,9 @@ public enum CodexShellLaunch {
                            "--spool",spool.path,"--cli",cli.path,"--permit",permit.uuidString]
         let body = preparation.map(RespondWriteLaunch.quote).joined(separator:" ") + " && exec "
             + registration.launchArguments(executable:cli).map(RespondWriteLaunch.quote).joined(separator:" ")
+            + "; echo " + RespondWriteLaunch.quote(fallbackNotice) + " >&2; exec " + RespondWriteLaunch.quote(cli.path)
         return "/bin/sh -c " + RespondWriteLaunch.quote(body)
     }
+
+    package static let fallbackNotice = "Starting Codex without Agent Dashboard reminders."
 }

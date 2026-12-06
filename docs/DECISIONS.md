@@ -1757,7 +1757,7 @@ Without Connected events nothing changes. The expanded ear shows "N running
 filter now lists the same turns in progress. Settings names an installation
 made by an earlier installer and offers its install command.
 
-## DEV-159 — Connected for Codex CLI through the shared hooks file (EXP-I1, ISL-4, ISL-60, IN-6) — owner approval requested
+## DEV-159 — Connected for Codex CLI through the shared hooks file (EXP-I1, ISL-4, ISL-60, IN-6) — approved by the product owner
 
 The phase goal is an Island connected to Claude Code, Copilot CLI and Codex
 CLI. EXP-I1 on Codex CLI 0.174.0 ([report](reports/M6-CODEX-LIFECYCLE-EVENTS.md))
@@ -1804,13 +1804,37 @@ cannot be changed safely (for example a symlink) and exit with status 1 after
 handling the others (also when the user then declines to apply them).
 
 Not verified: Codex versions before 0.173.0 (0.173.0 accepted `Interrupt`);
-`CODEX_HOME` (the installer always uses `~/.codex`); and whether the explicit
-0.173.0 reminder launch's `-c hooks=` override interacts with these trusted
-entries. The end-to-end run used the installer-written entries with only the
+and `CODEX_HOME` (the installer always uses `~/.codex`). On 0.174.0 the
+reminder launch's `-c hooks=` declaration and trusted `hooks.json` entries
+both run in one session (DEV-160). The end-to-end run used the installer-written entries with only the
 helper path made absolute; hooks are on by default in 0.174.0 and no extra
 setting was needed. Uninstall leaves Codex's own trust entries in
 `config.toml`; they name hashes of entries that no longer exist.
 
 This extends the installer's listed personal hook entries (AGENTS.md hard
-rule; SPEC §19.2), so it is held for the product owner's approval before merge.
+rule; SPEC §19.2). The product owner approved it on 2026-12-06 (#129).
+
+## DEV-160 — Codex reminders for verified builds, with a plain fallback (EXP-I2, EXP-I5)
+
+The reminder launch named one Homebrew Caskroom path and accepted one exact
+signed image, so upgrading Codex from 0.173.0 to 0.174.0 left the copied
+command failing on a missing file. It now runs Homebrew's stable link
+`/opt/homebrew/bin/codex` and accepts a list of verified builds, each pinned by
+version and code-directory hash. The live-process and argument binding is
+unchanged, so the signed image behind the link must still be one of them.
+
+0.174.0 was verified like 0.173.0, in an isolated `CODEX_HOME` with the real
+CLI, a disposable workspace and test-only callbacks
+([report](reports/M6-CODEX-CLI-PERMISSION-FALLBACK.md#01740)). The checks
+covered: the declaration's trust hash, the callback fields, a native question
+after empty output and after a timeout with nothing run before an answer, the
+direct-parent process and its arguments, and coexistence with trusted
+`hooks.json` entries. Add a build only after repeating these checks on its
+exact binary.
+
+When preparation fails, the copied command prints the reason and starts the
+user's own Codex without the session declaration. Reasons include an
+unverified build, or an App that is not running or has reminders off. This is
+a plain launch with the user's settings: no callback runs, so nothing is
+approved or blocked. Settings lists the verified versions.
 

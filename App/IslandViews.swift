@@ -152,7 +152,7 @@ struct IslandSettingsPane: View {
             Button("Copy plan launch command") { bridge.copyRespondLaunchCommand(.plan) }
                 .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.respond.copyPlan")
         } else if bridge.codexShellEnabled {
-            Text("Show brief reminders in one Codex CLI 0.173.0 session (Homebrew). Review and answer requests in its terminal.")
+            Text("Show brief reminders in one Homebrew Codex CLI session (verified: \(CodexShellLaunch.verifiedVersions); other builds start without reminders). Review and answer requests in its terminal.")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Copy Codex reminder launch command") { bridge.copyCodexShellCommand() }
                 .disabled(!bridge.canEnableRespond).accessibilityIdentifier("island.codexShell.copyLaunch")

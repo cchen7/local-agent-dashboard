@@ -53,3 +53,28 @@ This does not qualify a blocking entry in any shared config, Codex desktop,
 other tools or CLI versions, or a real model provider. A packaged Respond
 path still needs its own process and request binding, explicit decisions,
 failure and permission-race tests, and exact signed App acceptance.
+
+## 0.174.0
+
+Repeated on 2026-12-06 for Homebrew Codex CLI **0.174.0** (arm64, Developer
+ID `2DC432GLL2`, code-directory hash
+`210255e0490ae2adec1210cf3c40fb558e0ef5e7`). The checks ran the real terminal
+UI, started through `/opt/homebrew/bin/codex` exactly as the reminder launch
+does (`--no-daemon -c hooks=…`). They used an isolated `CODEX_HOME`, an API-key
+login, `approval_policy = "on-request"` with a read-only sandbox, a disposable
+workspace and invented prompts. The declared callbacks were test-only scripts
+that saved their input. No personal Codex profile was used.
+
+| Check | Observed |
+|---|---|
+| Declaration with the trust hash computed as the product does | No "Hooks need review"; the callback ran. Nothing was written to `config.toml`. |
+| Same declaration with a wrong hash (control) | "Hooks need review: 1 hook is new or changed". Skipping kept it from running. |
+| Callback fields | Same names as 0.173.0. Top level: `cwd`, `hook_event_name` (`PermissionRequest`), `model`, `permission_mode` (`default`), `session_id`, `tool_input`, `tool_name` (`Bash`), `transcript_path`, `turn_id`. `tool_input` holds `command` and `description`. |
+| Empty output | Native question; the marker absent until **Yes**, then present. |
+| Callback outlives its 4-second timeout | "Hook failed: hook timed out after 4s", then the native question about 4.6 s after the callback started. Esc left no marker. |
+| Direct parent of the callback | The Codex process itself. Its arguments start with `/opt/homebrew/bin/codex --no-daemon -c hooks={PermissionRequest…`; its image is the 0.174.0 Caskroom binary. |
+| Trusted `hooks.json` entries in the same session | Codex asked to review only the two file entries; trusting them persisted only those. `UserPromptSubmit` (file), `PermissionRequest` (launch), approval, then `Stop` (file) all ran. |
+
+When preparation is refused, the copied command printed the reason and
+started `/opt/homebrew/bin/codex` with no arguments. The refusal cases were
+an unverified build and an App that is not holding the reminder reader.

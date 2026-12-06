@@ -1377,7 +1377,8 @@ agent evidence or the user's consent.
 | Connected (non-blocking hooks) | Precise events and terminal hints; Jump to the app; a reminder when the user is needed. | Hooks return immediately; the terminal remains responsible for its own prompt. |
 | Respond (additional opt-in) | The user can explicitly answer a verified request in the island. | Require verified decision **and fallback** on that agent/client/version. With no proof, do not install a blocking hook. |
 
-An explicit Codex CLI 0.173.0 launch can instead show a six-second local
+An explicit launch of a verified Homebrew Codex CLI build (DEV-160; other
+builds start without the reminder) can instead show a six-second local
 reminder for a verified native shell prompt. The callback exits without
 answering or waiting for the App; the record has no operation text or
 decision controls. The app does not infer that a prompt remains open.
