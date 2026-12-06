@@ -1990,8 +1990,8 @@ with these exceptions:
 - **ABC in the deny-reason field** is not run for 0.2.0; the product owner
   waived it on 2026-12-06. Only a Claude Respond Write request offers the
   field, and the developer fixture cannot present one. The question's Other
-  answer uses the same native field and passed the ABC lane. The case stays
-  open.
+  answer uses the same native field type and passed the ABC lane. The case
+  stays open.
 
 The Island stays on by default. Precise Jump (Apple Events), Codex Respond,
 EXP-I7/EXP-I8 and P2 items are outside this release, as before.

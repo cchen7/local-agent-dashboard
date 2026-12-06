@@ -73,8 +73,9 @@ developer fixture cannot present one.
 Two earlier attempts failed. In the first, keys posted directly to the process carried no window, so the preview
 ignored them and a Return reached the synthetic Dashboard's search field. In the second, the shortcut was posted with
 modifier flags alone. That left Control and Option held system-wide for about two minutes, until they were released
-by hand, which broke the matrix rule to send no input outside the synthetic App's verified focus (FIXED-INPUT-QA). The
-runner now posts real modifier presses and releases and verifies that none stay held.
+by hand. That broke the rule to send no input outside the synthetic App's verified focus (AGENTS.md, FIXED-INPUT-QA).
+The runner now posts real modifier presses and releases and verifies that none stay held. Before the Pinyin waiver, a
+Pinyin runner only read the current source and focus; it selected no source and sent no keys.
 
 ## Respond with the real service (candidate `2565769`, tree equal to `e25ba9e`)
 
