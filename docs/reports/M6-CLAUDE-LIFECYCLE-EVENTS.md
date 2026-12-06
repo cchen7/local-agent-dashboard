@@ -49,3 +49,11 @@ Every callback after start carried `session_id` and the turn's `prompt_id`.
 
 The bridge records only the event kind and the session identifier for these
 callbacks; it stores no prompt, message, tool input or error text.
+
+## End to end with the bridge
+
+The same CLI then ran with the six registered callbacks pointing to helpers
+built from this branch and bound to a disposable profile. One session
+produced `session_start`, `prompt_submit`, `notify_permission` when the CLI
+asked to create a file, `turn_stop` after it was allowed, and `session_end`
+on `/exit`. Records held only the kind, session ID, time and installation.

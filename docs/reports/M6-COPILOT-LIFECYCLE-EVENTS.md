@@ -40,3 +40,15 @@ Payloads use camelCase `sessionId`, millisecond `timestamp` and `cwd`.
 - `errorOccurred` repeats for each retry and reports every attempt as
   recoverable. It is not a turn boundary and is not registered.
 - An unused session ID can end without having started; it is never shown.
+
+## End to end with the bridge
+
+The same CLI then ran with the five registered callbacks pointing to helpers
+built from this branch and bound to a disposable profile, like
+`Tools/island/test-connected.py`. One session produced, in the spool:
+`prompt_submit`, `session_start` 32 ms later with terminal evidence,
+`notify_permission` when the CLI asked to create a file, `turn_stop` after it
+was allowed, then for a second command `prompt_submit` and
+`notify_permission`, nothing after Escape, and `session_end` on `/exit`.
+Records held only the kind, session ID, time and installation; the session
+journal kept the start and the latest record.
