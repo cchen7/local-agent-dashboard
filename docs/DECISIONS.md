@@ -2011,8 +2011,13 @@ Install, Update, Repair and Uninstall in Settings › Island say "Move Agent
 Dashboard to the Applications folder, open it from there, and try again." and
 change nothing. The check reads the volume's read-only flag
 (`volumeIsReadOnly`). A mounted disk image is read-only; the startup volume,
-`/Applications` and `/private/tmp` report writable on this Mac. The user-run
-`adb-hooks` is unchanged; after an install it already says to install again
-from the new location when the App moves.
+`/Applications` and `/private/tmp` report writable on this Mac. Writable
+external drives and network shares are still accepted. Uninstall is refused
+too, for one consistent message, although it creates no links.
+
+The user-run `adb-hooks` is unchanged, and so is Settings › Island › Use
+Terminal: an install command copied from a mounted image or a translocated
+copy still names the helpers there, as before. After an install the command
+says to install again from the new location when the App moves.
 
 0.2.0 ships as build 6 with this fix. Build 5 was not published.
