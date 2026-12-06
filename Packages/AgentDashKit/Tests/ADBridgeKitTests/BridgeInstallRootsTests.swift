@@ -132,3 +132,18 @@ func selectedRootsCheckTheHomeFolder() throws {
     #expect(throws:BridgeFailure.unsafeFile) { try cli.plan(.install,agent:.claude) }
     #expect(throws:BridgeFailure.unsafeFile) { try app.plan(.install,agent:.claude) }
 }
+
+@Test("DEV-164: a translocated copy or one on a read-only volume is not a place for stable links")
+func transientAppLocations() throws {
+    let root = try home(); defer { try? FileManager.default.removeItem(at:root) }
+    let app = try helpers(root).deletingLastPathComponent().deletingLastPathComponent()
+    // A notarized disk image is mounted read-only and is not translocated.
+    #expect(BridgeInstaller.isTransientLocation(URL(fileURLWithPath:"/Volumes/Agent Dashboard/AgentDashboard.app"),
+                                                volumeIsReadOnly:{ _ in true }))
+    #expect(BridgeInstaller.isTransientLocation(
+        URL(fileURLWithPath:"/private/var/folders/xy/abc/T/AppTranslocation/5B0A/d/AgentDashboard.app"),
+        volumeIsReadOnly:{ _ in false }))
+    #expect(!BridgeInstaller.isTransientLocation(app,volumeIsReadOnly:{ _ in false }))
+    // The real check reads the volume of a writable folder as not read-only.
+    #expect(!BridgeInstaller.isTransientLocation(app))
+}

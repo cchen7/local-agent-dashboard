@@ -59,6 +59,14 @@ public struct BridgeInstaller: Sendable {
     public init(roots: BridgeInstallRoots, helpersDirectory: URL) {
         self.roots = roots; home = roots.home; self.helpersDirectory = helpersDirectory
     }
+    /// Stable links must name a copy that stays where it is (DEV-164): not a
+    /// translocated copy macOS removes later, and not one on a read-only volume
+    /// such as a mounted disk image, which goes away when it is ejected.
+    public static func isTransientLocation(_ app: URL, volumeIsReadOnly: (URL) -> Bool = {
+        (try? $0.resourceValues(forKeys:[.volumeIsReadOnlyKey]).volumeIsReadOnly) == true
+    }) -> Bool {
+        app.path.contains("/AppTranslocation/") || volumeIsReadOnly(app)
+    }
     public func profileExists(_ agent: BridgeAgent) throws -> Bool {
         do { _ = try roots.open(.init(agent),false); return true }
         catch BridgeFailure.absent { return false }

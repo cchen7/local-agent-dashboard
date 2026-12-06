@@ -1889,7 +1889,8 @@ rule that the App never runs the installer, and only in this way:
 - After an install, the App connects through the `~/.agent-dashboard` grant, so
   choosing the `island` folder is no longer needed. A legacy `island` grant
   keeps working.
-- A translocated App is refused, because its helper links would break.
+- A translocated App is refused, because its helper links would break. DEV-164
+  extends this to an App on a read-only volume.
 
 Verified on 2026-12-06 by the product owner with a signed Release candidate
 (Developer ID, unchanged entitlements), installing all three agents:
@@ -1995,3 +1996,28 @@ with these exceptions:
 
 The Island stays on by default. Precise Jump (Apple Events), Codex Respond,
 EXP-I7/EXP-I8 and P2 items are outside this release, as before.
+
+## DEV-164 — Refuse hook actions from a mounted disk image too (IN-2, IN-6)
+
+During the 0.2.0 release check, the product owner opened the notarized App
+directly from its downloaded disk image and clicked Repair. macOS did not
+translocate the App: for the notarized image the Gatekeeper log reported
+`XProtectShouldTranslocateDMG = 0`. The translocation guard therefore did not
+apply, and the confirmed repair pointed the stable links into `/Volumes/…`,
+where they break once the image is ejected.
+
+The App now treats a copy on a read-only volume like a translocated one.
+Install, Update, Repair and Uninstall in Settings › Island say "Move Agent
+Dashboard to the Applications folder, open it from there, and try again." and
+change nothing. The check reads the volume's read-only flag
+(`volumeIsReadOnly`). A mounted disk image is read-only; the startup volume,
+`/Applications` and `/private/tmp` report writable on this Mac. Writable
+external drives and network shares are still accepted. Uninstall is refused
+too, for one consistent message, although it creates no links.
+
+The user-run `adb-hooks` is unchanged, and so is Settings › Island › Use
+Terminal: an install command copied from a mounted image or a translocated
+copy still names the helpers there, as before. After an install the command
+says to install again from the new location when the App moves.
+
+0.2.0 ships as build 6 with this fix. Build 5 was not published.
