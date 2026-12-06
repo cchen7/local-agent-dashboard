@@ -145,16 +145,22 @@ struct HookConfig {
     }
     func managedCount() throws -> Int { try agent.callbacks.reduce(0) { try $0 + owned($1).count } }
     func has(_ event: String) throws -> Bool { try owned(event).contains { !$0.foreign } }
-    func namesInstalled() throws -> Bool { try agent.callbacks.allSatisfy {
-        let rows=try owned($0); return rows.count == 1 && rows.first?.modified == false && rows.first?.foreign == false
+    /// The original callbacks are present exactly once and unmodified; a later
+    /// callback is either absent (an older registration) or present the same way.
+    func namesInstalled() throws -> Bool { try agent.callbacks.allSatisfy { name in
+        let rows=try owned(name)
+        if rows.isEmpty { return !agent.requiredCallbacks.contains(name) }
+        return rows.count == 1 && rows.first?.modified == false && rows.first?.foreign == false
     } }
-    mutating func add() throws {
+    func missingCallbacks() throws -> [String] { try agent.callbacks.filter { try owned($0).isEmpty } }
+    /// Adds the owned entry for each callback, or only for `names`.
+    mutating func add(only names: [String]? = nil) throws {
         guard let installation else { throw BridgeFailure.unowned }
         if agent == .copilot, try root().fields?["version"] == nil {
             append("\"version\":1",into:try root())
         }
         if try root().fields?["hooks"] == nil { append("\"hooks\":{}",into:try root()) }
-        for name in agent.callbacks {
+        for name in agent.callbacks where names?.contains(name) ?? true {
             let owners = try owned(name); guard owners.count < 2 else { throw BridgeFailure.unowned }
             if let owner=owners.first { if owner.modified || owner.foreign {throw BridgeFailure.unowned}; continue }
             guard let hooks = try root().fields?["hooks"] else { throw BridgeFailure.badConfiguration }

@@ -65,7 +65,7 @@ public struct BridgeInstaller: Sendable {
         .init(v:1,updatedAt:.now,agents:BridgeAgent.allCases.map { agent in
             if revoking == agent { return BridgeInstallRow(agent:agent,state:.notInstalled,configPath:agent.configPath) }
             let state: BridgeInstallState
-            var installation: UUID?
+            var installation: UUID?, update: Bool?
             do {
                 let record = try receipt(agent)
                 let cfg = try HookConfig(agent:agent,existing:readConfig(agent)?.data,installation:record?.id)
@@ -76,12 +76,13 @@ public struct BridgeInstaller: Sendable {
                     // working registration as broken (and stop event capture).
                     let links = try existingLinks()
                     state = links == (try publishedLinks() ?? wantedLinks) && Self.usable(links) ? .installed : .error
-                    if state == .installed { installation = record?.id }
+                    if state == .installed { installation = record?.id; update = (try? cfg.missingCallbacks())?.isEmpty == false }
                 }
                 else if record != nil || (try? cfg.managedCount()) != 0 { state = .error }
                 else { state = .notInstalled }
             } catch { state = .error }
-            return BridgeInstallRow(agent:agent,state:state,configPath:agent.configPath,installationID:installation)
+            return BridgeInstallRow(agent:agent,state:state,configPath:agent.configPath,installationID:installation,
+                                    updateAvailable:update)
         })
     }
     private func publish(_ state: BridgeInstallStatus) throws {
@@ -125,8 +126,11 @@ public struct BridgeInstaller: Sendable {
                     if let saved = try dir.read(backup,limit:HookConfig.limit) { original = saved.data }
                     else { restorable = false; backupMissing = true }
                 }
+                // An earlier installer registered fewer callbacks; rebuild
+                // the registration that is actually present.
+                let missing = Set(try cfg.missingCallbacks())
                 var installed = try HookConfig(agent:agent,existing:original,installation:installation)
-                try installed.add()
+                try installed.add(only:agent.callbacks.filter { !missing.contains($0) })
                 if restorable && installed.data == file?.data { after = original } // restore original formatting (or absence)
                 else if file != nil { try cfg.remove(); after = cfg.data }
             }

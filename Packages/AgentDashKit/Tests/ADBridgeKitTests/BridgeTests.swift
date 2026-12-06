@@ -488,3 +488,184 @@ func installerFollowUpNamesTheRemainingSteps() {
     #expect(followUp(.install,agents:[.copilot]).contains("Choose hook folder"))
     #expect(followUp(.uninstall,agents:[.copilot]).contains("Copilot CLI sessions"))
 }
+
+// EXP-I1 (Claude Code CLI 2.1.337): sanitized shapes of the observed callbacks.
+private func claudeCallback(_ name: String, _ extra: [String:String] = [:]) throws -> Data {
+    var object = ["session_id":"synthetic-session","hook_event_name":name,"prompt_id":"synthetic-turn",
+                  "cwd":"/synthetic/work","transcript_path":"/synthetic/transcript.jsonl"]
+    object.merge(extra) { $1 }
+    return try JSONSerialization.data(withJSONObject:object)
+}
+
+@Test("EXP-I1: a permission notice, Stop and StopFailure become content-free events")
+func claudeAttentionAndTurnEndCallbacks() throws {
+    func parse(_ name: String, _ extra: [String:String] = [:]) throws -> BridgeEvent? {
+        try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:name,
+                              input:claudeCallback(name,extra),environment:[:])
+    }
+    let notice = try #require(try parse("Notification",["notification_type":"permission_prompt",
+                                                        "message":"Claude needs your permission"]))
+    #expect(notice.event == .permissionNotice && notice.terminal == nil && notice.sessionID == "synthetic-session")
+    // Idle reminders and other notices are not a pending terminal decision.
+    #expect(try parse("Notification",["notification_type":"idle_prompt","message":"Claude is waiting for your input"]) == nil)
+    #expect(try parse("Notification",["message":"no type"]) == nil)
+    #expect(try parse("Stop",["last_assistant_message":"fictional reply text","stop_hook_active":"false"])?.event == .turnStop)
+    #expect(try parse("StopFailure",["error":"unknown","last_assistant_message":"fictional error text"])?.event == .turnFail)
+    let encoded = String(decoding:try BridgeJSON.encode(try #require(try parse("Stop",["last_assistant_message":"fictional reply text"]))),as:UTF8.self)
+    #expect(!encoded.contains("fictional") && !encoded.contains("synthetic-turn") && !encoded.contains("/synthetic"))
+    // A mismatched event name, an unregistered callback and Copilot names stay rejected.
+    #expect(throws: BridgeFailure.self) {
+        try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"Stop",input:claudeCallback("Notification"),environment:[:])
+    }
+    #expect(throws: BridgeFailure.self) {
+        try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:"SubagentStop",input:claudeCallback("SubagentStop"),environment:[:])
+    }
+    #expect(throws: BridgeFailure.self) {
+        try BridgeInput.event(agent:.copilot,installationID:fixtureInstallation,callback:"Stop",input:claudeCallback("Stop"),environment:[:])
+    }
+}
+
+@Test("EXP-I1: recovery keeps the start boundary when a turn ends after it")
+func recoveryKeepsStartWhenTurnEnds() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let spool = try spoolFixture(root), now = Date.now
+    try spool.record(event("SessionStart",at:now))
+    try spool.record(event("UserPromptSubmit",at:now.addingTimeInterval(0.01)))
+    for (i,(name,extra)) in [("Notification",["notification_type":"permission_prompt"]),("Stop",[:])].enumerated() {
+        let e = try #require(try BridgeInput.event(agent:.claude,installationID:fixtureInstallation,callback:name,
+                                                   input:claudeCallback(name,extra.merging(["session_id":"session-A"]) { $1 }),
+                                                   environment:[:],now:now.addingTimeInterval(0.02+Double(i)/100)))
+        try spool.record(e)
+    }
+    let recovered = try IslandSpool(directory:root).sessionSnapshot()
+    #expect(recovered.map(\.event) == [.sessionStart,.turnStop])
+    #expect(recovered.first?.terminal?.tty == "/dev/ttys016")
+}
+
+@Test("IN-6: an older three-callback registration stays installed and reports an update")
+func olderRegistrationReportsUpdateAndReinstallAddsCallbacks() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let fm = FileManager.default
+    try fm.createDirectory(at:root.appendingPathComponent(".claude"),withIntermediateDirectories:false)
+    let installer = try installerFixture(root)
+    try installer.apply(installer.plan(.install,agent:.claude))
+    func row() -> BridgeInstallRow? { installer.status().agents.first(where:{ $0.agent == .claude }) }
+    #expect(row()?.state == .installed && row()?.updateAvailable == false)
+    // Simulate a registration written before Notification/Stop/StopFailure existed.
+    let cfg = root.appendingPathComponent(".claude/settings.json")
+    var document = try #require(try JSONSerialization.jsonObject(with:Data(contentsOf:cfg)) as? [String:Any])
+    var hooks = try #require(document["hooks"] as? [String:Any])
+    for name in ["Notification","Stop","StopFailure"] { hooks.removeValue(forKey:name) }
+    document["hooks"] = hooks
+    try JSONSerialization.data(withJSONObject:document).write(to:cfg)
+    let installation = try #require(row()?.installationID)
+    #expect(row()?.state == .installed && row()?.updateAvailable == true && row()?.installationID == installation)
+    let upgrade = try installer.plan(.install,agent:.claude)
+    #expect(upgrade.changed && upgrade.summary.contains("+ Stop:") && !upgrade.summary.contains("+ SessionStart:"))
+    try installer.apply(upgrade)
+    #expect(row()?.state == .installed && row()?.updateAvailable == false && row()?.installationID == installation)
+    #expect(try installer.plan(.install,agent:.claude).changed == false)
+    // An owned later callback that the user customized is not silently accepted.
+    var edited = try #require(try JSONSerialization.jsonObject(with:Data(contentsOf:cfg)) as? [String:Any])
+    var editedHooks = try #require(edited["hooks"] as? [String:[[String:Any]]])
+    var stop = try #require(editedHooks["Stop"]?.first?["hooks"] as? [[String:Any]])
+    stop[0]["timeout"] = 5
+    editedHooks["Stop"] = [["hooks":stop]]
+    edited["hooks"] = editedHooks
+    try JSONSerialization.data(withJSONObject:edited).write(to:cfg)
+    #expect(row()?.state == .error)
+}
+
+// EXP-I1 (Copilot CLI 1.0.89): sanitized shapes of the observed callbacks.
+private func copilotCallback(_ extra: [String:Any] = [:]) throws -> Data {
+    var object: [String:Any] = ["sessionId":"synthetic-session","timestamp":1_700_000_000_000,"cwd":"/synthetic/work"]
+    object.merge(extra) { $1 }
+    return try JSONSerialization.data(withJSONObject:object)
+}
+
+@Test("EXP-I1: Copilot permission notices and agentStop become content-free events")
+func copilotAttentionAndTurnEndCallbacks() throws {
+    func parse(_ name: String, _ extra: [String:Any] = [:]) throws -> BridgeEvent? {
+        try BridgeInput.event(agent:.copilot,installationID:fixtureInstallation,callback:name,
+                              input:copilotCallback(extra),environment:[:])
+    }
+    let notice = try #require(try parse("notification",["hook_event_name":"Notification","notification_type":"permission_prompt",
+                                                        "title":"Permission needed","message":"fictional command text"]))
+    #expect(notice.event == .permissionNotice && notice.terminal == nil && notice.sessionID == "synthetic-session")
+    #expect(try parse("notification",["notification_type":"idle_prompt","message":"fictional"]) == nil)
+    let stop = try #require(try parse("agentStop",["stopReason":"end_turn","stop_hook_active":false,
+                                                   "transcriptPath":"/synthetic/events.jsonl"]))
+    #expect(stop.event == .turnStop)
+    let encoded = String(decoding:try BridgeJSON.encode(stop),as:UTF8.self) + String(decoding:try BridgeJSON.encode(notice),as:UTF8.self)
+    #expect(!encoded.contains("fictional") && !encoded.contains("/synthetic") && !encoded.contains("end_turn"))
+    // errorOccurred repeats once per retry and does not end a turn; it is not registered.
+    #expect(throws: BridgeFailure.self) {
+        try parse("errorOccurred",["errorContext":"model_call","recoverable":true])
+    }
+}
+
+@Test("EXP-I1: recovery replays the Copilot prompt that its lazy start follows")
+func recoveryKeepsCopilotPromptBeforeLazyStart() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let spool = try spoolFixture(root), now = Date.now
+    for (i,name) in ["userPromptSubmitted","sessionStart"].enumerated() {
+        let e = try #require(try BridgeInput.event(agent:.copilot,installationID:fixtureInstallation,callback:name,
+                                                   input:copilotCallback(["source":"new"]),environment:["TERM_PROGRAM":"iTerm.app"],
+                                                   now:now.addingTimeInterval(Double(i)/50)))
+        try spool.record(e)
+    }
+    #expect(try IslandSpool(directory:root).sessionSnapshot().map(\.event) == [.promptSubmit,.sessionStart])
+    // An end between the prompt and a later start keeps only that start.
+    let other = try temp(); defer { try? FileManager.default.removeItem(at:other) }
+    let separated = try spoolFixture(other)
+    for (i,name) in ["userPromptSubmitted","sessionEnd","sessionStart"].enumerated() {
+        let e = try #require(try BridgeInput.event(agent:.copilot,installationID:fixtureInstallation,callback:name,
+                                                   input:copilotCallback(["source":"resume"]),environment:["TERM_PROGRAM":"iTerm.app"],
+                                                   now:now.addingTimeInterval(Double(i)/50)))
+        try separated.record(e)
+    }
+    #expect(try IslandSpool(directory:other).sessionSnapshot().map(\.event) == [.sessionStart])
+}
+
+@Test("IN-6: a Copilot install registers notification and agentStop; an older file reports an update")
+func copilotInstallRegistersAttentionCallbacks() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    try FileManager.default.createDirectory(at:root.appendingPathComponent(".copilot"),withIntermediateDirectories:false)
+    let installer = try installerFixture(root)
+    try installer.apply(installer.plan(.install,agent:.copilot))
+    func row() -> BridgeInstallRow? { installer.status().agents.first(where:{ $0.agent == .copilot }) }
+    let file = root.appendingPathComponent(".copilot/hooks/agent-dashboard.json")
+    var document = try #require(try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as? [String:Any])
+    var hooks = try #require(document["hooks"] as? [String:Any])
+    #expect(Set(hooks.keys) == ["sessionStart","userPromptSubmitted","sessionEnd","notification","agentStop"])
+    #expect(row()?.state == .installed && row()?.updateAvailable == false)
+    for name in ["notification","agentStop"] { hooks.removeValue(forKey:name) }
+    document["hooks"] = hooks
+    try JSONSerialization.data(withJSONObject:document).write(to:file)
+    #expect(row()?.state == .installed && row()?.updateAvailable == true)
+}
+
+@Test("IN-6: uninstall restores the exact original after an earlier three-callback registration")
+func uninstallRestoresOlderRegistrationExactly() throws {
+    for agent in BridgeAgent.allCases {
+        let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+        let fm = FileManager.default
+        try fm.createDirectory(at:root.appendingPathComponent(agent == .claude ? ".claude" : ".copilot"),withIntermediateDirectories:false)
+        let file = root.appendingPathComponent(agent == .claude ? ".claude/settings.json" : ".copilot/hooks/agent-dashboard.json")
+        let original: Data? = agent == .claude ? Data("{\n  \"model\":  \"unchanged\"\n}\n".utf8) : nil
+        if let original { try original.write(to:file); chmod(file.path,0o600) }
+        let installer = try installerFixture(root)
+        try installer.apply(installer.plan(.install,agent:agent))
+        let installation = try #require(installer.status().agents.first(where:{ $0.agent == agent })?.installationID)
+        // Rewrite the file exactly as the previous installer produced it.
+        var older = try HookConfig(agent:agent,existing:original,installation:installation)
+        try older.add(only:agent.requiredCallbacks)
+        try older.data.write(to:file)
+        #expect(installer.status().agents.first(where:{ $0.agent == agent })?.updateAvailable == true)
+        let plan = try installer.plan(.uninstall,agent:agent)
+        #expect(!plan.summary.contains("Backup not found"))
+        try installer.apply(plan)
+        if let original { #expect(try Data(contentsOf:file) == original) }
+        else { #expect(!fm.fileExists(atPath:file.path)) }   // as after any uninstall, a safety backup may remain
+    }
+}

@@ -124,3 +124,52 @@ func waitingJumpRequiresAnUnambiguousActiveStart() {
     state.apply([event,duplicate],now:now)
     #expect(state.waitingTerminal(for:id,source:source,issued:issued,now:now) == nil)
 }
+
+@Test("EXP-I1: Copilot's lazy start keeps the first prompt as the latest activity")
+func copilotLazyStartKeepsPrompt() {
+    let now = Date(timeIntervalSince1970: 200_000)
+    let hints = IslandTerminalRecord(bundleID: "com.apple.Terminal", directory: "/example/work", tty: "/dev/ttys004")
+    for agent in [AgentKind.copilot, .claudeCode] {
+        let id = SessionKey(agent: agent, nativeID: "lazy")
+        let prompt = IslandConnectionEvent(id, at: now, kind: .prompt)
+        let start = IslandConnectionEvent(id, at: now.addingTimeInterval(0.02), kind: .start, terminal: hints)
+        for delivery in [[prompt, start], [start, prompt]] {
+            var state = IslandConnections()
+            state.apply(delivery, now: now.addingTimeInterval(1))
+            let session = state.active[id]
+            #expect(session?.terminal == hints)
+            // Claude reports SessionStart at launch, so a later start is a new lifecycle.
+            #expect(session?.prompted == (agent == .copilot))
+            #expect(session?.latest == (agent == .copilot ? .prompt : .start))
+        }
+    }
+    // Outside the window, or after the turn ended, a start is a new lifecycle.
+    let id = SessionKey(agent: .copilot, nativeID: "late")
+    var state = IslandConnections()
+    state.apply([.init(id, at: now, kind: .prompt), .init(id, at: now.addingTimeInterval(6), kind: .start)],
+                now: now.addingTimeInterval(7))
+    #expect(state.active[id]?.prompted == false)
+    state.apply([.init(id, at: now.addingTimeInterval(8), kind: .stop)], now: now.addingTimeInterval(9))
+    #expect(state.active[id]?.latest == .stop && state.active[id]?.prompted == false)
+    // A turn that ended before the start is not that start's prompt, in any arrival order.
+    let ended = SessionKey(agent: .copilot, nativeID: "ended")
+    let p = IslandConnectionEvent(ended, at: now, kind: .prompt)
+    let e = IslandConnectionEvent(ended, at: now.addingTimeInterval(1), kind: .end)
+    let s = IslandConnectionEvent(ended, at: now.addingTimeInterval(2), kind: .start)
+    for delivery in [[p, e, s], [p, s, e], [e, p, s], [e, s, p], [s, p, e], [s, e, p]] {
+        var order = IslandConnections()
+        order.apply(delivery, now: now.addingTimeInterval(3))
+        #expect(order.active[ended]?.latest == .start && order.active[ended]?.prompted == false)
+    }
+}
+
+@Test("ISL-60: a permission notice stays inside the turn")
+func attentionKeepsTheTurnInProgress() {
+    let now = Date(timeIntervalSince1970: 210_000), id = SessionKey(agent: .claudeCode, nativeID: "notice")
+    var state = IslandConnections()
+    state.apply([.init(id, at: now, kind: .start), .init(id, at: now.addingTimeInterval(1), kind: .prompt),
+                 .init(id, at: now.addingTimeInterval(2), kind: .attention)], now: now.addingTimeInterval(3))
+    #expect(state.active[id]?.latest == .attention && state.active[id]?.prompted == true)
+    state.apply([.init(id, at: now.addingTimeInterval(4), kind: .stop)], now: now.addingTimeInterval(5))
+    #expect(state.active[id]?.prompted == false)
+}

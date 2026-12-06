@@ -1,6 +1,8 @@
 # M6 I2 — non-blocking local events
 
-Only the six non-blocking callbacks observed in I0 are offered. No permission,
+Only non-blocking callbacks observed in I0 are offered: start, prompt and end for both CLIs, plus
+permission notices and turn ends (Claude Code's `Stop` and `StopFailure`, Copilot's `agentStop`;
+EXP-I1 for [Claude Code](M6-CLAUDE-LIFECYCLE-EVENTS.md) and [Copilot CLI](M6-COPILOT-LIFECYCLE-EVENTS.md)). No permission,
 question, plan, deny/allow or timeout decision is registered. Claude callbacks
 inherited by Grok are ignored. The installer does not ask for agent credentials
 or launch an agent; unsupported clients stay in Observe. Registration of

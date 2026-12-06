@@ -45,7 +45,12 @@ func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 
         if args == ["--json"] {
             let encoder=JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; encoder.outputFormatting = [.sortedKeys]
             print(String(decoding:try encoder.encode(state),as:UTF8.self))
-        } else { for row in state.agents { print("\(row.agent.rawValue): \(row.state.rawValue) (\(row.configPath))") } }
+        } else {
+            for row in state.agents {
+                let update = row.updateAvailable == true ? "; run install again to add newer callbacks" : ""
+                print("\(row.agent.rawValue): \(row.state.rawValue)\(update) (\(row.configPath))")
+            }
+        }
         return 0
     }
     guard let action = BridgeInstaller.Action(rawValue:command) else { print(usage); return 64 }

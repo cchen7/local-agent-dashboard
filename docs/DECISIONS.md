@@ -1678,3 +1678,42 @@ directly, like the running copy's own helper check.
 Spool expiry stays with the App (FR-001 §5.3, SPEC §19.2): while the App is
 not connected, lifecycle records remain until it next connects and prunes.
 Uninstalling every agent leaves the private folder for the user to remove.
+
+## DEV-156 — Register Claude permission notices and turn ends as lifecycle callbacks (EXP-I1, ISL-4, ISL-60)
+
+EXP-I1 on Claude Code CLI 2.1.337 observed a non-blocking `Notification`
+with `notification_type: "permission_prompt"` whenever the CLI showed its own
+permission prompt, `Stop` at the end of each turn and `StopFailure` after an
+API error. The shared Claude registration adds these three callbacks. The
+bridge keeps only the event kind, session ID and time; idle and other
+notifications produce no record. Start and end remain the only lifecycle
+boundaries, so terminal hints and recovery are unchanged. A registration
+made by an earlier installer keeps working: status stays installed and
+reports that a confirmed reinstall would add the new callbacks, and install
+adds only the missing entries. None of the callbacks blocks, prints or
+answers; the CLI keeps its native prompt. Because choosing No or pressing
+Escape produces no later callback, the App must not treat a notice as
+pending once the indexed transcript records newer activity. A notice keeps the
+turn in progress for Connected state. An App copy older than this change
+counts the new records as skipped hook records and removes them. Uninstall
+rebuilds the registration that is actually present, so a file written by an
+earlier three-callback installer is still restored byte for byte. Only the
+versions named here were tested; whether older CLI versions accept the new
+callback names is unverified.
+
+## DEV-157 — Register Copilot permission notices and turn ends; accept its lazy start (EXP-I1, ISL-4, ISL-60)
+
+EXP-I1 on Copilot CLI 1.0.89 observed `notification` with
+`notification_type: "permission_prompt"` before the CLI's own permission
+prompt and `agentStop` at the end of each turn. The Copilot registration adds
+both, with the same meaning and privacy limits as Claude Code's `Notification`
+and `Stop` (DEV-156). `errorOccurred` is not registered: it repeats for each
+retry, always as recoverable, and does not end the turn.
+
+Copilot reports `sessionStart` about 20 ms after the first prompt of a new or
+resumed session. A Copilot start no more than 5 seconds after a prompt,
+with no end between them, therefore keeps that prompt as the session's latest
+activity in any arrival order; it is still the lifecycle boundary that
+supplies terminal evidence. Session journals also keep that prompt unless an
+end follows it, so recovery after an App restart gives the same state. Claude Code reports its start at launch, so its
+ordering is unchanged.
