@@ -71,34 +71,37 @@ import os
             // quit. Only proceed while this exact instance is still running.
             guard !Task.isCancelled, whileCurrent(), !app.isTerminated,
                   running(target.bundleID,matching:process)?.processIdentifier == target.pid else { return false }
-            let requested = attempt == 1
-                ? app.activate(from:.current,options:[])
-                : await Self.openRunning(app,pid:target.pid)
+            var failed = false
+            let requested: Bool
+            if attempt == 1 { requested = app.activate(from:.current,options:[]) }
+            else { (requested,failed) = await Self.openRunning(app,pid:target.pid) }
             // A declined request returns at once; fall back without waiting.
             let focused = requested ? await confirmFront(attempt == 1 ? 20 : 40) : false
             let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
-            Self.log.notice("jump activation attempt=\(attempt,privacy:.public) requested=\(requested,privacy:.public) focused=\(focused,privacy:.public) ms=\(elapsed,privacy:.public)")
+            Self.log.notice("jump activation attempt=\(attempt,privacy:.public) requested=\(requested,privacy:.public) error=\(failed,privacy:.public) focused=\(focused,privacy:.public) ms=\(elapsed,privacy:.public)")
             IslandJumpService.trace(focused ? "focus confirmed" : requested ? "focus not confirmed" : "activation declined")
             if focused { return true }
         }
         return false
     }
-    /// Activate the running instance through NSWorkspace, which handles
-    /// cooperative activation. Success only if that same instance answered.
-    private static func openRunning(_ app: NSRunningApplication, pid: pid_t) async -> Bool {
-        guard let url = app.bundleURL else { return false }
+    /// Open the running app through NSWorkspace, which handles cooperative
+    /// activation. Like clicking its Dock icon (owner-approved, DEV-162), the
+    /// system also sends the app its reopen event, and LaunchServices picks
+    /// the instance. Success only if the verified instance answered.
+    private static func openRunning(_ app: NSRunningApplication, pid: pid_t) async -> (opened: Bool, failed: Bool) {
+        guard let url = app.bundleURL else { return (false,true) }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true; configuration.createsNewApplicationInstance = false
         configuration.addsToRecentItems = false; configuration.promptsUserIfNeeded = false
-        let opened: pid_t? = await withCheckedContinuation { done in
-            NSWorkspace.shared.openApplication(at:url,configuration:configuration) { running, _ in
-                done.resume(returning:running?.processIdentifier)
+        let opened: (pid: pid_t?, failed: Bool) = await withCheckedContinuation { done in
+            NSWorkspace.shared.openApplication(at:url,configuration:configuration) { running, error in
+                done.resume(returning:(running?.processIdentifier,error != nil))
             }
         }
-        return opened == pid
+        return (opened.pid == pid,opened.failed)
     }
     /// Counts and outcome codes only: no app, path or session content.
-    private static let log = Logger(subsystem:"com.chenxin.AgentDashboard",category:"island-jump")
+    private static let log = Logger(subsystem:Bundle.main.bundleIdentifier ?? "AgentDashboard",category:"island-jump")
 }
 
 @MainActor final class IslandJumpService {

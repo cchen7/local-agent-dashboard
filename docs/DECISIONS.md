@@ -1908,7 +1908,7 @@ finish says to choose Uninstall first. Not verified on a real profile: an
 in-App uninstall (covered by unit tests) and the refusal of a translocated
 launch.
 
-## DEV-162 — Fall back to NSWorkspace when macOS declines a Jump activation (ISL-50, ISL-55)
+## DEV-162 — When macOS declines a Jump activation, open the app like a Dock click (ISL-50, ISL-55) — approved by the product owner
 
 Since cooperative app activation, an activation request is only a request,
 and only the active app can yield to another. The Island's non-activating
@@ -1920,16 +1920,32 @@ unavailable" and a second click worked. The diagnostics confirmed the cause:
 
 Jump still asks the recorded instance first, with this App as the activation
 source. When that is declined, or not confirmed within 0.5 s, it opens the
-same running instance through NSWorkspace, which performs the cooperative
-activation, and confirms the result for up to 1 s. Before the fallback it
-rechecks that the exact verified instance (PID and start time) is still
-running, and it reports success only if that instance answered and became
-frontmost. If the target quits in the few milliseconds between that check and
-the open, LaunchServices could start Terminal again; it never starts an agent,
-and Jump then reports the target as unavailable. The owner verified that a
+running app through NSWorkspace, which performs the cooperative activation,
+and confirms the result for up to 1 s. This is more than activation, and the
+product owner approved it on 2026-12-06 as equivalent to clicking the app's
+Dock icon:
+
+- The system also sends the app its default reopen event. A terminal whose
+  windows are all minimized restores one; a terminal with no regular window
+  (for example a session only in a quick-terminal or hotkey window) may open
+  a new window. This applies to any recorded terminal or editor.
+- LaunchServices chooses which running instance answers when several share
+  a bundle. Success is reported only if the verified instance (PID and start
+  time) answered and became frontmost; otherwise Jump reports unavailable,
+  even if another window came forward.
+- The exact instance is rechecked first, but if it quits in the few
+  milliseconds before the open, LaunchServices can start that app again, with
+  its own startup behaviour. The App never starts an agent. The pointer panel
+  and banners then report unavailable; a keyboard-opened panel closes.
+- The fallback runs only while the router's current-intent check still holds.
+  A request already sent to NSWorkspace cannot be recalled.
+
+This refines DEV-120's "activates the app only" for the fallback, and replaces
+the earlier "only activate this instance" stance. The App sends no Apple
+event itself, and precise Jump is unchanged. The owner verified that a
 declined first request now reaches Terminal on the same click.
 
 The log records only the attempt number, whether the request was accepted,
-whether focus was confirmed and the elapsed milliseconds
-(subsystem `com.chenxin.AgentDashboard`, category `island-jump`).
-
+whether NSWorkspace returned an error, whether focus was confirmed and the
+elapsed milliseconds (category `island-jump` under the App's bundle
+identifier).
