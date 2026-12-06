@@ -512,7 +512,7 @@ struct IslandWriteDenialEditor: Equatable {
         syncDecisionArming()
         // A panel that shrinks or moves away from a still pointer receives no
         // exit event. Treat the pointer as gone so a result banner can expire.
-        if let id = hoverID, !(panels[id].map { $0.frame.contains(NSEvent.mouseLocation) } ?? false) {
+        if let id = hoverID, !(panels[id].map { NSMouseInRect(NSEvent.mouseLocation,$0.frame,false) } ?? false) {
             hoverID = nil; hoverTask?.cancel(); hoverTask = nil
             if monitor.banner != nil && expiryAt == nil { scheduleExpiry() }
         }
@@ -630,6 +630,7 @@ struct IslandWriteDenialEditor: Equatable {
                                     planPreview:planPreview,approvalPreview:approvalPreview,
                                     approvalQueue:approvalQueue,pendingQualificationCount:approvalSource?.isCodexShellNotice == true
                                         ? 0 : liveQueue.map { $0.waitingCount + 1 } ?? 0,
+                                    codexReminder:approvalSource?.isCodexShellNotice == true,
                                     qualificationPresentation:qualification)
         let panel: OverlayPanel
         var replacedHoveredPanel = false
@@ -661,7 +662,7 @@ struct IslandWriteDenialEditor: Equatable {
         if panel.ignoresMouseEvents != clickThrough { panel.ignoresMouseEvents = clickThrough }
         panel.place(fit,on:screen)
         if !panel.isVisible { panel.orderFrontRegardless() }
-        if replacedHoveredPanel && open && panel.isOnActiveSpace && panel.frame.contains(NSEvent.mouseLocation) {
+        if replacedHoveredPanel && open && panel.isOnActiveSpace && NSMouseInRect(NSEvent.mouseLocation,panel.frame,false) {
             // An expanded replacement can receive mouse exit without a new
             // arrival when its tracking area is created under the pointer.
             hoverID = id
@@ -677,6 +678,7 @@ struct IslandWriteDenialEditor: Equatable {
         planInputUnavailable = false
         writeDenialInputUnavailable = false
         fullPlanReview = nil
+        jumpUnavailable = false
         questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.accessibilityIdentifier() == "dashboardWindow"
             ? NSApp.keyWindow : nil
         pendingBannerJump = nil

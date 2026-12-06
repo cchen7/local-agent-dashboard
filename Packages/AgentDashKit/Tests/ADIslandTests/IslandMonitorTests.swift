@@ -39,14 +39,22 @@ func waitingAndIdleConnectedSessionsDoNotKeepTheIslandWorking() {
         .init(id: .init(agent: .claudeCode, nativeID: id), status: status, title: id, project: nil,
               prompt: nil, tool: nil, lastReply: nil, started: 10, activity: 30)
     }
+    func replyWait(_ id: String) -> IndexedIslandSession {
+        .init(id: .init(agent: .claudeCode, nativeID: id), status: .waiting, title: id, project: nil,
+              prompt: nil, tool: nil, lastReply: nil, started: 10, activity: 30, turnEnded: true)
+    }
     var monitor = IslandMonitor()
-    monitor.ingest([row("reply", .waiting), row("other", .waiting)])
+    monitor.ingest([replyWait("reply"), replyWait("other")])
     #expect(monitor.live.count == 2)          // still listed in the Monitor
-    #expect(monitor.running.isEmpty)
+    #expect(monitor.working.isEmpty)
     #expect(monitor.mode == .idle)
-    monitor.ingest([row("reply", .waiting), row("other", .running)])
+    monitor.ingest([replyWait("reply"), row("other", .running)])
     #expect(monitor.mode == .working)
-    #expect(monitor.running.map(\.id.nativeID) == ["other"])
+    #expect(monitor.working.map(\.id.nativeID) == ["other"])
+    // A silent tool call or a permission prompt is still inside the turn.
+    monitor.ingest([replyWait("reply"), row("tool", .waiting)])
+    #expect(monitor.mode == .working)
+    #expect(monitor.working.map(\.id.nativeID) == ["tool"])
     // A started Connected session with no prompt after the index is not working.
     let now = Date(), id = SessionKey(agent:.claudeCode,nativeID:"connected")
     var state = IslandConnections()

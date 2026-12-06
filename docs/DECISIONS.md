@@ -1632,13 +1632,18 @@ request to the native prompt is always safe.
 The collapsed Island treated every Monitor card as work, including sessions
 waiting for a reply (up to 30 minutes) and Connected sessions that had only
 started. The spinner and both ears therefore stayed on long after work
-stopped. Only cards whose status is running now make the Island Working, and
-the collapsed count and agent dots cover those sessions; the expanded Monitor
-still lists every live card. Separately, a panel that shrank away from a
+stopped. Only a turn in progress now makes the Island Working: a running
+card, or a waiting card whose turn has not ended (a silent tool call or a
+permission prompt). Waiting for a reply and idle Connected sessions do not,
+and the collapsed count and agent dots cover the working sessions; the
+expanded Monitor still lists every live card. With nothing in progress the
+collapsed Island is hidden, as ISL-4 specifies; ⌃⌥Space still opens it. Separately, a panel that shrank away from a
 still pointer (collapse, Jump) received no mouse-exit event, so its hover
 pause kept the next Done/Failed banner on screen indefinitely. After each
 layout the controller now drops a hover whose panel no longer contains the
-pointer and resumes a paused banner timer.
+pointer and resumes a paused banner timer. The containment test includes the
+panel's top edge, where a pointer pushed against the menu bar rests. A
+collapsed Codex reminder shows the attention mark and a count of one.
 
 ## DEV-154 — Keep waiting requests visible in full screen (ISL-86)
 

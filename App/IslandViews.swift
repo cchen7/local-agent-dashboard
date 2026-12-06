@@ -267,6 +267,8 @@ struct IslandSurface: View {
     let approvalPreview: IslandApprovalDetails?
     let approvalQueue: IslandApprovalQueue?
     let pendingQualificationCount: Int
+    /// A read-only Codex reminder is waiting for the user in its terminal.
+    let codexReminder: Bool
     let qualificationPresentation: IslandQualificationPresentation?
     @State private var filter = IslandFilter.all
     @State private var resume: String?
@@ -479,7 +481,7 @@ struct IslandSurface: View {
         let compactEars = preferences.compactEars && !open && !banner
         return HStack(spacing:0) {
             HStack(spacing:4) {
-                if !open && pendingQualificationCount > 0 {
+                if !open && (pendingQualificationCount > 0 || codexReminder) {
                     Image(systemName:"exclamationmark.circle.fill").font(.caption2).foregroundStyle(.orange)
                         .accessibilityHidden(true)
                 } else if monitor.mode == .working && !open {
@@ -490,7 +492,7 @@ struct IslandSurface: View {
                 }
                 if open { Text("\(monitor.live.filter { $0.status == .running }.count) running").lineLimit(1) }
                 else if !compactEars {
-                    ForEach(AgentKind.allCases.filter { kind in monitor.running.contains { $0.id.agent == kind } }.prefix(4),id:\.self) { kind in
+                    ForEach(AgentKind.allCases.filter { kind in monitor.working.contains { $0.id.agent == kind } }.prefix(4),id:\.self) { kind in
                         Circle().fill(kind.sessionColor).frame(width:5,height:5)
                     }
                 }
@@ -503,12 +505,12 @@ struct IslandSurface: View {
                 } else if open {
                     if let v = fiveHours { Text("Codex 5h \((v.usedPercent/100).formatted(.percent.precision(.fractionLength(0))))") }
                     else { Text(controller.model.islandIntegration.state == .connected ? "Connected" : "Observe").foregroundStyle(.secondary) }
-                } else if pendingQualificationCount > 0 {
-                    Text(verbatim:pendingQualificationCount.formatted()).lineLimit(1).minimumScaleFactor(0.65)
+                } else if pendingQualificationCount > 0 || codexReminder {
+                    Text(verbatim:max(pendingQualificationCount,1).formatted()).lineLimit(1).minimumScaleFactor(0.65)
                         .accessibilityHidden(true)
                 } else {
                     switch compactEars ? .count : preferences.readout {
-                    case .count: Text(verbatim:monitor.running.count.formatted()).lineLimit(1).minimumScaleFactor(0.65)
+                    case .count: Text(verbatim:monitor.working.count.formatted()).lineLimit(1).minimumScaleFactor(0.65)
                     case .codex: Text(verbatim:fiveHours.map { ($0.usedPercent/100).formatted(.percent.precision(.fractionLength(0))) } ?? "—")
                     case .cost: Text(verbatim:todayCost ?? "—")
                     }
