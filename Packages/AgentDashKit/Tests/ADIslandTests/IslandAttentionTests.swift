@@ -86,7 +86,7 @@ func staleOrUnconfirmedStopDoesNotEndTheTurn() {
     _ = monitor.ingest(f.snapshot(.running))
     state.apply([.init(f.session,at:f.at(100.5),kind:.stop)],now:f.at(100.6))
     _ = f.use(state,in:&monitor)
-    let r11 = monitor.ingest(f.snapshot(.running,turnFinished:true))   // activity 100.9 follows the stop
+    let r11 = monitor.ingest(f.snapshot(.running,activity:103_000,turnFinished:true))   // work continued after the stop
     #expect(!r11)
     #expect(monitor.mode == .working)
     var fresh = IslandMonitor(), later = f.started()
@@ -113,7 +113,7 @@ func permissionNoticeNeedsYouUntilNewerActivity() {
     #expect(monitor.live.prefix(2).allSatisfy { $0.needsYou })
     #expect(monitor.running.isEmpty && monitor.mode == .working)
     // An answer in the terminal (allow, deny or Escape) is indexed after the notice.
-    _ = monitor.ingest(f.snapshot(.running,activity:101_500,extra:[other]))
+    _ = monitor.ingest(f.snapshot(.running,activity:103_500,extra:[other]))
     #expect(monitor.needsYou.map(\.id) == [other])
     #expect(monitor.running.map(\.id) == [f.session])
     // Nothing else can clear an unindexed session's notice; it expires.
@@ -153,4 +153,84 @@ func indexedTurnFinishedCarriesTheReply() async throws {
         if row.turnFinished { finished = row; break }
     }
     #expect(finished?.status == .running && finished?.lastReply == "synthetic reply")
+    // The Done banner's readout is available before the silence window.
+    let row = try #require(finished)
+    #expect(try store.islandTurnReadout(id,from:2000,through:3000,promptEventID:row.promptReference?.eventID) != nil)
+}
+
+@Test("ISL-60: bookkeeping records written right after a callback stay covered by it")
+func callbackCoversImmediateBookkeeping() {
+    let f = AttentionFixture()
+    // Copilot writes `hook.end` about 5 ms after its notice; Claude writes its
+    // stop summary about 12 ms after Stop; Codex writes task_complete after Stop.
+    var state = f.started(), monitor = IslandMonitor()
+    state.apply([.init(f.session,at:f.at(101),kind:.attention)],now:f.at(101.1))
+    _ = f.use(state,in:&monitor)
+    _ = monitor.ingest(f.snapshot(.running,activity:101_005))
+    #expect(monitor.needsYou.map(\.id) == [f.session])
+    var fresh = IslandMonitor(), second = f.started()
+    _ = f.use(second,in:&fresh)
+    _ = fresh.ingest(f.snapshot(.running))
+    second.apply([.init(f.session,at:f.at(100.9),kind:.stop)],now:f.at(101))
+    _ = f.use(second,in:&fresh)
+    let r2 = fresh.ingest(f.snapshot(.running,activity:100_913,turnFinished:true))
+    #expect(r2 && fresh.mode == .done)
+}
+
+@Test("ISL-60: a notice from a CLI that died at its prompt does not stay Needs you")
+func staleNoticeOnDeadSessionExpires() {
+    let f = AttentionFixture()
+    var state = f.started(), monitor = IslandMonitor()
+    state.apply([.init(f.session,at:f.at(101),kind:.attention)],now:f.at(101.1))
+    _ = f.use(state,in:&monitor)
+    _ = monitor.ingest(f.snapshot(.waiting))
+    #expect(monitor.needsYou.count == 1)
+    // Hours later the index has expired the pending tool; nothing answered it.
+    state.apply([],now:f.at(101 + 3 * 3600))
+    _ = f.use(state,in:&monitor)
+    _ = monitor.ingest(f.snapshot(.unknown))
+    #expect(monitor.needsYou.isEmpty && monitor.working.isEmpty && monitor.mode == .idle)
+    // An unindexed session whose notice expired is not Running either.
+    let other = SessionKey(agent:.claudeCode,nativeID:"synthetic-unindexed-expired")
+    var lone = IslandConnections(), quiet = IslandMonitor()
+    lone.apply([.init(other,at:f.at(99),kind:.start),.init(other,at:f.at(100),kind:.attention)],now:f.at(100.1))
+    _ = f.use(lone,in:&quiet)
+    _ = quiet.ingest(IslandIndexSnapshot(rows:[],eligibleConnections:[other]))
+    #expect(quiet.needsYou.count == 1)
+    lone.apply([],now:f.at(100 + IslandConnections.attentionLifetime + 1))
+    _ = f.use(lone,in:&quiet)
+    #expect(quiet.needsYou.isEmpty && quiet.working.isEmpty)
+}
+
+@Test("ISL-60: a blocked Stop withdraws its early Done; the real end is announced")
+func blockedStopAnnouncesTheRealEnd() {
+    let f = AttentionFixture()
+    var state = f.started(), monitor = IslandMonitor()
+    _ = f.use(state,in:&monitor)
+    _ = monitor.ingest(f.snapshot(.running))
+    _ = monitor.ingest(f.snapshot(.running,turnFinished:true))
+    state.apply([.init(f.session,at:f.at(101),kind:.stop)],now:f.at(101.1))
+    let early = f.use(state,in:&monitor)
+    #expect(early && monitor.mode == .done)
+    // Another Stop hook blocked the end; the same prompt keeps working.
+    let continued = monitor.ingest(f.snapshot(.running,activity:105_000))
+    #expect(!continued && monitor.banner == nil && monitor.mode == .working)
+    let r1 = monitor.ingest(f.snapshot(.running,activity:108_000,turnFinished:true))
+    #expect(!r1)
+    state.apply([.init(f.session,at:f.at(108.1),kind:.stop)],now:f.at(108.2))
+    let real = f.use(state,in:&monitor)
+    #expect(real && monitor.mode == .done)
+}
+
+@Test("ISL-60: a stop after a newer Connected prompt does not finish the lagging indexed turn")
+func laterTurnStopDoesNotConfirmEarlierTurn() {
+    let f = AttentionFixture()
+    var state = f.started(), monitor = IslandMonitor()
+    _ = f.use(state,in:&monitor)
+    _ = monitor.ingest(f.snapshot(.running))
+    _ = monitor.ingest(f.snapshot(.running,turnFinished:true))
+    // The index still holds turn A; Connected already saw prompt B and its stop.
+    state.apply([.init(f.session,at:f.at(110),kind:.prompt),.init(f.session,at:f.at(111),kind:.stop)],now:f.at(111.1))
+    let announced = f.use(state,in:&monitor)
+    #expect(!announced && monitor.banner == nil)
 }

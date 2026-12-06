@@ -171,8 +171,9 @@ struct IslandWriteDenialEditor: Equatable {
     private let outsideClicks = IslandOutsideClicks()
     @ObservationIgnored private var lastPresentedQualification: UUID?
     @ObservationIgnored private var approvalSounds = IslandApprovalSoundHistory()
-    /// Connected permission notices already announced, as session and notice time.
-    @ObservationIgnored private var soundedNotices: Set<String> = []
+    /// Connected permission notices already announced (session and notice
+    /// time), kept briefly so a card that drops out and returns stays silent.
+    @ObservationIgnored private var soundedNotices: [String:Date] = [:]
     @ObservationIgnored private var codexNoticeOpenedPanel = false
     @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
     @ObservationIgnored private var decisionGate = IslandDecisionGate()
@@ -442,11 +443,13 @@ struct IslandWriteDenialEditor: Equatable {
     /// One approval tone per new Connected permission notice (EXP-I1). The CLI
     /// keeps its own prompt; a notice replayed at launch or later is silent.
     private func soundNewNotices() {
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let date = Date(), now = Int64(date.timeIntervalSince1970 * 1000)
+        let current = Set(monitor.needsYou.map(Self.noticeKey))
+        soundedNotices = soundedNotices.filter { current.contains($0.key) || date.timeIntervalSince($0.value) < 120 }
         let fresh = monitor.needsYou.filter { card in
-            !soundedNotices.contains(Self.noticeKey(card)) && card.activity.map { now - $0 <= 15_000 } == true
+            soundedNotices[Self.noticeKey(card)] == nil && card.activity.map { now - $0 <= 15_000 } == true
         }
-        soundedNotices = Set(monitor.needsYou.map(Self.noticeKey))
+        for key in current where soundedNotices[key] == nil { soundedNotices[key] = date }
         if let card = fresh.first { play(.approval, for:card.id) }
     }
     private static func noticeKey(_ card: IslandCard) -> String {

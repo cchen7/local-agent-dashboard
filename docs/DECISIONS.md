@@ -1731,13 +1731,23 @@ minutes. Each new notice plays the approval tone once, muted like other
 sounds when its terminal is frontmost; a notice already older than 15
 seconds when it first appears, such as one replayed at launch, is silent.
 
-A Connected turn end (`Stop`, `agentStop`) newer than the indexed activity
+A notice stays Needs you only while the index still shows the turn live or
+the notice is fresh, so a CLI that exits at its own prompt does not leave it
+behind. Agents append bookkeeping records right after a callback (Claude
+Code's stop summary, Copilot CLI's hook end) and Codex CLI writes its
+end-of-turn record after `Stop`, so a notice or turn end covers indexed
+activity up to 2 seconds after it.
+
+A Connected turn end (`Stop`, `agentStop`) that covers the indexed activity
 ends the turn at once: the card becomes a reply wait and leaves Working. A
 Done banner needs the same proof as an indexed Done (the turn was seen live,
 or a coalesced newer prompt) plus the index's own end-of-turn record, which
 the index now exposes for a running row together with that turn's reply.
-The banner then appears without the silence window, and the index's later
-confirmation of the same prompt does not announce it again. `StopFailure`
+The banner then appears without the silence window, with the turn's readout,
+and the index's later confirmation of the same prompt does not announce it
+again. A stop after a newer Connected prompt does not finish the indexed
+turn. If another Stop hook blocks the end and the same prompt keeps working,
+the early Done is withdrawn and the real end is announced. `StopFailure`
 marks a running card Failed; the Failed banner still comes from the index.
 Without Connected events nothing changes. The expanded ear shows "N running
 · M need you"; running excludes sessions that need the user, and the Running

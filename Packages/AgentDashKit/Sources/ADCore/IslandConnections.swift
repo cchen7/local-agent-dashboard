@@ -49,6 +49,8 @@ public struct ConnectedIslandSession: Identifiable, Equatable, Sendable {
     public var terminal: IslandTerminalRecord?
     /// A turn is in progress: the latest event is a prompt or a permission notice.
     public var prompted: Bool
+    /// The newest prompt, which names the turn a later notice or stop belongs to.
+    public var lastPrompt: Date?
     /// The kind of the latest event (never `end` for an active session). A
     /// Copilot start right after its prompt reports that prompt instead.
     public var latest: IslandConnectionEvent.Kind
@@ -74,6 +76,7 @@ public struct IslandConnections: Sendable {
         var newest: IslandConnectionEvent
         var activity: IslandConnectionEvent?
         var end: IslandConnectionEvent?
+        var prompt: IslandConnectionEvent?
         var boundary: IslandConnectionEvent?
         var ambiguousStart = false
 
@@ -155,6 +158,7 @@ public struct IslandConnections: Sendable {
             var history = histories[key] ?? History(newest:event)
             if event.follows(history.newest) { history.newest = event }
             if event.kind == .end, history.end.map({ event.follows($0) }) ?? true { history.end = event }
+            if event.kind == .prompt, history.prompt.map({ event.follows($0) }) ?? true { history.prompt = event }
             if event.kind != .start, event.kind != .end, history.activity.map({ event.follows($0) }) ?? true {
                 history.activity = event
             }
@@ -182,7 +186,8 @@ public struct IslandConnections: Sendable {
             guard latest.kind != .end else { active.removeValue(forKey:key); continue }
             let boundary = history.boundary.flatMap { $0.at >= cutoff ? $0 : nil }
             active[key] = .init(id:key, at:latest.at, terminal:history.terminal(since:cutoff),
-                                prompted:latest.kind == .prompt || latest.kind == .attention, latest:latest.kind,
+                                prompted:latest.kind == .prompt || latest.kind == .attention, lastPrompt:history.prompt?.at,
+                                latest:latest.kind,
                                 attentionFresh:latest.kind == .attention && now.timeIntervalSince(latest.at) <= Self.attentionLifetime,
                                 boundaryID:boundary?.recordID,
                                 ambiguousStart:boundary != nil && history.ambiguousStart)

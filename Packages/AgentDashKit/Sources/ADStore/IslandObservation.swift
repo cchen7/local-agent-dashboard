@@ -154,7 +154,8 @@ public extension AgentStore {
                 FROM sessions s JOIN events u ON u.id=(SELECT id FROM events
                     WHERE session_id=s.id AND kind='user' ORDER BY seq DESC,id DESC LIMIT 1)
                 WHERE s.agent=? AND s.native_id=? AND s.source_deleted_at IS NULL
-                AND s.last_event_at=? AND (s.status IN ('completed','failed') OR s.status_reason='waitingForReply')
+                AND s.last_event_at=? AND (s.status IN ('completed','failed') OR s.status_reason='waitingForReply'
+                     OR (s.status='running' AND s.status_dirty=0 AND s.activity_action='turnFinished'))
                 AND u.ts=? AND (? IS NULL OR (u.id=? AND s.status_dirty=0))
                 """, arguments:[key.agent.rawValue,key.nativeID,end,start,promptEventID,promptEventID]) else { return nil }
             let id: Int64 = prompt["session_id"], seq: Int64 = prompt["prompt_seq"], eventID: Int64 = prompt["prompt_id"]
