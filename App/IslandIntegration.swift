@@ -232,10 +232,12 @@ import Observation
             self.state = .connected; self.connectedFolder = .init(url:url,generation:stamp)
             self.connections = update.connections; self.lastEvent = update.lastEvent
             self.installerReport = update.status.updatedAt
-            self.statuses = Dictionary(uniqueKeysWithValues:update.status.agents.map { ($0.agent,$0.state) })
+            // A status without a Codex row means Codex is not installed.
+            self.statuses = Dictionary(uniqueKeysWithValues:BridgeAgent.allCases.map { ($0,BridgeInstallState.notInstalled) })
+                .merging(update.status.agents.map { ($0.agent,$0.state) }) { $1 }
             self.updatesAvailable = Set(update.status.agents.filter { $0.state == .installed && $0.updateAvailable == true }.map(\.agent))
             self.registrations = Dictionary(uniqueKeysWithValues:update.status.installations.map { agent,id in
-                (agent == .claude ? AgentKind.claudeCode : AgentKind.copilot,id)
+                (Self.agentKind(agent),id)
             })
             self.rejected = update.rejected; self.unknownVersion = update.unknownVersion
             let approvals = update.qualificationApprovals.sorted {
@@ -298,6 +300,9 @@ import Observation
         case "com.github.githubapp": "GitHub Copilot"
         default: bundle
         }
+    }
+    private static func agentKind(_ agent: BridgeAgent) -> AgentKind {
+        switch agent { case .claude: .claudeCode; case .copilot: .copilot; case .codex: .codex }
     }
     func copyCommand(_ agent: BridgeAgent, install: Bool? = nil) {
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/adb-hooks").path

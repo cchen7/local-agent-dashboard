@@ -99,7 +99,7 @@ struct IslandSettingsPane: View {
             let status = bridge.statuses[agent]
             HStack {
                 VStack(alignment:.leading) {
-                    Text(verbatim:agent == .claude ? "Claude Code" : "GitHub Copilot CLI")
+                    Text(verbatim:agent == .copilot ? "GitHub Copilot CLI" : agent.displayName)
                     Text(verbatim:agent.configPath).font(.caption.monospaced()).foregroundStyle(.secondary)
                     if status == .installed && bridge.updatesAvailable.contains(agent) {
                         Text("Install again to add permission and turn-end signals.").font(.caption).foregroundStyle(.orange)
@@ -124,7 +124,6 @@ struct IslandSettingsPane: View {
                 }.accessibilityIdentifier("island.bridge.copy."+agent.rawValue)
             }
         }
-        LabeledContent("Codex") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.codex")
         LabeledContent("Grok Build") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.grok")
         if bridge.canEnableRespond || bridge.respondEnabled || bridge.codexShellEnabled {
             Toggle("Review Claude requests",isOn:.init(get:{ bridge.respondEnabled },

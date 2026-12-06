@@ -1757,3 +1757,60 @@ Without Connected events nothing changes. The expanded ear shows "N running
 filter now lists the same turns in progress. Settings names an installation
 made by an earlier installer and offers its install command.
 
+## DEV-159 — Connected for Codex CLI through the shared hooks file (EXP-I1, ISL-4, ISL-60, IN-6) — owner approval requested
+
+The phase goal is an Island connected to Claude Code, Copilot CLI and Codex
+CLI. EXP-I1 on Codex CLI 0.174.0 ([report](reports/M6-CODEX-LIFECYCLE-EVENTS.md))
+found reliable non-blocking `SessionStart`, `UserPromptSubmit`, `Stop` and
+`Interrupt` callbacks with `session_id`, the same ID as the indexed session.
+The user-run installer gains a third agent: it registers these four in
+`~/.codex/hooks.json` with the Claude Code entry shape, only when `~/.codex`
+exists, and records ownership, backup and exact restore as for the other
+agents. Groups are appended after the user's own, so the trust keys Codex
+derives from group positions stay valid for existing hooks; Codex asks the
+user to trust the new ones at its next start, and the installer says so.
+The installer never writes Codex trust state.
+
+`Interrupt` (Escape) ends the turn like `Stop`; without the index's
+end-of-turn record no Done appears. `SessionEnd` is not registered because
+it is missing on `/exit` and can carry an older session ID. `PermissionRequest`
+is not registered: EXP-I2 covered one CLI invocation, not every client that
+reads this file, so Codex keeps index-based approval inference and the
+explicit reminder launch.
+
+Codex sends no reliable session end, so a Codex connection stops being active
+30 minutes after its last callback, as an indexed reply wait does; a new
+prompt makes it active again. A single turn longer than 30 minutes without a
+callback loses its connection until `Stop` arrives: the index still shows it
+as Working, but its terminal hint and Jump are unavailable meanwhile. The Codex
+desktop app's bundled backend can read the same personal file (EXP-I5).
+Whether it runs these hooks is untested; an event from a process that
+identifies itself as the desktop app (`__CFBundleIdentifier`) is ignored, so
+the desktop app stays Observe. That filter depends on the backend inheriting
+the bundle identifier, which is also untested. Other hosts of the Codex
+backend, such as an editor extension, identify as their editor and are not
+filtered; they are untested too.
+
+Mixed App versions: the status lists Codex only while the installer holds a
+Codex receipt (so an unrelated or unreadable `~/.codex/hooks.json` is not
+listed), and the App treats a missing row as not installed, so an App copy or
+helper from before Codex support keeps working until Codex is installed. After Codex is
+installed, such an older copy rejects the status (its events are dropped) and
+its own installer can rewrite the status without Codex or, when uninstalling
+its last agent, remove the shared helper links that the Codex entries use.
+Running install again from the current App repairs both; older binaries cannot
+be changed. `install --all` and `uninstall --all` skip an agent whose hook file
+cannot be changed safely (for example a symlink) and exit with status 1 after
+handling the others (also when the user then declines to apply them).
+
+Not verified: Codex versions before 0.173.0 (0.173.0 accepted `Interrupt`);
+`CODEX_HOME` (the installer always uses `~/.codex`); and whether the explicit
+0.173.0 reminder launch's `-c hooks=` override interacts with these trusted
+entries. The end-to-end run used the installer-written entries with only the
+helper path made absolute; hooks are on by default in 0.174.0 and no extra
+setting was needed. Uninstall leaves Codex's own trust entries in
+`config.toml`; they name hashes of entries that no longer exist.
+
+This extends the installer's listed personal hook entries (AGENTS.md hard
+rule; SPEC §19.2), so it is held for the product owner's approval before merge.
+

@@ -2,25 +2,35 @@ import Darwin
 import Foundation
 
 public enum BridgeAgent: String, CaseIterable, Codable, Sendable {
-    case claude, copilot
+    case claude, copilot, codex
     public var configPath: String {
-        switch self { case .claude: "~/.claude/settings.json"; case .copilot: "~/.copilot/hooks/agent-dashboard.json" }
+        switch self {
+        case .claude: "~/.claude/settings.json"; case .copilot: "~/.copilot/hooks/agent-dashboard.json"
+        case .codex: "~/.codex/hooks.json"
+        }
+    }
+    public var displayName: String {
+        switch self { case .claude: "Claude Code"; case .copilot: "Copilot CLI"; case .codex: "Codex CLI" }
     }
     /// Every registered non-blocking callback. The first three are the original
     /// registration; later ones are added by a confirmed reinstall.
     package var callbacks: [String] {
         switch self { case .claude: ["SessionStart","UserPromptSubmit","SessionEnd","Notification","Stop","StopFailure"]
-        case .copilot: ["sessionStart","userPromptSubmitted","sessionEnd","notification","agentStop"] }
+        case .copilot: ["sessionStart","userPromptSubmitted","sessionEnd","notification","agentStop"]
+        // Codex CLI 0.174.0 (EXP-I1): no SessionEnd (absent on /exit, a
+        // different session ID on Ctrl-C) and no blocking-capable entry.
+        case .codex: ["SessionStart","UserPromptSubmit","Stop","Interrupt"] }
     }
     /// A registration with these keeps working; it lacks only later callbacks.
-    package var requiredCallbacks: [String] { Array(callbacks.prefix(3)) }
+    package var requiredCallbacks: [String] { Array(callbacks.prefix(self == .codex ? 4 : 3)) }
     package func kind(of callback: String) -> BridgeEventKind? {
         switch callback {
         case "SessionStart","sessionStart": .sessionStart
         case "UserPromptSubmit","userPromptSubmitted": .promptSubmit
         case "SessionEnd","sessionEnd": .sessionEnd
         case "Notification","notification": .permissionNotice
-        case "Stop","agentStop": .turnStop
+        // Codex reports Escape as `Interrupt`; the turn ends without a reply.
+        case "Stop","agentStop","Interrupt": .turnStop
         case "StopFailure": .turnFail
         default: nil
         }
@@ -215,10 +225,13 @@ public enum BridgeInput {
                              environment: [String:String], tty: String? = nil, parent: Int32? = nil,
                              now: Date = .now) throws -> BridgeEvent? {
         if agent == .claude, environment["GROK_SESSION_ID"] != nil || environment["GROK_HOOK_EVENT"] != nil { return nil }
+        // The Codex desktop app's backend can read the same personal hooks file
+        // (EXP-I5); it is untested, so it stays Observe when it identifies itself.
+        if agent == .codex, environment["__CFBundleIdentifier"] == "com.openai.codex" { return nil }
         guard agent.callbacks.contains(callback), let action = agent.kind(of: callback) else { throw BridgeFailure.unsupported }
         guard input.count <= 256 * 1024, let p = try JSONSerialization.jsonObject(with: input) as? [String:Any],
-              let sid = p[agent == .claude ? "session_id" : "sessionId"] as? String, BridgeEvent.validID(sid),
-              agent != .claude || (p["hook_event_name"] as? String) == callback else { throw BridgeFailure.badConfiguration }
+              let sid = p[agent == .copilot ? "sessionId" : "session_id"] as? String, BridgeEvent.validID(sid),
+              agent == .copilot || (p["hook_event_name"] as? String) == callback else { throw BridgeFailure.badConfiguration }
         // Other notifications (idle reminders, authentication) are not
         // the user's attention to a pending terminal decision.
         if action == .permissionNotice, p["notification_type"] as? String != "permission_prompt" { return nil }

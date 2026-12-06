@@ -32,6 +32,7 @@ def run():
                             "-D","ADBRIDGE_EMBEDDED",*map(str,sources),str(main),"-o",str(helpers/tool)],check=True)
         (home/".claude").mkdir(mode=0o700)
         (home/".copilot").mkdir(mode=0o700)
+        (home/".codex").mkdir(mode=0o700)
         cfg=home/".claude/settings.json"; original=b'{\n  "model":  "unchanged"\n}\n';cfg.write_bytes(original)
         installer=str(helpers/"adb-hooks")
         def cmd(*args):
@@ -62,10 +63,13 @@ def run():
         reply=subprocess.run(invocation("copilot","sessionStart"),
                              input=b'{"sessionId":"fixture-B","cwd":"/demo"}',capture_output=True,env=env,check=True)
         assert not reply.stdout and len(list((spool/"events").glob("*.json")))==41
+        reply=subprocess.run(invocation("codex","SessionStart"),capture_output=True,env=env,check=True,
+                             input=b'{"session_id":"fixture-C","hook_event_name":"SessionStart","cwd":"/demo","source":"startup"}')
+        assert reply.stdout==reply.stderr==b"" and len(list((spool/"events").glob("*.json")))==42
         for event,body in [("PermissionRequest",b"{}"),("SessionStart",b"{"*300000)]:
             reply=subprocess.run(invocation("claude",event),input=body,capture_output=True,env=env,check=True)
             assert reply.stdout==reply.stderr==b""
-        assert len(list((spool/"events").glob("*.json")))==41
+        assert len(list((spool/"events").glob("*.json")))==42
         # A producer which forgets to close its stdin must not block the agent.
         with subprocess.Popen(invocation("claude","SessionStart"),
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env) as proc:
@@ -73,17 +77,18 @@ def run():
             assert proc.wait(timeout=1)==0 and not proc.stdout.read() and not proc.stderr.read()
         cmd("uninstall","--all","--yes")
         assert cfg.read_bytes()==original and not (home/".copilot/hooks/agent-dashboard.json").exists()
+        assert not (home/".codex/hooks.json").exists()
         assert not os.path.lexists(bridge)
         cmd("install","--agent","claude","--yes")
         fresh = next(x["installationID"] for x in json.loads(cmd("status","--json"))["agents"] if x["agent"] == "claude")
         assert fresh != registrations["claude"]
         reply = subprocess.run(invocation("claude","SessionStart"),input=json.dumps(payload).encode(),
                                capture_output=True,env=env,timeout=2,check=True)
-        assert reply.stdout==reply.stderr==b"" and len(list((spool/"events").glob("*.json")))==41
+        assert reply.stdout==reply.stderr==b"" and len(list((spool/"events").glob("*.json")))==42
         cmd("uninstall","--agent","claude","--yes")
         assert cfg.read_bytes()==original and not os.path.lexists(bridge)
         p95=sorted(latency)[math.ceil(len(latency)*.95)-1]
-        print(f"PASS disposable command round-trip, 40 Claude + 1 Copilot events, p95={p95:.2f} ms (median={statistics.median(latency):.2f} ms)")
+        print(f"PASS disposable command round-trip, 40 Claude + 1 Copilot + 1 Codex events, p95={p95:.2f} ms (median={statistics.median(latency):.2f} ms)")
         if p95>50: raise RuntimeError("NFR-I3 local p95 exceeds 50 ms")
 
 if __name__=="__main__":

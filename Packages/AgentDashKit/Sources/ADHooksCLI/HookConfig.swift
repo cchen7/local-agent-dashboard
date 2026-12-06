@@ -74,7 +74,7 @@ struct HookConfig {
         return root
     }
     init(agent: BridgeAgent, existing: Data?, installation: UUID?) throws {
-        self.agent=agent; self.data=existing ?? Data((agent == .claude ? "{}\n" : "{\"version\":1}\n").utf8)
+        self.agent=agent; self.data=existing ?? Data((agent == .copilot ? "{\"version\":1}\n" : "{}\n").utf8)
         self.installation = installation
         _ = try root()
     }
@@ -83,7 +83,8 @@ struct HookConfig {
     }
     static func entry(_ agent: BridgeAgent, _ event: String, installation: UUID) -> [String:Any] {
         let cmd = Self.command(agent,event) + " --installation " + installation.uuidString
-        if agent == .claude { return ["hooks":[["type":"command","command":cmd]]] }
+        // Codex CLI reads the same matcher-group shape as Claude Code.
+        if agent != .copilot { return ["hooks":[["type":"command","command":cmd]]] }
         return ["type":"command","bash":cmd]
     }
     private func serialized(_ value: Any) throws -> String {
@@ -104,7 +105,7 @@ struct HookConfig {
         let r = try root()
         guard let a = r.fields?["hooks"]?.fields?[event] else { return [] }
         guard let items = a.items else { throw BridgeFailure.badConfiguration }
-        let key = agent == .claude ? "command" : "bash"
+        let key = agent == .copilot ? "bash" : "command"
         let prefix = Self.command(agent,event)
         // The pre-release unversioned shape and another registration's exact
         // command are recognizable, but never owned by this receipt.

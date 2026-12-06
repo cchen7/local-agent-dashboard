@@ -647,7 +647,7 @@ func copilotInstallRegistersAttentionCallbacks() throws {
 
 @Test("IN-6: uninstall restores the exact original after an earlier three-callback registration")
 func uninstallRestoresOlderRegistrationExactly() throws {
-    for agent in BridgeAgent.allCases {
+    for agent in [BridgeAgent.claude, .copilot] {
         let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
         let fm = FileManager.default
         try fm.createDirectory(at:root.appendingPathComponent(agent == .claude ? ".claude" : ".copilot"),withIntermediateDirectories:false)
@@ -668,4 +668,110 @@ func uninstallRestoresOlderRegistrationExactly() throws {
         if let original { #expect(try Data(contentsOf:file) == original) }
         else { #expect(!fm.fileExists(atPath:file.path)) }   // as after any uninstall, a safety backup may remain
     }
+}
+
+// EXP-I1 (Codex CLI 0.174.0): sanitized shapes of the observed callbacks.
+private func codexCallback(_ name: String, _ extra: [String:String] = [:]) throws -> Data {
+    var object = ["session_id":"01a24941-1a84-70d0-a49a-c0e34e76516f","hook_event_name":name,"turn_id":"synthetic-turn",
+                  "cwd":"/synthetic/work","transcript_path":"/synthetic/rollout.jsonl","model":"synthetic","permission_mode":"default"]
+    object.merge(extra) { $1 }
+    return try JSONSerialization.data(withJSONObject:object)
+}
+
+@Test("EXP-I1: Codex start, prompt, turn end and interruption become content-free events")
+func codexLifecycleCallbacks() throws {
+    func parse(_ name: String, _ extra: [String:String] = [:]) throws -> BridgeEvent? {
+        try BridgeInput.event(agent:.codex,installationID:fixtureInstallation,callback:name,
+                              input:codexCallback(name,extra),environment:["TERM_PROGRAM":"Apple_Terminal"])
+    }
+    let start = try #require(try parse("SessionStart",["source":"startup"]))
+    #expect(start.event == .sessionStart && start.agent == .codex && start.sessionID == "01a24941-1a84-70d0-a49a-c0e34e76516f")
+    #expect(try parse("UserPromptSubmit",["prompt":"fictional prompt"])?.event == .promptSubmit)
+    let stop = try #require(try parse("Stop",["last_assistant_message":"fictional reply"]))
+    #expect(stop.event == .turnStop && stop.terminal == nil)
+    #expect(try parse("Interrupt")?.event == .turnStop)
+    let encoded = String(decoding:try BridgeJSON.encode(stop),as:UTF8.self)
+    #expect(!encoded.contains("fictional") && !encoded.contains("synthetic-turn") && !encoded.contains("/synthetic"))
+    // No SessionEnd (unreliable) and no blocking-capable callback are registered.
+    for name in ["SessionEnd","PermissionRequest","PreToolUse"] {
+        #expect(throws: BridgeFailure.self) { try parse(name) }
+    }
+    #expect(throws: BridgeFailure.self) {
+        try BridgeInput.event(agent:.codex,installationID:fixtureInstallation,callback:"Stop",input:codexCallback("Interrupt"),environment:[:])
+    }
+    // The untested desktop app stays Observe when it identifies itself.
+    #expect(try BridgeInput.event(agent:.codex,installationID:fixtureInstallation,callback:"Stop",input:codexCallback("Stop"),
+                                  environment:["__CFBundleIdentifier":"com.openai.codex"]) == nil)
+}
+
+@Test("IN-6: Codex hooks.json is created, appended after the user's groups and restored exactly")
+func codexInstallerKeepsUserHooksAndTrustIndexes() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let fm = FileManager.default
+    let installer = try installerFixture(root)
+    #expect(throws: BridgeFailure.absent) { try installer.plan(.install,agent:.codex) }
+    try fm.createDirectory(at:root.appendingPathComponent(".codex"),withIntermediateDirectories:false)
+    let file = root.appendingPathComponent(".codex/hooks.json")
+    func row() -> BridgeInstallRow? { installer.status().agents.first(where:{ $0.agent == .codex }) }
+    // Originally absent: created on install, removed on uninstall.
+    try installer.apply(installer.plan(.install,agent:.codex))
+    var document = try #require(try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as? [String:Any])
+    var hooks = try #require(document["hooks"] as? [String:[[String:Any]]])
+    #expect(Set(hooks.keys) == ["SessionStart","UserPromptSubmit","Stop","Interrupt"])
+    let command = try #require((hooks["Stop"]?.first?["hooks"] as? [[String:Any]])?.first?["command"] as? String)
+    #expect(command.contains("--agent codex --event Stop --installation "))
+    #expect(row()?.state == .installed && row()?.updateAvailable == false)
+    try installer.apply(installer.plan(.uninstall,agent:.codex))
+    // An uninstalled Codex is omitted, so App copies from before Codex support keep working.
+    #expect(!fm.fileExists(atPath:file.path) && row() == nil)
+    #expect(installer.status().agents.map(\.agent) == [.claude,.copilot])
+    // A user's own group keeps index 0, so Codex keeps its trust key.
+    let original = Data(#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/usr/bin/true"}]}]}}"#.utf8)
+    try original.write(to:file); chmod(file.path,0o600)
+    try installer.apply(installer.plan(.install,agent:.codex))
+    document = try #require(try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as? [String:Any])
+    hooks = try #require(document["hooks"] as? [String:[[String:Any]]])
+    #expect(hooks["Stop"]?.count == 2)
+    #expect((hooks["Stop"]?.first?["hooks"] as? [[String:Any]])?.first?["command"] as? String == "/usr/bin/true")
+    try installer.apply(installer.plan(.uninstall,agent:.codex))
+    #expect(try Data(contentsOf:file) == original)
+}
+
+@Test("IN-2: a status written before Codex support still registers Claude Code and Copilot CLI")
+func statusWithoutCodexRowIsAccepted() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let spool = try spoolFixture(root)
+    let older = BridgeInstallStatus(v:1,updatedAt:.now,agents:[BridgeAgent.claude,.copilot].map { agent in
+        .init(agent:agent,state:agent == .claude ? .installed : .notInstalled,
+              configPath:agent.configPath,installationID:agent == .claude ? fixtureInstallation : nil)
+    })
+    let dir = try BridgeDirectory.anchor(root,privateMode:true)
+    try dir.put(BridgeJSON.encode(older),name:"installer-status.json")
+    #expect(try spool.installerStatus()?.installations == [.claude:fixtureInstallation])
+    let duplicate = BridgeInstallStatus(v:1,updatedAt:.now,agents:older.agents + [older.agents[1]])
+    try dir.put(BridgeJSON.encode(duplicate),name:"installer-status.json",existing:dir.read("installer-status.json"))
+    #expect(throws: BridgeFailure.self) { try spool.installerStatus() }
+}
+
+@Test("IN-5: install --all skips an agent whose hook file is unsafe and still installs the others")
+func installAllSkipsUnsafeCodexFile() throws {
+    let root = try temp(); defer { try? FileManager.default.removeItem(at:root) }
+    let fm = FileManager.default
+    for dir in [".claude",".codex"] { try fm.createDirectory(at:root.appendingPathComponent(dir),withIntermediateDirectories:false) }
+    let target = root.appendingPathComponent("dotfiles-hooks.json")
+    try Data("{}".utf8).write(to:target)
+    try fm.createSymbolicLink(at:root.appendingPathComponent(".codex/hooks.json"),withDestinationURL:target)
+    let helpers = root.appendingPathComponent("Test.app/Contents/Helpers")
+    _ = try installerFixture(root)
+    let code = try run(home:root,helpersDirectory:helpers,arguments:["install","--all","--yes"])
+    #expect(code == 1)
+    let installer = BridgeInstaller(home:root,helpersDirectory:helpers)
+    #expect(installer.status().agents.first(where:{ $0.agent == .claude })?.state == .installed)
+    #expect(try Data(contentsOf:target) == Data("{}".utf8))
+    // Without a Codex receipt, an unreadable Codex file is not listed, so
+    // App copies from before Codex support keep capturing Claude Code events.
+    #expect(installer.status().agents.map(\.agent) == [.claude,.copilot])
+    try fm.removeItem(at:root.appendingPathComponent(".codex/hooks.json"))
+    try Data("not json".utf8).write(to:root.appendingPathComponent(".codex/hooks.json"))
+    #expect(installer.status().agents.map(\.agent) == [.claude,.copilot])
 }

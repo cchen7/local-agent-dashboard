@@ -71,6 +71,11 @@ public struct IslandConnectionScope: Equatable, Sendable {
 public struct IslandConnections: Sendable {
     private static let lifetime: TimeInterval = 86_400
     public static let attentionLifetime: TimeInterval = 600
+    /// Codex CLI reports no reliable session end (EXP-I1). Its connection
+    /// stops being active after this long without a callback, as an indexed
+    /// reply wait does; the history and its terminal hints stay.
+    public static let idleLifetime: TimeInterval = 1_800
+    private static func endsSilently(_ agent: AgentKind) -> Bool { agent == .codex }
     private struct History: Sendable {
         /// Newest event of every kind, of non-boundary kinds, and of ends.
         var newest: IslandConnectionEvent
@@ -139,7 +144,9 @@ public struct IslandConnections: Sendable {
         }.min()?.addingTimeInterval(Self.lifetime)
         let attention = histories.values.lazy.filter { $0.latest.kind == .attention }
             .map { $0.latest.at.addingTimeInterval(Self.attentionLifetime) }.filter { $0 >= lastApplied }.min()
-        return [retention, attention].compactMap { $0 }.min()
+        let idle = histories.values.lazy.filter { Self.endsSilently($0.newest.session.agent) }
+            .map { $0.newest.at.addingTimeInterval(Self.idleLifetime) }.filter { $0 >= lastApplied }.min()
+        return [retention, attention, idle].compactMap { $0 }.min()
     }
     public mutating func keepAgents(_ agents: Set<AgentKind>) {
         histories = histories.filter { agents.contains($0.key.agent) }
@@ -183,7 +190,9 @@ public struct IslandConnections: Sendable {
                 continue
             }
             if let boundary = history.boundary, boundary.at < cutoff { histories[key]?.boundary = nil }
-            guard latest.kind != .end else { active.removeValue(forKey:key); continue }
+            guard latest.kind != .end,
+                  !Self.endsSilently(key.agent) || now.timeIntervalSince(history.newest.at) <= Self.idleLifetime
+            else { active.removeValue(forKey:key); continue }
             let boundary = history.boundary.flatMap { $0.at >= cutoff ? $0 : nil }
             active[key] = .init(id:key, at:latest.at, terminal:history.terminal(since:cutoff),
                                 prompted:latest.kind == .prompt || latest.kind == .attention, lastPrompt:history.prompt?.at,
