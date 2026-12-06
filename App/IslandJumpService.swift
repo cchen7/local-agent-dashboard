@@ -74,7 +74,8 @@ import os
             let requested = attempt == 1
                 ? app.activate(from:.current,options:[])
                 : await Self.openRunning(app,pid:target.pid)
-            let focused = await confirmFront(attempt == 1 ? 20 : 40)
+            // A declined request returns at once; fall back without waiting.
+            let focused = requested ? await confirmFront(attempt == 1 ? 20 : 40) : false
             let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
             Self.log.notice("jump activation attempt=\(attempt,privacy:.public) requested=\(requested,privacy:.public) focused=\(focused,privacy:.public) ms=\(elapsed,privacy:.public)")
             IslandJumpService.trace(focused ? "focus confirmed" : requested ? "focus not confirmed" : "activation declined")

@@ -1907,3 +1907,29 @@ quarantine attribute. An install refused because an earlier uninstall did not
 finish says to choose Uninstall first. Not verified on a real profile: an
 in-App uninstall (covered by unit tests) and the refusal of a translocated
 launch.
+
+## DEV-162 — Fall back to NSWorkspace when macOS declines a Jump activation (ISL-50, ISL-55)
+
+Since cooperative app activation, an activation request is only a request,
+and only the active app can yield to another. The Island's non-activating
+panel never makes Agent Dashboard active. On the product owner's Mac, a first
+Jump to Apple Terminal while Terminal was not the active app showed "Terminal
+unavailable" and a second click worked. The diagnostics confirmed the cause:
+6 of 8 requests activated Terminal at once, and 2 were declined outright
+(`activate` returned false); a plain retry was declined too.
+
+Jump still asks the recorded instance first, with this App as the activation
+source. When that is declined, or not confirmed within 0.5 s, it opens the
+same running instance through NSWorkspace, which performs the cooperative
+activation, and confirms the result for up to 1 s. Before the fallback it
+rechecks that the exact verified instance (PID and start time) is still
+running, and it reports success only if that instance answered and became
+frontmost. If the target quits in the few milliseconds between that check and
+the open, LaunchServices could start Terminal again; it never starts an agent,
+and Jump then reports the target as unavailable. The owner verified that a
+declined first request now reaches Terminal on the same click.
+
+The log records only the attempt number, whether the request was accepted,
+whether focus was confirmed and the elapsed milliseconds
+(subsystem `com.chenxin.AgentDashboard`, category `island-jump`).
+
