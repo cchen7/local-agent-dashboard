@@ -16,8 +16,22 @@ func run(home: URL, helpersDirectory: URL, arguments: [String]) throws -> Int32 
               args[1].hasPrefix("/"), args[3].hasPrefix("/"),
               let permit = UUID(uuidString:args[5]), permit.uuidString == args[5]
         else { print(usage); return 64 }
-        try installer.prepareCodexNotice(spool:URL(fileURLWithPath:args[1],isDirectory:true),
-                                        executable:URL(fileURLWithPath:args[3]),permit:permit)
+        guard RespondClientIdentity.matchesExecutable(URL(fileURLWithPath:args[3]),client:.codexShell) else {
+            let note = "adb-hooks: Agent Dashboard reminders are verified only for Homebrew Codex CLI "
+                + CodexShellLaunch.verifiedVersions + "; this Codex build is not one of them.\n"
+            FileHandle.standardError.write(Data(note.utf8))
+            return 1
+        }
+        do {
+            try installer.prepareCodexNotice(spool:URL(fileURLWithPath:args[1],isDirectory:true),
+                                            executable:URL(fileURLWithPath:args[3]),permit:permit)
+        } catch {
+            // The copied launch command starts Codex without reminders next.
+            let note = "adb-hooks: Agent Dashboard could not prepare reminders for this launch: it is not "
+                + "ready, or this command was already used. Copy a new launch command from Settings > Island.\n"
+            FileHandle.standardError.write(Data(note.utf8))
+            return 1
+        }
         return 0
     }
     if let tool = RespondTool(preparation:command) {

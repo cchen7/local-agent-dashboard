@@ -13,10 +13,12 @@ package enum RespondClientIdentity {
         """
     private static let codexRequirement = """
         anchor apple generic and identifier "codex" and
-        certificate leaf[subject.OU] = "2DC432GLL2" and cdhash H"7276e4c63cee1ed08136769b0762924dd20f0c8b"
+        certificate leaf[subject.OU] = "2DC432GLL2" and (\(codexBuilds))
         """
+    private static let codexBuilds = CodexShellRegistration.verifiedBuilds
+        .map { "cdhash H\"" + $0.cdhash + "\"" }.joined(separator:" or ")
 
-    private static func requirement(_ client: Client) -> SecRequirement? {
+    package static func requirement(_ client: Client) -> SecRequirement? {
         let constraint = client == .claude ? claudeRequirement : codexRequirement
         var requirement: SecRequirement?
         guard SecRequirementCreateWithString(constraint as CFString, [], &requirement) == errSecSuccess

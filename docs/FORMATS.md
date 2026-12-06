@@ -299,7 +299,7 @@ Automation from the ordinary App. See the [M6 gates](DEVELOPMENT_PLAN.md#m6-dyna
 |---|---|
 | Claude Code CLI | Observe and Connected from supported local logs and lifecycle callbacks. Packaged, default-off review for Write, supported questions and manual plan approval or plan feedback is limited to explicit, tool-specific CLI 2.1.337 launches. No Island grant of Plan Auto. |
 | GitHub Copilot CLI | Observe from supported local logs; Connected when installed lifecycle callbacks reach the explicitly selected spool. No Island decisions. |
-| Codex CLI/app | Observe from supported local logs. An explicit Codex CLI 0.173.0 launch can show a read-only shell reminder in the Island. No shared registration, Codex desktop reminder or Codex Respond decisions. |
+| Codex CLI/app | Observe from supported local logs; Connected (start, prompt, turn end, interruption) when installed lifecycle callbacks in `~/.codex/hooks.json` reach the selected spool (DEV-159). An explicit launch of a verified Homebrew Codex CLI build (0.173.0, 0.174.0; DEV-160) can show a read-only shell reminder in the Island; other builds start without it. No shared permission registration, Codex desktop reminder or Codex Respond decisions. |
 | GitHub Copilot desktop | No independently qualified Island hook surface. Observe only where supported local records reach the index. |
 | Grok Build | No managed Island hook registration. Indexing stays deferred under the [release scope](RELEASE-SCOPE.md). |
 | Currently recorded terminal or editor | App-level activation only, after validating bundle ID, PID and creation time. No launching a replacement, guessed tab, or inner tmux/zellij pane selection. |
