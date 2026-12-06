@@ -2564,23 +2564,6 @@
         }
       }
     },
-    "Install again to add permission and turn-end signals.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install again to add permission and turn-end signals."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再次安装以添加权限提示和回合结束信号。"
-          }
-        }
-      }
-    },
     "Observe": {
       "extractionState": "manual",
       "localizations": {
@@ -12575,6 +12558,356 @@
             "value": "所选时间"
           }
         }
+      }
+    },
+    "Grant Access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grant Access" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "授予访问权限" } }
+      }
+    },
+    "Grant Agent Dashboard access to this folder. It writes only its own hook entries, backups and records.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grant Agent Dashboard access to this folder. It writes only its own hook entries, backups and records." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "允许 Agent Dashboard 访问此文件夹。它只会写入自己的钩子条目、备份和记录。" } }
+      }
+    },
+    "Create": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Create" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "创建" } }
+      }
+    },
+    "Create the folder Agent Dashboard uses for its hook records.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Create the folder Agent Dashboard uses for its hook records." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "创建 Agent Dashboard 用于保存钩子记录的文件夹。" } }
+      }
+    },
+    "Install for All Found Agents…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Install for All Found Agents…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "为已找到的 Agent 全部安装…" } }
+      }
+    },
+    "Update to add permission and turn-end signals.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Update to add permission and turn-end signals." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "更新以添加权限提示和回合结束信号。" } }
+      }
+    },
+    "Not found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Not found" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "未找到" } }
+      }
+    },
+    "Update…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Update…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "更新…" } }
+      }
+    },
+    "Uninstall…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Uninstall…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "卸载…" } }
+      }
+    },
+    "Repair…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Repair…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "修复…" } }
+      }
+    },
+    "Install…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Install…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "安装…" } }
+      }
+    },
+    "Use Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Use Terminal" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "使用终端" } }
+      }
+    },
+    "Allow Access to Folders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Allow Access to Folders" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "允许访问文件夹" } }
+      }
+    },
+    "To change hooks, Agent Dashboard needs access to these folders. It writes only its own hook entries, backups and records, and shows every change before writing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "To change hooks, Agent Dashboard needs access to these folders. It writes only its own hook entries, backups and records, and shows every change before writing." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "要更改钩子，Agent Dashboard 需要访问以下文件夹。它只写入自己的钩子条目、备份和记录，并会在写入前列出每一处改动。" } }
+      }
+    },
+    "Create It…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Create It…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "创建…" } }
+      }
+    },
+    "Grant Access…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Grant Access…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "授予访问权限…" } }
+      }
+    },
+    "If ~/.agent-dashboard does not exist yet, choose Create It….": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "If ~/.agent-dashboard does not exist yet, choose Create It…." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "如果 ~/.agent-dashboard 还不存在，请选择“创建…”。" } }
+      }
+    },
+    "The folder could not be created here. You can create it in Terminal, then grant access:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The folder could not be created here. You can create it in Terminal, then grant access:" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法在这里创建该文件夹。你可以在终端中创建它，然后再授予访问权限：" } }
+      }
+    },
+    "Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Copy" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "复制" } }
+      }
+    },
+    "Install Hooks?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Install Hooks?" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "安装钩子？" } }
+      }
+    },
+    "Uninstall Hooks?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Uninstall Hooks?" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "卸载钩子？" } }
+      }
+    },
+    "Agent Dashboard adds non-blocking callbacks that only report activity. They never answer or block a request.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Agent Dashboard adds non-blocking callbacks that only report activity. They never answer or block a request." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Agent Dashboard 会添加只报告活动的非阻塞回调，它们不会回答或阻止任何请求。" } }
+      }
+    },
+    "Agent Dashboard removes only its own entries and restores each file it changed when that file is otherwise unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Agent Dashboard removes only its own entries and restores each file it changed when that file is otherwise unchanged." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Agent Dashboard 只移除自己的条目；它改过的文件如果之后没有其他改动，会被逐字节还原。" } }
+      }
+    },
+    "The original backup is missing: only Agent Dashboard's entries are removed; everything else stays as it is now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The original backup is missing: only Agent Dashboard's entries are removed; everything else stays as it is now." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "找不到原始备份：只移除 Agent Dashboard 的条目，其他内容保持现状。" } }
+      }
+    },
+    "Already up to date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Already up to date" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已是最新" } }
+      }
+    },
+    "Skipped %@: its hook file cannot be changed safely.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Skipped %@: its hook file cannot be changed safely." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已跳过 %@：其钩子文件无法安全修改。" } }
+      }
+    },
+    "Install": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Install" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "安装" } }
+      }
+    },
+    "Uninstall": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Uninstall" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "卸载" } }
+      }
+    },
+    "Back up and repair the helper link %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back up and repair the helper link %@" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "备份并修复辅助程序链接 %@" } }
+      }
+    },
+    "Create the helper link %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Create the helper link %@" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "创建辅助程序链接 %@" } }
+      }
+    },
+    "Create this hook file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Create this hook file" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "创建此钩子文件" } }
+      }
+    },
+    "Remove this hook file (it did not exist before)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Remove this hook file (it did not exist before)" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "删除此钩子文件（安装前不存在）" } }
+      }
+    },
+    "Add callback %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Add callback %@" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "添加回调 %@" } }
+      }
+    },
+    "Remove callback %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Remove callback %@" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "移除回调 %@" } }
+      }
+    },
+    "Hooks Were Not Installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Hooks Were Not Installed" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "钩子未安装" } }
+      }
+    },
+    "Hooks Were Not Uninstalled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Hooks Were Not Uninstalled" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "钩子未卸载" } }
+      }
+    },
+    "Some changes may not have completed. Agent Dashboard keeps a backup of each file it changed; check the status and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Some changes may not have completed. Agent Dashboard keeps a backup of each file it changed; check the status and try again." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "部分改动可能没有完成。Agent Dashboard 为它改过的每个文件都保留了备份；请检查状态后重试。" } }
+      }
+    },
+    "Nothing was changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Nothing was changed." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "没有改动任何文件。" } }
+      }
+    },
+    "Close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Close" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "关闭" } }
+      }
+    },
+    "Hooks Installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Hooks Installed" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "钩子已安装" } }
+      }
+    },
+    "Hooks Uninstalled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Hooks Uninstalled" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "钩子已卸载" } }
+      }
+    },
+    "Restart sessions that were already running so they report to Agent Dashboard.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Restart sessions that were already running so they report to Agent Dashboard." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请重启已在运行的会话，它们才会向 Agent Dashboard 报告。" } }
+      }
+    },
+    "When Codex CLI next starts, it asks you to review the new hooks. Choose Trust all.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "When Codex CLI next starts, it asks you to review the new hooks. Choose Trust all." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Codex CLI 下次启动时会请你审核新钩子，请选择 Trust all。" } }
+      }
+    },
+    "If you move Agent Dashboard, uninstall first or install again from the new location.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "If you move Agent Dashboard, uninstall first or install again from the new location." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "如果要移动 Agent Dashboard，请先卸载，或在新位置重新安装。" } }
+      }
+    },
+    "Sessions that were already running may still try the removed hooks until restarted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sessions that were already running may still try the removed hooks until restarted." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已在运行的会话在重启前仍可能尝试调用已移除的钩子。" } }
+      }
+    },
+    "A hook file is a link, has unsafe permissions, is not supported, or contains entries Agent Dashboard did not install.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "A hook file is a link, has unsafe permissions, is not supported, or contains entries Agent Dashboard did not install." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "某个钩子文件是链接、权限不安全、格式不受支持，或含有不是 Agent Dashboard 安装的条目。" } }
+      }
+    },
+    "A file changed after the preview, or another install is running. Try again to see a new preview.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "A file changed after the preview, or another install is running. Try again to see a new preview." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "预览之后有文件发生了变化，或另一个安装正在进行。请重试以查看新的预览。" } }
+      }
+    },
+    "Agent Dashboard cannot reach a needed folder. It may not exist, or access was not granted. Try again to grant access.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Agent Dashboard cannot reach a needed folder. It may not exist, or access was not granted. Try again to grant access." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Agent Dashboard 无法访问所需的文件夹：它可能不存在，或尚未授予访问权限。请重试并授予访问权限。" } }
+      }
+    },
+    "Move Agent Dashboard to the Applications folder, open it from there, and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Move Agent Dashboard to the Applications folder, open it from there, and try again." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请把 Agent Dashboard 移到“应用程序”文件夹，从那里打开后再试。" } }
+      }
+    },
+    "The operation could not be completed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The operation could not be completed." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法完成此操作。" } }
       }
     }
   },

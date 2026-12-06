@@ -52,7 +52,7 @@ remains a goal for a later release, after format capture and validation.
 - Any network feature: auto-update, crash reporting, analytics, fetching prices or exchange rates.
 - Any AI feature (summaries, Q&A, semantic or vector search).
 - Telemetry (OpenTelemetry etc.): not received, not parsed. M6 adds only user-installed, local file-based island hooks (§19); Observe still reads the existing index.
-- The App never modifies, deletes or moves agent files, or launches/resumes agents (only "Copy Resume Command"). Only the separate, user-run M6 installer may edit its own hook entries (§19).
+- The App never modifies, deletes or moves agent files, or launches/resumes agents (only "Copy Resume Command"). Only the M6 hooks installer may edit its own hook entries (§19.2): run by the user as `adb-hooks`, or in-process in the App after a confirmed Settings action (DEV-161).
 - Saving or sharing session transcripts from the dashboard.
 - Cloud sessions (Copilot cloud agent, Codex cloud, anything running remotely).
 - Reconciling with real bills: cost is an estimate from API list prices; subscription spend differs.
@@ -67,7 +67,7 @@ remains a goal for a later release, after format capture and validation.
 |---|---|---|
 | SEC-1 | **Zero network.** The app never opens or accepts a network connection, including localhost. | App Sandbox ON; entitlements MUST NOT contain `com.apple.security.network.client` or `com.apple.security.network.server`. Without them the kernel denies network access. Checked in CI (§14.4). |
 | SEC-2 | No networking APIs in code. | CI grep forbids: `URLSession`, `NSURLConnection`, `import Network`, `NWConnection`, `NWListener`, `CFSocket`, `CFStream`, `socket(`, `getaddrinfo`, `WKWebView`, `SFSafariViewController`. |
-| SEC-3 | All agent sources remain **read-only** for the App and event bridge. The only M6 exception is the separate user-run installer, for the listed personal hook entries and their backups (§19). | Open sources read-only; snapshot external SQLite (§6.6); no source locks or timestamp changes. The App never executes the installer. |
+| SEC-3 | All agent sources remain **read-only** for the App and event bridge. The only M6 exception is the hooks installer, for the listed personal hook entries and their backups (§19). | Open sources read-only; snapshot external SQLite (§6.6); no source locks or timestamp changes. The installer runs as the user-run `adb-hooks`, or in-process in the App only from a confirmed Settings action, with user-selected grants for `~/.claude`, `~/.copilot`, `~/.codex` and `~/.agent-dashboard` (DEV-161); never automatically or as a child process. |
 | SEC-4 | No third-party SDKs. Dependency allow-list: GRDB.swift (pinned). A zstd decoder (BSD, vendored as source) is allowed **only if** `.jsonl.zst` files actually exist on the machine. | `Package.resolved` committed; CI checks the dependency list. |
 | SEC-5 | No child processes in the App or either island helper. No Apple Events except the M6 App's opt-in precise terminal jump (§12.1, D-I4). | Default to local app activation; require Automation consent for the specific allow-listed terminal. Denial, missing support or error falls back to app activation. Never send commands or keystrokes. |
 | SEC-6 | No embedded AI: no model calls of any kind, including the on-device Foundation Models framework and NaturalLanguage embeddings/classifiers. "Main topics" and "latest progress" use deterministic rules (§10). | Code review; CI grep for `FoundationModels`, `NLEmbedding`, `CoreML`, `CreateML`. |
@@ -137,10 +137,12 @@ remains a goal for a later release, after format capture and validation.
 | `ADPricing` | Price table loading and validation, model matching, cost calculation (shared by the app and `Tools/pricing`) | ADCore |
 | `ADIsland` (M6, planned) | Island state, request queue and views; combines indexed state with optional local hook events | ADBridgeKit, existing index/insight interfaces |
 | `ADBridgeKit` (M6, planned) | File protocol and masking before anything leaves the process | Foundation; no external packages |
+| `ADHooksKit` (M6) | Hooks installer: plan, preview, apply, receipts, backups, stable links and status | ADBridgeKit |
 
 The app target depends only on `AgentDashKit` and never touches SQL directly.
-In M6, the signed helpers `adb-hook` (called by the agent) and `adb-hooks`
-(run by the user) use only Foundation and ADBridgeKit. Neither is launched by the App.
+In M6, the signed helper `adb-hook` (called by the agent) uses only Foundation
+and ADBridgeKit; `adb-hooks` (run by the user) also uses ADHooksKit. The App
+launches neither; it links ADHooksKit for the confirmed Settings action (DEV-161).
 
 ### 4.3 Concurrency
 
@@ -1044,7 +1046,7 @@ answered at each installation tier, focus behavior, display fit and acceptance.
 
 ```xml
 <key>com.apple.security.app-sandbox</key><true/>
-<key>com.apple.security.files.user-selected.read-write</key><true/>   <!-- extra folders; access remains read-only in code -->
+<key>com.apple.security.files.user-selected.read-write</key><true/>   <!-- extra folders; read-only in code except the installer's confirmed writes (§19.2) -->
 <key>com.apple.security.files.bookmarks.app-scope</key><true/>
 <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
 <array>
@@ -1066,8 +1068,11 @@ answered at each installation tier, focus behavior, display fit and acceptance.
 M6 adds permissions only when the corresponding feature is implemented and EXP-I4
 has verified the signed sandboxed build. For Connected/Respond, the only new
 home-relative read-write exception is `/.agent-dashboard/island/`; if unavailable,
-use a user-selected bookmark to that spool only. No write grant to any agent directory,
-the helper binaries, or their symlinks. For opt-in precise Jump only, the App may
+use a user-selected bookmark to that spool only. No entitlement is added for the
+installer: the spool and the in-App installer use user-selected bookmarks to
+`~/.agent-dashboard` (a legacy `island` grant still works) and, when the user
+installs from Settings, to the agent profile folder (DEV-161). No grant to the
+helper binaries. For opt-in precise Jump only, the App may
 request `com.apple.security.temporary-exception.apple-events` for
 `com.apple.Terminal`, `com.googlecode.iterm2`, and `com.mitchellh.ghostty`,
 with `com.apple.security.automation.apple-events` and `NSAppleEventsUsageDescription`.
@@ -1498,11 +1503,14 @@ leaves the active pack intact; Settings can restore built-in sounds.
 
 Island settings control displays, expansion, readout, sounds
 and response timeout; Respond is off until eligible hooks exist and the user opts in.
-Show per-agent hook status, trust/error, config path and a **copy command**
-action. Read installer status from the spool and show last event/pending count.
-Show the verified hook folder when Connected. Recheck the selected bookmark
-and directory identity on the explicit Finder action.
-The App never runs an installer or silently edits any configuration.
+Show per-agent hook status, trust/error and config path, with Install, Update,
+Repair and Uninstall actions (DEV-161): a system panel grants each needed folder
+on first use, an exact preview lists every change, and nothing is written until
+the user confirms. A copy-command alternative remains. Read installer status from
+the spool and show last event/pending count. Show the verified hook folder when
+Connected. Recheck the selected bookmark and directory identity on the explicit
+Finder action. The App never runs the installer without confirmation and never
+edits other configuration.
 
 ### 19.2 Private hook exchange and failure behavior
 
@@ -1513,7 +1521,7 @@ The agent invokes the signed, zero-network `adb-hook` via stdin. Files under
 |---|---|---|
 | `adb-hook` | Versioned `events/`, `requests/` and `sessions/` (terminal hints) | The App reads these and removes events after consumption. |
 | App only | `responses/<request-id>.json` and the heartbeat | The bridge reads the heartbeat, then reads and removes only its matching response. It never refreshes the heartbeat or writes a decision file. |
-| User-run `adb-hooks` only | Installer status record in the spool | Settings reads it; neither the App nor the event bridge runs the installer. |
+| The installer only (`adb-hooks`, or the App's in-process installer after a confirmed Settings action) | Installer status record in the spool | Settings reads it; the event bridge never runs the installer. |
 
 Use atomic same-directory rename,
 0700 directories and 0600 files. Mask before writing, keep only displayed

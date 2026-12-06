@@ -1,5 +1,6 @@
 import ADCore
 import ADBridgeKit
+import ADHooksKit
 import ADIsland
 import ADIngest
 import ADStore
@@ -70,6 +71,11 @@ struct IslandSettingsPane: View {
                 integration
             }
         }.formStyle(.grouped)
+        .sheet(item:Bindable(model.islandHookSetup).sheet) { sheet in
+            IslandHookSetupSheet(setup:model.islandHookSetup,sheet:sheet)
+        }
+        .onAppear { model.islandHookSetup.refresh() }
+        .onChange(of:model.islandIntegration.installerReport) { model.islandHookSetup.refresh() }
     }
     @ViewBuilder private var integration: some View {
         let bridge = model.islandIntegration
@@ -95,34 +101,70 @@ struct IslandSettingsPane: View {
                 .accessibilityIdentifier("island.bridge.reveal")
         }
         if bridge.selectionFailed { Text("Choose the private island folder created by the installer.").foregroundStyle(.secondary) }
+        let setup = model.islandHookSetup
+        // Live installer status once ~/.agent-dashboard is granted; otherwise
+        // the status the connected folder reports.
+        let status: (BridgeAgent) -> BridgeInstallState? = { agent in
+            if let rows = setup.rows { return rows[agent]?.state ?? .notInstalled }
+            return bridge.statuses[agent]
+        }
+        let update: (BridgeAgent) -> Bool = { agent in
+            if let rows = setup.rows { return rows[agent]?.updateAvailable == true }
+            return bridge.updatesAvailable.contains(agent)
+        }
+        let installable = BridgeAgent.allCases.filter { setup.found.contains($0) && (status($0) != .installed || update($0)) }
+        if installable.count > 1 {
+            Button("Install for All Found Agents…") { setup.start(.install,agents:installable) }
+                .disabled(setup.working).accessibilityIdentifier("island.hooks.installAll")
+        }
+        if setup.working { ProgressView().controlSize(.small).accessibilityIdentifier("island.hooks.working") }
         ForEach(BridgeAgent.allCases, id:\.self) { agent in
-            let status = bridge.statuses[agent]
+            let state = status(agent), found = setup.found.contains(agent) || state == .installed
             HStack {
                 VStack(alignment:.leading) {
                     Text(verbatim:agent == .copilot ? "GitHub Copilot CLI" : agent.displayName)
                     Text(verbatim:agent.configPath).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    if status == .installed && bridge.updatesAvailable.contains(agent) {
-                        Text("Install again to add permission and turn-end signals.").font(.caption).foregroundStyle(.orange)
+                    if state == .installed && update(agent) {
+                        Text("Update to add permission and turn-end signals.").font(.caption).foregroundStyle(.orange)
                             .accessibilityIdentifier("island.bridge.update."+agent.rawValue)
                     }
                 }
                 Spacer()
                 Group {
-                    switch status {
+                    switch state {
+                    case _ where !found: Text("Not found")
                     case .installed: Text("Installed")
                     case .notInstalled: Text("Not installed")
                     case .error: Text("Installation error")
                     case nil: Text("Not checked")
                     }
                 }.accessibilityIdentifier("island.bridge.row."+agent.rawValue)
-                if status == .installed && bridge.updatesAvailable.contains(agent) {
-                    Button("Copy install command") { bridge.copyCommand(agent,install:true) }
-                        .accessibilityIdentifier("island.bridge.copyUpdate."+agent.rawValue)
+                if found {
+                    switch state {
+                    case .installed:
+                        if update(agent) {
+                            Button("Update…") { setup.start(.install,agents:[agent]) }
+                                .accessibilityIdentifier("island.hooks.update."+agent.rawValue)
+                        }
+                        Button("Uninstall…") { setup.start(.uninstall,agents:[agent]) }
+                            .accessibilityIdentifier("island.hooks.uninstall."+agent.rawValue)
+                    case .error:
+                        Button("Repair…") { setup.start(.install,agents:[agent]) }
+                            .accessibilityIdentifier("island.hooks.repair."+agent.rawValue)
+                        Button("Uninstall…") { setup.start(.uninstall,agents:[agent]) }
+                            .accessibilityIdentifier("island.hooks.uninstall."+agent.rawValue)
+                    default:
+                        Button("Install…") { setup.start(.install,agents:[agent]) }
+                            .accessibilityIdentifier("island.hooks.install."+agent.rawValue)
+                    }
                 }
-                Button(status == .installed ? "Copy uninstall command" : "Copy install command") {
-                    bridge.copyCommand(agent)
-                }.accessibilityIdentifier("island.bridge.copy."+agent.rawValue)
-            }
+                Menu("Use Terminal") {
+                    Button("Copy install command") { bridge.copyCommand(agent,install:true) }
+                        .accessibilityIdentifier("island.bridge.copy."+agent.rawValue)
+                    Button("Copy uninstall command") { bridge.copyCommand(agent,install:false) }
+                        .accessibilityIdentifier("island.bridge.copyUninstall."+agent.rawValue)
+                }.menuStyle(.borderlessButton).fixedSize()
+            }.disabled(setup.working)
         }
         LabeledContent("Grok Build") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.grok")
         if bridge.canEnableRespond || bridge.respondEnabled || bridge.codexShellEnabled {

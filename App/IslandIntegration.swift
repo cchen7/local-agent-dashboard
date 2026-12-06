@@ -25,7 +25,13 @@ import Observation
     private(set) var unknownVersion = 0
     private(set) var connectedFolder: ConnectedFolder?
     @ObservationIgnored var changed: (() -> Void)?
-    private struct Grant: Codable { let bookmark: Data; let identity: BridgeSpoolIdentity }
+    /// `parent`: the bookmark is `~/.agent-dashboard` (granted for the
+    /// in-App installer, DEV-161) and the spool is its `island` child.
+    private struct Grant: Codable { let bookmark: Data; let identity: BridgeSpoolIdentity; let parent: Bool? }
+    private nonisolated static func spool(in root: URL, _ grant: Grant) -> URL {
+        grant.parent == true ? root.appendingPathComponent("island",isDirectory:true) : root
+    }
+    var hostHome: URL? { host }
     @ObservationIgnored private var grant: Grant?
     @ObservationIgnored private var worker: Task<Void,Never>?
     @ObservationIgnored private var generation = 0
@@ -154,7 +160,22 @@ import Observation
             let spool = try IslandSpool(selectedDirectory:url,hostHome:host)
             let new = try Grant(bookmark:url.bookmarkData(options:.withSecurityScope,
                                                           includingResourceValuesForKeys:nil,relativeTo:nil),
-                                identity:spool.selectedIdentity())
+                                identity:spool.selectedIdentity(),parent:nil)
+            if let preference { UserDefaults.standard.set(try JSONEncoder().encode(new),forKey:preference) }
+            respondEnabled = false; codexShellEnabled = false
+            grant = new; hasSelection = true; selectionFailed = false; restart()
+        } catch { selectionFailed = true }
+    }
+    /// After an in-App install: connect through the `~/.agent-dashboard`
+    /// grant, so the user does not also have to choose the island folder.
+    func connectThroughDashboard(_ bookmark: Data) {
+        guard let host, !shuttingDown else { return }
+        do {
+            let root = try Self.resolveBookmark(bookmark)
+            guard root.startAccessingSecurityScopedResource() else { throw BridgeFailure.denied }
+            defer { root.stopAccessingSecurityScopedResource() }
+            let spool = try IslandSpool(selectedDirectory:root.appendingPathComponent("island",isDirectory:true),hostHome:host)
+            let new = Grant(bookmark:bookmark,identity:try spool.selectedIdentity(),parent:true)
             if let preference { UserDefaults.standard.set(try JSONEncoder().encode(new),forKey:preference) }
             respondEnabled = false; codexShellEnabled = false
             grant = new; hasSelection = true; selectionFailed = false; restart()
@@ -173,14 +194,14 @@ import Observation
               generation == shownFolder.generation,
               let grant, let host else { return }
         do {
-            let root = try Self.resolveBookmark(grant.bookmark)
-            guard root.standardizedFileURL == shownFolder.url.standardizedFileURL,
+            let root = try Self.resolveBookmark(grant.bookmark), folder = Self.spool(in:root,grant)
+            guard folder.standardizedFileURL == shownFolder.url.standardizedFileURL,
                   root.startAccessingSecurityScopedResource() else { throw BridgeFailure.changed }
             defer { root.stopAccessingSecurityScopedResource() }
-            let spool = try IslandSpool(selectedDirectory:root,hostHome:host,identity:grant.identity)
+            let spool = try IslandSpool(selectedDirectory:folder,hostHome:host,identity:grant.identity)
             // Validate again just before passing the scoped path to Finder.
             guard try spool.selectedIdentity() == grant.identity else { throw BridgeFailure.changed }
-            NSWorkspace.shared.activateFileViewerSelecting([root])
+            NSWorkspace.shared.activateFileViewerSelecting([folder])
         } catch {
             // Drop this published directory immediately. A replacement must
             // not inherit the previous bookmark's grant or the old reader.
@@ -264,9 +285,9 @@ import Observation
             if let old { await old.value }
             guard !Task.isCancelled else { return }
             do {
-                let root = try Self.resolveBookmark(grant.bookmark)
-                guard root.startAccessingSecurityScopedResource() else { throw BridgeFailure.unsafeFile }
-                defer { root.stopAccessingSecurityScopedResource() }
+                let scope = try Self.resolveBookmark(grant.bookmark), root = Self.spool(in:scope,grant)
+                guard scope.startAccessingSecurityScopedResource() else { throw BridgeFailure.unsafeFile }
+                defer { scope.stopAccessingSecurityScopedResource() }
                 let spool = try IslandSpool(selectedDirectory:root,hostHome:host,identity:grant.identity)
                 if let qualification {
                     if respond {

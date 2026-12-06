@@ -1841,3 +1841,43 @@ runs, so nothing is approved or blocked; the user's own `hooks.json` entries,
 including DEV-159's Connected entries, still run. Without a Homebrew Codex
 the launch fails as before. Settings lists the verified versions.
 
+
+## DEV-161 — Install hooks from Settings with folder grants (IN-2, IN-5, IN-6) — approved by the product owner
+
+Connecting the Island required running `adb-hooks` in Terminal. The product
+owner approved, on 2026-12-06, Install, Update, Repair and Uninstall buttons in
+Settings › Island that run the same installer in-process. This relaxes the hard
+rule that the App never runs the installer, and only in this way:
+
+- The installer code moved into the library `ADHooksKit`, which the user-run
+  `adb-hooks` and the App both link. The agent-invoked `adb-hook` does not.
+- The App writes only after an explicit click, an exact preview of every
+  callback entry, link and file, and a confirmation. Cancel is the default; the
+  writing button has no Return shortcut. Never automatically, in the background
+  or as a child process.
+- No entitlement is added. The App writes only in folders the user granted in a
+  system panel: `~/.agent-dashboard`, plus the agent's profile (`~/.claude`,
+  `~/.copilot` or `~/.codex`). Each grant is a security-scoped bookmark that is
+  accessed only for the operation, at its exact path. After a successful
+  uninstall the App forgets that agent folder's grant.
+- The App opens each folder directly at its exact path (`BridgeInstallRoots.selected`):
+  a symlinked folder or a path through a symlinked ancestor is refused, as the
+  CLI's walk from `/` refuses it. It never creates `~/.agent-dashboard` by itself;
+  when it does not exist, a save panel authorizes creating exactly that folder,
+  and if macOS refuses the name the sheet offers a Terminal command instead.
+  Agent folders the App has no grant for are read through its existing
+  read-only exception, so the status of other agents stays correct.
+- Every installer guarantee is unchanged: receipts, revocation first, backups,
+  the bytes/mode/inode check between preview and write, the installer lock,
+  link repair, exact restore and the status rules of DEV-155 and DEV-159.
+  The CLI's output is unchanged.
+- After an install, the App connects through the `~/.agent-dashboard` grant, so
+  choosing the `island` folder is no longer needed. A legacy `island` grant
+  keeps working.
+- A translocated App is refused, because its helper links would break.
+
+Not yet verified in a signed sandboxed build (the system panel needs a person):
+writing into a folder that also has the read-only exception, creating symlinks
+in `~/.agent-dashboard/bin`, whether macOS quarantines files the App writes and
+whether that affects running the hooks, the save panel accepting
+`.agent-dashboard`, and grants surviving a relaunch.
