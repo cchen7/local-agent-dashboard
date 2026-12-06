@@ -68,8 +68,8 @@ import Observation
 
     private var host: URL? { integration.hostHome }
     private nonisolated static var helpers: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers",isDirectory:true) }
-    /// Links into a translocated copy would break once macOS cleans it up.
-    private static var translocated: Bool { Bundle.main.bundlePath.contains("/AppTranslocation/") }
+    /// Links into a translocated copy or a mounted disk image would break (DEV-164).
+    private static var transientLocation: Bool { BridgeInstaller.isTransientLocation(Bundle.main.bundleURL) }
 
     // MARK: Grants
 
@@ -125,7 +125,7 @@ import Observation
     /// Install or uninstall after the user reviews a preview.
     func start(_ action: Action, agents: [BridgeAgent]) {
         guard !working, !agents.isEmpty, host != nil else { return }
-        guard !Self.translocated else { sheet = .outcome(.init(action:action,agents:agents,problem:.moved,partial:false)); return }
+        guard !Self.transientLocation else { sheet = .outcome(.init(action:action,agents:agents,problem:.moved,partial:false)); return }
         let needed = [Folder.dashboard] + agents.map(Folder.init)
         let missing = needed.filter { !hasGrant($0) }
         createFailed = false

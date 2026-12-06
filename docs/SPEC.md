@@ -1515,7 +1515,9 @@ on first use, a preview lists each hook entry and hook file the action adds or
 removes and each helper link an install creates or repairs (not the folders the
 installer creates or removes, the helper links the last uninstall removes,
 the installer lock file, backups, receipts or status), and nothing is written until the
-user confirms, except the empty `~/.agent-dashboard` the user names in a save panel. A copy-command alternative remains. Read installer status from
+user confirms, except the empty `~/.agent-dashboard` the user names in a save panel. A translocated App or one on a
+read-only volume, such as a mounted disk image, refuses these actions and asks the user to move it to Applications
+first (DEV-164). A copy-command alternative remains. Read installer status from
 the spool and show last event/pending count. Show the verified hook folder when
 Connected. Recheck the selected bookmark and directory identity on the explicit
 Finder action. The App never runs the installer without confirmation and never
