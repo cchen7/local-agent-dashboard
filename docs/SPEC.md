@@ -69,7 +69,7 @@ remains a goal for a later release, after format capture and validation.
 | SEC-2 | No networking APIs in code. | CI grep forbids: `URLSession`, `NSURLConnection`, `import Network`, `NWConnection`, `NWListener`, `CFSocket`, `CFStream`, `socket(`, `getaddrinfo`, `WKWebView`, `SFSafariViewController`. |
 | SEC-3 | All agent sources remain **read-only** for the App and event bridge. The only M6 exception is the hooks installer, for the listed personal hook entries and their backups (§19). | Open sources read-only; snapshot external SQLite (§6.6); no source locks or timestamp changes. The installer runs as the user-run `adb-hooks`, or in-process in the App only from a confirmed Settings action, with user-selected grants for `~/.claude`, `~/.copilot`, `~/.codex` and `~/.agent-dashboard` (DEV-161); never automatically or as a child process. |
 | SEC-4 | No third-party SDKs. Dependency allow-list: GRDB.swift (pinned). A zstd decoder (BSD, vendored as source) is allowed **only if** `.jsonl.zst` files actually exist on the machine. | `Package.resolved` committed; CI checks the dependency list. |
-| SEC-5 | No child processes in the App or either island helper. No Apple Events except the M6 App's opt-in precise terminal jump (§12.1, D-I4). | Default to local app activation; require Automation consent for the specific allow-listed terminal. Denial, missing support or error falls back to app activation. Never send commands or keystrokes. |
+| SEC-5 | No child processes in the App or either island helper. No Apple Events except the M6 App's opt-in precise terminal jump (§12.1, D-I4). | Default to local app activation; require Automation consent for the specific allow-listed terminal. Denial, missing support or error falls back to app activation. If macOS declines that activation, Jump may open the running app through NSWorkspace like a Dock click; LaunchServices, not the App, sends the reopen event (DEV-162). Never send commands or keystrokes. |
 | SEC-6 | No embedded AI: no model calls of any kind, including the on-device Foundation Models framework and NaturalLanguage embeddings/classifiers. "Main topics" and "latest progress" use deterministic rules (§10). | Code review; CI grep for `FoundationModels`, `NLEmbedding`, `CoreML`, `CreateML`. |
 | SEC-7 | Keep the index and archived transcripts in the App's sandbox container. Only M6 Connected/Respond exchange minimal, masked, short-lived records in the user's private island spool (§19); never a transcript. | No Spotlight indexing, cloud storage or other shared locations. |
 | SEC-8 | No session content in logs. | `os.Logger` only; every content interpolation uses `privacy: .private`; no custom log files. |
@@ -1460,8 +1460,8 @@ planning with feedback. No default choice is submitted for the user.
 **Jump (ISL-50–56).** Record terminal hints at session start. A newer start
 without a hint, an end, or a start older than 24 h clears the hint and its
 directory. A prompt alone does not establish a terminal or directory. Level 0 activates
-the recorded app (if macOS declines, it opens that running app through NSWorkspace like
-a Dock click; DEV-162), or opens the local project folder in the VS Code family.
+the recorded app (if macOS declines or does not confirm it, it opens that running app
+through NSWorkspace like a Dock click; DEV-162), or opens the local project folder in the VS Code family.
 Level 1 is limited to D-I4: select the matching TTY in Terminal or iTerm2;
 in Ghostty 1.3+ probe its scripting interface for each jump and match cwd then
 title. Apple Terminal requires the recorded PTY generation to match the

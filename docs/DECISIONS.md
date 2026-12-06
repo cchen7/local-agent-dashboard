@@ -1925,19 +1925,22 @@ and confirms the result for up to 1 s. This is more than activation, and the
 product owner approved it on 2026-12-06 as equivalent to clicking the app's
 Dock icon:
 
-- The system also sends the app its default reopen event. A terminal whose
-  windows are all minimized restores one; a terminal with no regular window
-  (for example a session only in a quick-terminal or hotkey window) may open
-  a new window. This applies to any recorded terminal or editor.
+- The system also sends the app its default reopen event. By AppKit
+  convention, not tested here, a terminal whose windows are all minimized
+  restores one, and a terminal with no regular window (for example a session
+  only in a quick-terminal or hotkey window) may open a new window. This
+  applies to any recorded terminal or editor.
 - LaunchServices chooses which running instance answers when several share
   a bundle. Success is reported only if the verified instance (PID and start
-  time) answered and became frontmost; otherwise Jump reports unavailable,
-  even if another window came forward.
+  time) answered and became frontmost. Otherwise the pointer panel and
+  banners report unavailable, even if another window came forward, and a
+  keyboard-opened panel closes.
 - The exact instance is rechecked first, but if it quits in the few
   milliseconds before the open, LaunchServices can start that app again, with
   its own startup behaviour. The App never starts an agent. The pointer panel
   and banners then report unavailable; a keyboard-opened panel closes.
-- The fallback runs only while the router's current-intent check still holds.
+- The fallback runs only while the caller's current-intent check (the
+  router's, or the banner's own) still holds.
   A request already sent to NSWorkspace cannot be recalled.
 
 This refines DEV-120's "activates the app only" for the fallback, and replaces
@@ -1946,6 +1949,7 @@ event itself, and precise Jump is unchanged. The owner verified that a
 declined first request now reaches Terminal on the same click.
 
 The log records only the attempt number, whether the request was accepted,
-whether NSWorkspace returned an error, whether focus was confirmed and the
+whether the open failed (NSWorkspace returned an error, or the app had no
+bundle URL), whether focus was confirmed and the
 elapsed milliseconds (category `island-jump` under the App's bundle
 identifier).
