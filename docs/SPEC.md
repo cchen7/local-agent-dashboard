@@ -1404,7 +1404,13 @@ Priority: Needs you > Failed > Done (6 s) > Working > Idle (hidden). Working
 means a turn in progress (including a silent tool call or a permission
 prompt); sessions waiting for a reply or idle Connected sessions stay in the
 Monitor but leave the collapsed Island idle, and its count and agent dots
-cover working sessions. The right
+cover working sessions. With Connected permission notices and turn ends
+(DEV-156, DEV-157), a session whose notice follows its latest indexed
+activity is Needs you until newer indexed activity appears; an unindexed
+session's notice expires after 10 minutes. A turn end that no indexed
+activity follows ends the turn at once: the card leaves Working, and Done
+appears as soon as the index holds the CLI's end-of-turn record rather than
+after the silence window. The right
 ear defaults to count; alternatives are the indexed Codex 5 h used % and today's
 estimated cost, matching the menu readouts. Expand on 0.3 s hover, click or
 ⌃⌥Space without Accessibility; collapse on Esc or 0.4 s after pointer exit.

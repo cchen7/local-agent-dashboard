@@ -101,6 +101,10 @@ struct IslandSettingsPane: View {
                 VStack(alignment:.leading) {
                     Text(verbatim:agent == .claude ? "Claude Code" : "GitHub Copilot CLI")
                     Text(verbatim:agent.configPath).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    if status == .installed && bridge.updatesAvailable.contains(agent) {
+                        Text("Install again to add permission and turn-end signals.").font(.caption).foregroundStyle(.orange)
+                            .accessibilityIdentifier("island.bridge.update."+agent.rawValue)
+                    }
                 }
                 Spacer()
                 Group {
@@ -111,6 +115,10 @@ struct IslandSettingsPane: View {
                     case nil: Text("Not checked")
                     }
                 }.accessibilityIdentifier("island.bridge.row."+agent.rawValue)
+                if status == .installed && bridge.updatesAvailable.contains(agent) {
+                    Button("Copy install command") { bridge.copyCommand(agent,install:true) }
+                        .accessibilityIdentifier("island.bridge.copyUpdate."+agent.rawValue)
+                }
                 Button(status == .installed ? "Copy uninstall command" : "Copy install command") {
                     bridge.copyCommand(agent)
                 }.accessibilityIdentifier("island.bridge.copy."+agent.rawValue)
@@ -275,8 +283,10 @@ struct IslandSurface: View {
     @State private var turn: (card: IslandCard, readout: IslandTurnReadout)?
     private var monitor: IslandMonitor { controller.monitor }
     private var rows: [IslandCard] {
-        switch filter { case .all: monitor.live; case .running: monitor.live.filter { $0.status == .running }; case .needs: [] }
+        switch filter { case .all: monitor.live; case .running: monitor.running; case .needs: monitor.needsYou }
     }
+    /// Requests and terminal permission prompts waiting for the user.
+    private var attentionCount: Int { pendingQualificationCount + monitor.needsYou.count }
     private var fiveHours: UsageHeadroom? { controller.usage?.limits.codex.first { $0.windowMinutes == 300 } }
     private var todayCost: String? {
         guard let total = controller.usage?.today, total.hasPricedUsage || total.unpricedTokens == 0 else { return nil }
@@ -448,9 +458,9 @@ struct IslandSurface: View {
                 } else {
                     let opener = Button { controller.open(screenID) } label: { ears().contentShape(Rectangle()) }
                         .buttonStyle(.plain)
-                    if pendingQualificationCount > 0 {
+                    if attentionCount > 0 {
                         opener.accessibilityLabel("Pending requests")
-                            .accessibilityValue(Text(verbatim:pendingQualificationCount.formatted()))
+                            .accessibilityValue(Text(verbatim:attentionCount.formatted()))
                             .accessibilityIdentifier("island.collapsed")
                     } else {
                         opener.accessibilityIdentifier("island.collapsed")
@@ -481,7 +491,7 @@ struct IslandSurface: View {
         let compactEars = preferences.compactEars && !open && !banner
         return HStack(spacing:0) {
             HStack(spacing:4) {
-                if !open && (pendingQualificationCount > 0 || codexReminder) {
+                if !open && (attentionCount > 0 || codexReminder) {
                     Image(systemName:"exclamationmark.circle.fill").font(.caption2).foregroundStyle(.orange)
                         .accessibilityHidden(true)
                 } else if monitor.mode == .working && !open {
@@ -490,7 +500,13 @@ struct IslandSurface: View {
                     Image(systemName: monitor.mode == .failed ? "exclamationmark.circle.fill" : monitor.mode == .done ? "checkmark.circle.fill" : "square.grid.2x2.fill")
                         .font(.caption2).foregroundStyle(monitor.mode == .failed ? .red : .green)
                 }
-                if open { Text("\(monitor.live.filter { $0.status == .running }.count) running").lineLimit(1) }
+                if open {
+                    let needs = monitor.needsYou.count
+                    Group {
+                        if needs > 0 { Text("\(monitor.running.count) running · \(needs) need you") }
+                        else { Text("\(monitor.running.count) running") }
+                    }.lineLimit(1).minimumScaleFactor(0.8)
+                }
                 else if !compactEars {
                     ForEach(AgentKind.allCases.filter { kind in monitor.working.contains { $0.id.agent == kind } }.prefix(4),id:\.self) { kind in
                         Circle().fill(kind.sessionColor).frame(width:5,height:5)
@@ -505,8 +521,8 @@ struct IslandSurface: View {
                 } else if open {
                     if let v = fiveHours { Text("Codex 5h \((v.usedPercent/100).formatted(.percent.precision(.fractionLength(0))))") }
                     else { Text(controller.model.islandIntegration.state == .connected ? "Connected" : "Observe").foregroundStyle(.secondary) }
-                } else if pendingQualificationCount > 0 || codexReminder {
-                    Text(verbatim:max(pendingQualificationCount,1).formatted()).lineLimit(1).minimumScaleFactor(0.65)
+                } else if attentionCount > 0 || codexReminder {
+                    Text(verbatim:max(attentionCount,1).formatted()).lineLimit(1).minimumScaleFactor(0.65)
                         .accessibilityHidden(true)
                 } else {
                     switch compactEars ? .count : preferences.readout {
@@ -606,7 +622,11 @@ struct IslandSurface: View {
                         }
                     }
                     Spacer(minLength:4)
-                    if narrow {
+                    if card.needsYou {
+                        if narrow {
+                            Circle().fill(.orange).frame(width:6,height:6).accessibilityLabel(Text("Needs you"))
+                        } else { Text("Needs you").font(.caption2).foregroundStyle(.orange) }
+                    } else if narrow {
                         Circle().fill(card.status.color).frame(width:6,height:6)
                             .accessibilityLabel(Text(card.status.label))
                     }

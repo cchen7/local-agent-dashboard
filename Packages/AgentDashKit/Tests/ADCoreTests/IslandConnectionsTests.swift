@@ -173,3 +173,18 @@ func attentionKeepsTheTurnInProgress() {
     state.apply([.init(id, at: now.addingTimeInterval(4), kind: .stop)], now: now.addingTimeInterval(5))
     #expect(state.active[id]?.prompted == false)
 }
+
+@Test("ISL-60: an unanswered permission notice stays fresh for its lifetime and schedules its own refresh")
+func attentionFreshnessAndExpiry() {
+    let t = Date(timeIntervalSince1970: 300_000), id = SessionKey(agent: .copilot, nativeID: "notice")
+    var state = IslandConnections()
+    state.apply([.init(id, at: t, kind: .prompt), .init(id, at: t.addingTimeInterval(1), kind: .attention)],
+                now: t.addingTimeInterval(2))
+    #expect(state.active[id]?.attentionFresh == true && state.active[id]?.latest == .attention)
+    #expect(state.nextExpiry == t.addingTimeInterval(1 + IslandConnections.attentionLifetime))
+    state.apply([], now: t.addingTimeInterval(1 + IslandConnections.attentionLifetime + 0.001))
+    #expect(state.active[id]?.attentionFresh == false && state.active[id]?.latest == .attention)
+    #expect(state.nextExpiry == t.addingTimeInterval(1 + 86_400))
+    state.apply([.init(id, at: t.addingTimeInterval(700), kind: .stop)], now: t.addingTimeInterval(700))
+    #expect(state.active[id]?.attentionFresh == false && state.active[id]?.latest == .stop)
+}

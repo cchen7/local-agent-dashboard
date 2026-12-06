@@ -1637,7 +1637,7 @@ card, or a waiting card whose turn has not ended (a silent tool call or a
 permission prompt). Waiting for a reply and idle Connected sessions do not,
 and the collapsed count and agent dots cover the working sessions; the
 expanded Monitor still lists every live card. With nothing in progress the
-collapsed Island is hidden, as ISL-4 specifies; ⌃⌥Space still opens it. Separately, a panel that shrank away from a
+collapsed Island is hidden, as ISL-4 specifies; ⌃⌥Space still opens it while the shortcut setting is on. Separately, a panel that shrank away from a
 still pointer (collapse, Jump) received no mouse-exit event, so its hover
 pause kept the next Done/Failed banner on screen indefinitely. After each
 layout the controller now drops a hover whose panel no longer contains the
@@ -1717,3 +1717,30 @@ activity in any arrival order; it is still the lifecycle boundary that
 supplies terminal evidence. Session journals also keep that prompt unless an
 end follows it, so recovery after an App restart gives the same state. Claude Code reports its start at launch, so its
 ordering is unchanged.
+
+## DEV-158 — Needs you and an immediate Done from Connected notices and turn ends (ISL-4, ISL-6, ISL-60)
+
+A Connected permission notice newer than the session's latest indexed
+activity makes the card Needs you: it sorts first, appears under the Needs
+you filter, counts with pending requests in the orange collapsed mark and
+keeps the Island visible in full screen. The terminal keeps its own prompt.
+Because choosing No or pressing Escape sends no later callback, any newer
+indexed activity (the tool result, the denial or the interruption) clears it;
+an unindexed session has nothing to clear it, so its notice expires after 10
+minutes. Each new notice plays the approval tone once, muted like other
+sounds when its terminal is frontmost; a notice already older than 15
+seconds when it first appears, such as one replayed at launch, is silent.
+
+A Connected turn end (`Stop`, `agentStop`) newer than the indexed activity
+ends the turn at once: the card becomes a reply wait and leaves Working. A
+Done banner needs the same proof as an indexed Done (the turn was seen live,
+or a coalesced newer prompt) plus the index's own end-of-turn record, which
+the index now exposes for a running row together with that turn's reply.
+The banner then appears without the silence window, and the index's later
+confirmation of the same prompt does not announce it again. `StopFailure`
+marks a running card Failed; the Failed banner still comes from the index.
+Without Connected events nothing changes. The expanded ear shows "N running
+· M need you"; running excludes sessions that need the user, and the Running
+filter now lists the same turns in progress. Settings names an installation
+made by an earlier installer and offers its install command.
+

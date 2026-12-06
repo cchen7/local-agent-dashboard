@@ -171,6 +171,8 @@ struct IslandWriteDenialEditor: Equatable {
     private let outsideClicks = IslandOutsideClicks()
     @ObservationIgnored private var lastPresentedQualification: UUID?
     @ObservationIgnored private var approvalSounds = IslandApprovalSoundHistory()
+    /// Connected permission notices already announced, as session and notice time.
+    @ObservationIgnored private var soundedNotices: Set<String> = []
     @ObservationIgnored private var codexNoticeOpenedPanel = false
     @ObservationIgnored private var qualificationPresentation: IslandQualificationPresentation?
     @ObservationIgnored private var decisionGate = IslandDecisionGate()
@@ -340,13 +342,11 @@ struct IslandWriteDenialEditor: Equatable {
                             }
                             #endif
                             if isEvent, let event = self.monitor.banner {
-                                self.pendingBannerJump = nil
-                                self.clearJumpConfirmation()
-                                self.play(event.status == .failed ? .failed : .done, for:event.id)
-                                self.remaining = .seconds(6); self.scheduleExpiry()
+                                self.announce(event)
                             } else if hadSnapshot, let started = self.monitor.live.first(where: { !prior.contains($0.id) }) {
                                 self.play(.started, for:started.id)
                             }
+                            self.soundNewNotices()
                             self.render()
                         }
                     } catch {
@@ -356,8 +356,12 @@ struct IslandWriteDenialEditor: Equatable {
                 }
             }
         }
-        monitor.useConnections(integration.connections, registrations:integration.registrations,
-                               exclusions:model.sessionExclusions,home:model.projectPathHome)
+        if monitor.useConnections(integration.connections, registrations:integration.registrations,
+                                  exclusions:model.sessionExclusions,home:model.projectPathHome),
+           let event = monitor.banner {
+            announce(event)
+        }
+        soundNewNotices()
         if !p.enabled { expanded = nil; keyboardOrigin = nil; hoverTask?.cancel(); expiry?.cancel() }
         keys.toggle(1, key: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), enable: p.enabled && p.shortcut)
         // A collapsed request stays pending. Refreshing the same head does
@@ -426,6 +430,27 @@ struct IslandWriteDenialEditor: Equatable {
               let terminal = bridge.connections.waitingTerminal(for:request.session,source:source,
                                                                 issued:request.issued,now:.now) else { return false }
         return IslandJumpService.isFrontmost(terminal)
+    }
+
+    private func announce(_ event: IslandCard) {
+        pendingBannerJump = nil
+        clearJumpConfirmation()
+        play(event.status == .failed ? .failed : .done, for:event.id)
+        remaining = .seconds(6); scheduleExpiry()
+    }
+
+    /// One approval tone per new Connected permission notice (EXP-I1). The CLI
+    /// keeps its own prompt; a notice replayed at launch or later is silent.
+    private func soundNewNotices() {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let fresh = monitor.needsYou.filter { card in
+            !soundedNotices.contains(Self.noticeKey(card)) && card.activity.map { now - $0 <= 15_000 } == true
+        }
+        soundedNotices = Set(monitor.needsYou.map(Self.noticeKey))
+        if let card = fresh.first { play(.approval, for:card.id) }
+    }
+    private static func noticeKey(_ card: IslandCard) -> String {
+        card.id.agent.rawValue + "/" + card.id.nativeID + "@" + String(card.activity ?? 0)
     }
 
     private func play(_ event: IslandSoundEvent, for id: SessionKey) {
@@ -621,7 +646,8 @@ struct IslandWriteDenialEditor: Equatable {
         }
         // AppKit selects the eligible Space independently for each display.
         // A waiting request is Needs you: it stays visible in full screen (ISL-86).
-        let allowFullScreen = open || liveQualificationQueue != nil || model.islandPreferences.hideCollapsedInFullScreen != true
+        let allowFullScreen = open || liveQualificationQueue != nil || !monitor.needsYou.isEmpty
+            || model.islandPreferences.hideCollapsedInFullScreen != true
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary
         let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, mode]
         let qualification = bindQualification(on:id,reusingPanel:panels[id]?.collectionBehavior == behavior)
