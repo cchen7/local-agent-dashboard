@@ -1876,8 +1876,21 @@ rule that the App never runs the installer, and only in this way:
   keeps working.
 - A translocated App is refused, because its helper links would break.
 
-Not yet verified in a signed sandboxed build (the system panel needs a person):
-writing into a folder that also has the read-only exception, creating symlinks
-in `~/.agent-dashboard/bin`, whether macOS quarantines files the App writes and
-whether that affects running the hooks, the save panel accepting
-`.agent-dashboard`, and grants surviving a relaunch.
+Verified on 2026-12-06 by the product owner with a signed Release candidate
+(Developer ID, unchanged entitlements), installing all three agents:
+
+- The save panel accepted `.agent-dashboard` and the App created it (0700).
+- The open panels opened inside the hidden agent folders.
+- Writes into `~/.claude`, `~/.copilot` and `~/.codex` succeeded although the
+  App also holds its read-only exception for them.
+- Both links in `~/.agent-dashboard/bin` were created.
+- Every file, folder and link the App writes carries `com.apple.quarantine`,
+  and the hooks still ran: the CLIs execute the App's signed helper through
+  the link.
+- The App connected without choosing the `island` folder, and the grants
+  survived a relaunch.
+
+A file the App restores on uninstall has the original bytes but keeps the
+quarantine attribute. Not verified on a real profile: an in-App uninstall
+(covered by unit tests), another App copy's helpers in the status, and the
+refusal of a translocated launch.
