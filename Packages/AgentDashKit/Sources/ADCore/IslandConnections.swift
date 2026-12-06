@@ -49,9 +49,15 @@ public struct ConnectedIslandSession: Identifiable, Equatable, Sendable {
     public var terminal: IslandTerminalRecord?
     /// A turn is in progress: the latest event is a prompt or a permission notice.
     public var prompted: Bool
+    /// The newest prompt, which names the turn a later notice or stop belongs to.
+    public var lastPrompt: Date?
     /// The kind of the latest event (never `end` for an active session). A
     /// Copilot start right after its prompt reports that prompt instead.
     public var latest: IslandConnectionEvent.Kind
+    /// The latest activity is a permission notice from the last
+    /// `attentionLifetime`. Without an indexed transcript nothing else can
+    /// clear a notice answered with No or Escape (EXP-I1).
+    public var attentionFresh: Bool
     fileprivate let boundaryID: UUID?
     fileprivate let ambiguousStart: Bool
 }
@@ -64,11 +70,13 @@ public struct IslandConnectionScope: Equatable, Sendable {
 
 public struct IslandConnections: Sendable {
     private static let lifetime: TimeInterval = 86_400
+    public static let attentionLifetime: TimeInterval = 600
     private struct History: Sendable {
         /// Newest event of every kind, of non-boundary kinds, and of ends.
         var newest: IslandConnectionEvent
         var activity: IslandConnectionEvent?
         var end: IslandConnectionEvent?
+        var prompt: IslandConnectionEvent?
         var boundary: IslandConnectionEvent?
         var ambiguousStart = false
 
@@ -87,6 +95,7 @@ public struct IslandConnections: Sendable {
         }
     }
     private var histories: [SessionKey: History] = [:]
+    private var lastApplied = Date.distantPast
     public private(set) var active: [SessionKey: ConnectedIslandSession] = [:]
     public init() {}
     public func endedAt(_ id: SessionKey) -> Date? { histories[id].flatMap { $0.latest.kind == .end ? $0.latest.at : nil } }
@@ -123,11 +132,14 @@ public struct IslandConnections: Sendable {
 
     /// Drive one refresh when state would expire even with no new files.
     public var nextExpiry: Date? {
-        histories.values.lazy.map { history in
+        let retention = histories.values.lazy.map { history in
             let boundary = history.boundary
             let hintAt = (!history.ambiguousStart && boundary?.kind == .start && boundary?.terminal != nil) ? boundary?.at : nil
             return hintAt ?? history.newest.at
         }.min()?.addingTimeInterval(Self.lifetime)
+        let attention = histories.values.lazy.filter { $0.latest.kind == .attention }
+            .map { $0.latest.at.addingTimeInterval(Self.attentionLifetime) }.filter { $0 >= lastApplied }.min()
+        return [retention, attention].compactMap { $0 }.min()
     }
     public mutating func keepAgents(_ agents: Set<AgentKind>) {
         histories = histories.filter { agents.contains($0.key.agent) }
@@ -138,6 +150,7 @@ public struct IslandConnections: Sendable {
     /// can change the terminal without rewinding a newer prompt. A terminal in
     /// a v1 prompt may have been copied before that boundary was seen.
     public mutating func apply(_ events: [IslandConnectionEvent], now: Date) {
+        lastApplied = now
         let cutoff = now.addingTimeInterval(-Self.lifetime)
         let latestAllowed = now.addingTimeInterval(5)
         for event in events where event.at >= cutoff && event.at <= latestAllowed {
@@ -145,6 +158,7 @@ public struct IslandConnections: Sendable {
             var history = histories[key] ?? History(newest:event)
             if event.follows(history.newest) { history.newest = event }
             if event.kind == .end, history.end.map({ event.follows($0) }) ?? true { history.end = event }
+            if event.kind == .prompt, history.prompt.map({ event.follows($0) }) ?? true { history.prompt = event }
             if event.kind != .start, event.kind != .end, history.activity.map({ event.follows($0) }) ?? true {
                 history.activity = event
             }
@@ -172,7 +186,9 @@ public struct IslandConnections: Sendable {
             guard latest.kind != .end else { active.removeValue(forKey:key); continue }
             let boundary = history.boundary.flatMap { $0.at >= cutoff ? $0 : nil }
             active[key] = .init(id:key, at:latest.at, terminal:history.terminal(since:cutoff),
-                                prompted:latest.kind == .prompt || latest.kind == .attention, latest:latest.kind,
+                                prompted:latest.kind == .prompt || latest.kind == .attention, lastPrompt:history.prompt?.at,
+                                latest:latest.kind,
+                                attentionFresh:latest.kind == .attention && now.timeIntervalSince(latest.at) <= Self.attentionLifetime,
                                 boundaryID:boundary?.recordID,
                                 ambiguousStart:boundary != nil && history.ambiguousStart)
         }

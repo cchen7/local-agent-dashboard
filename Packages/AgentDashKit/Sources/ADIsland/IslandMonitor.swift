@@ -26,9 +26,21 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
     public let terminal: IslandTerminalRecord?
     /// The indexed turn ended and the session waits for the user's reply.
     public let turnEnded: Bool
+    /// The CLI showed its own permission prompt after the latest indexed
+    /// activity (a Connected notice). Choosing No or Escape sends no later
+    /// callback (EXP-I1), so newer indexed activity clears it; without an
+    /// indexed transcript the notice expires instead.
+    public let needsYou: Bool
     /// A turn is in progress: running, or waiting inside a turn (a silent tool
     /// call or a permission prompt). Not a reply wait or an idle connection.
-    public var inProgress: Bool { status == .running || (status == .waiting && !turnEnded) }
+    public var inProgress: Bool { needsYou || status == .running || (status == .waiting && !turnEnded) }
+
+    /// Agents append bookkeeping records right after a callback (Claude Code's
+    /// stop summary, Copilot CLI's hook end), and Codex CLI writes its turn-end
+    /// record after `Stop` (EXP-I1), 5–13 ms later. A notice or turn end
+    /// therefore covers indexed activity up to this many milliseconds after
+    /// it; shorter than a person answering a prompt.
+    public static let hookSlack: Int64 = 500
 
     public init(_ row: IndexedIslandSession, connected: ConnectedIslandSession? = nil, indexed: Bool = true) {
         func preview(_ text: String?, limit: Int) -> String? {
@@ -38,9 +50,18 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
         }
         id = row.id; terminal = connected?.terminal; self.indexed = indexed
         let eventAt = connected.map { Int64($0.at.timeIntervalSince1970 * 1000) }
-        let promptedLater = connected?.prompted == true && (eventAt ?? 0) > (row.activity ?? 0)
-        status = promptedLater ? .running : row.status
-        turnEnded = !promptedLater && row.turnEnded
+        let promptedLater = connected?.latest == .prompt && (eventAt ?? 0) > (row.activity ?? 0)
+        let covers = eventAt.map { $0 + Self.hookSlack >= (row.activity ?? 0) } ?? false
+        let rowLive = row.status == .running || (row.status == .waiting && !row.turnEnded)
+        // A notice stays only while the turn is still live in the index, or
+        // fresh: a CLI that died at its prompt leaves no answer to clear it.
+        needsYou = connected?.latest == .attention && covers
+            && (connected?.attentionFresh == true || (indexed && rowLive))
+        // The CLI's own turn end needs no silence window (EXP-I1). Activity
+        // indexed after it, such as a queued prompt, still wins.
+        let stopped = covers && rowLive && connected?.latest == .stop, failed = covers && rowLive && connected?.latest == .fail
+        status = needsYou ? .waiting : promptedLater ? .running : stopped ? .waiting : failed ? .failed : row.status
+        turnEnded = stopped || (!promptedLater && !needsYou && row.turnEnded)
         title = preview(row.title, limit: 120); project = preview(row.project, limit: 160)
         prompt = preview(row.prompt, limit: 220)
         // Shell assignments can be recognized at the beginning of the target.
@@ -75,6 +96,10 @@ public struct IslandMonitor: Sendable {
     private var scopes: [SessionKey:IslandConnectionScope] = [:]
     private var excluded: [String] = []
     private var home: String?
+    /// The prompt whose Done was already shown from a Connected turn end, and
+    /// that turn end. The index confirms the same turn later and must not
+    /// announce it again.
+    private var announced: [SessionKey: (key: String, stop: Int64)] = [:]
     public private(set) var seeded = false
 
     public init() {}
@@ -82,6 +107,10 @@ public struct IslandMonitor: Sendable {
     /// idle Connected sessions stay in the Monitor list but do not keep the
     /// collapsed Island working (ISL-4: Idle is hidden).
     public var working: [IslandCard] { live.filter(\.inProgress) }
+    /// The CLI shows its own permission prompt; the user answers in the terminal.
+    public var needsYou: [IslandCard] { live.filter(\.needsYou) }
+    /// Turns in progress that do not wait for the user.
+    public var running: [IslandCard] { live.filter { $0.inProgress && !$0.needsYou } }
     public var mode: IslandMode {
         if let banner { return banner.status == .failed ? .failed : .done }
         return live.contains(where:\.inProgress) ? .working : .idle
@@ -100,7 +129,8 @@ public struct IslandMonitor: Sendable {
             var next: [SessionKey:Seen] = [:]
             for row in rows {
                 if row.statusConfirmed {
-                    next[row.id] = Seen(status:row.status,confirmed:true,finished:Self.finished(row),prompt:row.promptReference)
+                    next[row.id] = Seen(status:row.status,confirmed:true,finished:Self.finished(row) || announcedTurn(row),
+                                        prompt:row.promptReference)
                 } else if let prior = previous[row.id] {
                     // The index has new records but still has the old inferred status.
                     next[row.id] = prior
@@ -109,16 +139,20 @@ public struct IslandMonitor: Sendable {
                 }
             }
             previous = next; seeded = true
+            announced = announced.filter { next[$0.key] != nil }
         }
         guard seeded else { return false }
+        retractContinuedTurns()
         if let banner, !rows.contains(where: {
-            $0.id == banner.id && $0.status != .running && $0.promptReference?.key == banner.promptReference?.key
+            $0.id == banner.id && ($0.status != .running || announcedTurn($0))
+                && $0.promptReference?.key == banner.promptReference?.key
                 && !connectedPromptFollows(banner.id,activity:banner.activity)
         }) { dismissBanner() }
         revokeBannerJumpIfNeeded()
         let finished = rows.filter { row in
             guard row.statusConfirmed, Self.finished(row), let prior = previous[row.id],
-                  !connectedPromptFollows(row.id, activity:row.activity) else { return false }
+                  !connectedPromptFollows(row.id, activity:row.activity),
+                  row.status == .failed || !announcedTurn(row) else { return false }
             if row.promptReference?.key == prior.prompt?.key {
                 // A fresh subscription can see a historical row while its
                 // status is being recomputed. Reconfirmation is only a baseline.
@@ -128,8 +162,16 @@ public struct IslandMonitor: Sendable {
             guard let prompt = row.promptReference else { return false }
             return prior.prompt.map { prompt.follows($0) } ?? true
         }
-        guard let chosen = (finished.first { $0.status == .failed } ?? finished.first) else { return false }
+        guard let chosen = (finished.first { $0.status == .failed } ?? finished.first) else { return announceStop() }
         if banner?.status == .failed, chosen.status != .failed { return false }
+        show(chosen)
+        return true
+    }
+    private static func finished(_ row: IndexedIslandSession) -> Bool {
+        row.status == .failed || row.status == .completed || row.turnEnded
+    }
+
+    private mutating func show(_ chosen: IndexedIslandSession) {
         // A completion is about the confirmed indexed turn. A newer hook
         // prompt can update the live card, but it must not change this readout.
         let shown = IslandCard(chosen)
@@ -141,15 +183,63 @@ public struct IslandMonitor: Sendable {
            let terminal = terminal(forBanner:shown), terminal.bundleID != nil, terminal.process != nil {
             bannerJump = .init(session:chosen.id,scope:scope,terminal:terminal)
         }
-        return true
     }
-    private static func finished(_ row: IndexedIslandSession) -> Bool {
-        row.status == .failed || row.status == .completed || row.turnEnded
+
+    private func announcedTurn(_ row: IndexedIslandSession) -> Bool {
+        row.promptReference.map { announced[row.id]?.key == $0.key } ?? false
+    }
+
+    /// Another Stop hook can block the end of a turn, which then continues
+    /// under the same prompt. New indexed work after the announced stop
+    /// withdraws that Done, so the real end can be announced.
+    private mutating func retractContinuedTurns() {
+        for row in rows {
+            // New work, or a new end-of-turn record, after the announced stop.
+            // A slow hook's bookkeeping line moves neither signal.
+            guard let shown = announced[row.id], row.promptReference?.key == shown.key, row.statusConfirmed,
+                  row.status == .running,
+                  let latest = row.turnFinished ? row.turnFinishedAt : row.activity,
+                  latest > shown.stop + IslandCard.hookSlack else { continue }
+            announced[row.id] = nil
+            if banner?.id == row.id && banner?.promptReference?.key == shown.key { dismissBanner() }
+        }
+    }
+
+    /// The index already holds the CLI's end-of-turn record and waits only for
+    /// silence; a Connected turn end that no indexed activity follows confirms
+    /// it now (EXP-I1). The turn must have been seen live, as for an indexed Done.
+    private func stopConfirms(_ row: IndexedIslandSession, rule: PathExclusions?) -> Bool {
+        guard row.statusConfirmed, row.turnFinished, let reference = row.promptReference,
+              let prompt = row.promptTime, let activity = row.activity, prompt <= activity,
+              announced[row.id]?.key != reference.key, let prior = previous[row.id],
+              // The same rules as an indexed Done, including a coalesced fast turn.
+              prior.prompt?.key == reference.key ? prior.confirmed && prior.wasLive && !prior.finished
+                : prior.prompt.map({ reference.follows($0) }) ?? true,
+              let item = connections.active[row.id], item.latest == .stop, permitted(item,rule:rule),
+              // A stop after a newer Connected prompt belongs to a later turn.
+              item.lastPrompt.map({ Int64($0.timeIntervalSince1970 * 1000) < prompt + IslandCard.hookSlack }) ?? true
+        else { return false }
+        return Int64(item.at.timeIntervalSince1970 * 1000) + IslandCard.hookSlack >= activity
+    }
+
+    private mutating func announceStop() -> Bool {
+        guard seeded, banner?.status != .failed else { return false }
+        let rule = excluded.isEmpty ? nil : try? PathExclusions(excluded, hostHome:home)
+        guard let row = rows.first(where: { stopConfirms($0,rule:rule) }), let key = row.promptReference?.key,
+              let stop = connections.active[row.id].map({ Int64($0.at.timeIntervalSince1970 * 1000) })
+        else { return false }
+        announced[row.id] = (key,stop)
+        show(IndexedIslandSession(id:row.id,status:.waiting,title:row.title,project:row.project,prompt:row.prompt,
+                                  tool:nil,lastReply:row.lastReply,started:row.started,activity:row.activity,
+                                  promptTime:row.promptTime,turnEnded:true,promptReference:row.promptReference))
+        return true
     }
     public mutating func dismissBanner() { banner = nil; bannerJump = nil }
 
+    /// Returns true when a Connected turn end announces a new Done banner.
+    @discardableResult
     public mutating func useConnections(_ state: IslandConnections, registrations: [AgentKind:UUID],
-                                        exclusions: [String], home: String?) {
+                                        exclusions: [String], home: String?) -> Bool {
         let next = state.scopes(registrations:registrations)
         // A privacy decision belongs to an observed connection. Losing it or
         // changing its start/installation requires a fresh index snapshot.
@@ -160,6 +250,8 @@ public struct IslandMonitor: Sendable {
         if let banner, (scopes[banner.id] != nil && !eligible.contains(banner.id))
             || connectedPromptFollows(banner.id,activity:banner.activity) { dismissBanner() }
         revokeBannerJumpIfNeeded()
+        if seeded { retractContinuedTurns() }
+        return announceStop()
     }
 
     private func terminal(forBanner card: IslandCard) -> IslandTerminalRecord? {
@@ -170,7 +262,7 @@ public struct IslandMonitor: Sendable {
         // Both belong to this same Done banner; a later prompt or failure does not.
         guard rows.contains(where:{
             $0.id == card.id && $0.promptReference?.key == card.promptReference?.key &&
-                $0.statusConfirmed && $0.status != .failed && Self.finished($0)
+                $0.statusConfirmed && $0.status != .failed && (Self.finished($0) || announcedTurn($0))
         }) else { return nil }
         return projected.terminal
     }
@@ -210,6 +302,7 @@ public struct IslandMonitor: Sendable {
             result.append(.init(row,connected:item,indexed:false))
         }
         live = result.sorted { a,b in
+            if a.needsYou != b.needsYou { return a.needsYou }
             if (a.status == .running) != (b.status == .running) { return a.status == .running }
             if a.activity != b.activity { return (a.activity ?? 0) > (b.activity ?? 0) }
             return (a.id.agent.rawValue,a.id.nativeID) < (b.id.agent.rawValue,b.id.nativeID)

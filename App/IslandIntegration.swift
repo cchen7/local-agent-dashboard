@@ -15,6 +15,8 @@ import Observation
     private(set) var selectionFailed = false
     private(set) var hasSelection = false
     private(set) var statuses: [BridgeAgent:BridgeInstallState] = [:]
+    /// Installed by an earlier installer; installing again adds newer callbacks.
+    private(set) var updatesAvailable: Set<BridgeAgent> = []
     private(set) var registrations: [AgentKind:UUID] = [:]
     private(set) var connections = IslandConnections()
     private(set) var lastEvent: Date?
@@ -205,7 +207,7 @@ import Observation
         clear(.observe)
     }
     private func clear(_ next: State) {
-        state = next; connectedFolder = nil; connections = .init(); statuses = [:]; registrations = [:]
+        state = next; connectedFolder = nil; connections = .init(); statuses = [:]; updatesAvailable = []; registrations = [:]
         qualificationApprovals = []; qualificationQueue = nil; qualificationInFlight = nil
         lastEvent = nil; installerReport = nil; rejected = 0; unknownVersion = 0; changed?()
     }
@@ -231,6 +233,7 @@ import Observation
             self.connections = update.connections; self.lastEvent = update.lastEvent
             self.installerReport = update.status.updatedAt
             self.statuses = Dictionary(uniqueKeysWithValues:update.status.agents.map { ($0.agent,$0.state) })
+            self.updatesAvailable = Set(update.status.agents.filter { $0.state == .installed && $0.updateAvailable == true }.map(\.agent))
             self.registrations = Dictionary(uniqueKeysWithValues:update.status.installations.map { agent,id in
                 (agent == .claude ? AgentKind.claudeCode : AgentKind.copilot,id)
             })
@@ -296,10 +299,10 @@ import Observation
         default: bundle
         }
     }
-    func copyCommand(_ agent: BridgeAgent) {
+    func copyCommand(_ agent: BridgeAgent, install: Bool? = nil) {
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/adb-hooks").path
         let quoted = "'" + helper.replacingOccurrences(of:"'",with:"'\\''") + "'"
-        let action = statuses[agent] == .installed ? "uninstall" : "install"
+        let action = install ?? (statuses[agent] != .installed) ? "install" : "uninstall"
         _ = SessionActionFooter.copy(quoted + " " + action + " --agent " + agent.rawValue)
     }
 }

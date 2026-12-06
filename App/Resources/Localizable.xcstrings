@@ -2547,6 +2547,40 @@
         }
       }
     },
+    "%lld running · %lld need you": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld running · %2$lld need you"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 个运行中 · %2$lld 个需要处理"
+          }
+        }
+      }
+    },
+    "Install again to add permission and turn-end signals.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install again to add permission and turn-end signals."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次安装以添加权限提示和回合结束信号。"
+          }
+        }
+      }
+    },
     "Observe": {
       "extractionState": "manual",
       "localizations": {
