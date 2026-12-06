@@ -3,7 +3,7 @@
 All runs on 2026-12-06, on a 13″ MacBook Air (Mac17,3, notched, 60 Hz) with a Dell U3223QE external display, macOS 27.
 Display, Dock and mouse automation used a developer driver outside the App and test targets: session-only display
 modes, window bounds from the window server, synthetic pointer events and accessibility reads. Display modes,
-arrangement and Dock settings were recorded first and verified restored afterwards. Outside the ABC run below, no
+arrangement and Dock settings were recorded first and verified restored afterwards. Outside the ABC runs below, no
 system keyboard events were posted and no input source was changed. The Respond runs sent keys to the CLI through
 `tmux send-keys`: prompts, Enter, Shift-Tab and Escape.
 Screenshots stayed on the test Mac.
@@ -54,22 +54,27 @@ SyntheticQA mailbox mode with the developer permission fixture on a disposable `
 
 ## Keyboard input with ABC (ISL-30) — signed SyntheticQA, mailbox fixture
 
-A dedicated runner outside the App and test targets started after two idle minutes. It recorded the original input
-source, looked up only the already enabled ABC source and selected it for the whole run. It posted keys only while the
-synthetic App was frontmost with the expected focus, then restored and verified the original source and checked that
-no modifier stayed held. All pass:
+A dedicated runner outside the App and test targets started the final run after two idle minutes. It recorded the
+original input source, looked up only the already enabled ABC source and selected it for the whole run. Keys went
+through the system HID event tap, like a physical keyboard, not to the process. Before each key the runner checked the
+source, that the synthetic App was frontmost and the focused element. One check covered the whole ⌃⌥Space sequence
+(about 160 ms); that hotkey reaches the app that registered it whatever has focus. Afterwards the runner restored and
+verified the original source and checked that no modifier stayed held. All pass:
 
 - From the Dashboard, ⌃⌥Space opened the pending question in keyboard mode. 2 chose the second option, Return moved
-  on, 1 and 2 both chose options in the multiple-choice step, Return, 1, and Return prepared the answers. Nothing
-  reached the Dashboard's search field. Send after arming returned exactly those answers.
+  on, 1 and 2 both chose options in the multiple-choice step, Return, 1, and Return prepared the answers. The
+  Dashboard's focused element kept its value. Send after arming returned exactly those answers.
 - In Other, typed ASCII text with Shift appeared verbatim in the native field; Return saved it, and Send returned it as
   the answer.
 
 The deny-reason field was not typed into: only a Claude Respond Write request offers "Deny with reason…", and the
-developer fixture cannot present one. Two earlier attempts sent no usable input. Keys posted directly to the process
-carry no window, so the preview ignored them. A shortcut posted with modifier flags alone left Control and Option held
-in the system state for about two minutes until they were released. The runner now posts real modifier presses and
-releases.
+developer fixture cannot present one.
+
+Two earlier attempts failed. In the first, keys posted directly to the process carried no window, so the preview
+ignored them and a Return reached the synthetic Dashboard's search field. In the second, the shortcut was posted with
+modifier flags alone. That left Control and Option held system-wide for about two minutes, until they were released
+by hand, which broke the matrix rule to send no input outside the synthetic App's verified focus (FIXED-INPUT-QA). The
+runner now posts real modifier presses and releases and verifies that none stay held.
 
 ## Respond with the real service (candidate `2565769`, tree equal to `e25ba9e`)
 
@@ -98,6 +103,6 @@ next to the configuration.
 
 - Apple Pinyin in the Island's Other and deny-reason fields: waived by the product owner for 0.2.0 (DEV-163); the case
   stays open.
-- ABC in the deny-reason field (see above).
+- ABC in the deny-reason field (see above): waived by the product owner for 0.2.0 (DEV-163); the case stays open.
 - Clean-account first launch (DEV-163), translocated launch, notarization and BR-1 on the final 0.2.0 package: release
   steps.

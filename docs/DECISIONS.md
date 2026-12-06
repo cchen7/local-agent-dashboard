@@ -1966,10 +1966,11 @@ with these exceptions:
 - **Hardware this Mac lacks.** The test Mac is a 13″ MacBook Air (notched,
   60 Hz) with one external display. Notch alignment on 14″ and 16″ MacBook Pro
   models, their 1512×982 and 1728×1117 sizes, and physical 1024×640 and
-  1280×800 panels are untested on real hardware. For 14″ and 16″ notch alignment the only evidence is the modelled
-  geometry tests. The small sizes also ran as real display modes of the 13″
-  panel ([native evidence](reports/M6-NATIVE-0.2.0.md)). ProMotion refresh
-  rates are untested. These gaps do not block the release.
+  1280×800 panels are untested on real hardware. For 14″ and 16″ notch
+  alignment the only evidence is the modelled geometry tests. The small sizes
+  also ran as real display modes of the 13″ panel
+  ([native evidence](reports/M6-NATIVE-0.2.0.md)). ProMotion refresh rates are
+  untested. These gaps do not block the release.
 - **ISL-51, editors.** Jump to a VS Code-family editor activates the recorded
   running editor, with the DEV-162 fallback, and sends no folder URL. A folder
   URL delivered in the same quit race would hand the folder to a replacement
@@ -1986,6 +1987,11 @@ with these exceptions:
   unchanged. The ABC lane for the question passed
   ([native evidence](reports/M6-NATIVE-0.2.0.md)); it is not part of this
   exception.
+- **ABC in the deny-reason field** is not run for 0.2.0; the product owner
+  waived it on 2026-12-06. Only a Claude Respond Write request offers the
+  field, and the developer fixture cannot present one. The question's Other
+  answer uses the same native field and passed the ABC lane. The case stays
+  open.
 
 The Island stays on by default. Precise Jump (Apple Events), Codex Respond,
 EXP-I7/EXP-I8 and P2 items are outside this release, as before.
