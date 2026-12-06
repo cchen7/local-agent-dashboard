@@ -24,6 +24,11 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
     public let promptReference: IslandPromptReference?
     public let indexed: Bool
     public let terminal: IslandTerminalRecord?
+    /// The indexed turn ended and the session waits for the user's reply.
+    public let turnEnded: Bool
+    /// A turn is in progress: running, or waiting inside a turn (a silent tool
+    /// call or a permission prompt). Not a reply wait or an idle connection.
+    public var inProgress: Bool { status == .running || (status == .waiting && !turnEnded) }
 
     public init(_ row: IndexedIslandSession, connected: ConnectedIslandSession? = nil, indexed: Bool = true) {
         func preview(_ text: String?, limit: Int) -> String? {
@@ -33,7 +38,9 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
         }
         id = row.id; terminal = connected?.terminal; self.indexed = indexed
         let eventAt = connected.map { Int64($0.at.timeIntervalSince1970 * 1000) }
-        status = connected?.prompted == true && (eventAt ?? 0) > (row.activity ?? 0) ? .running : row.status
+        let promptedLater = connected?.prompted == true && (eventAt ?? 0) > (row.activity ?? 0)
+        status = promptedLater ? .running : row.status
+        turnEnded = !promptedLater && row.turnEnded
         title = preview(row.title, limit: 120); project = preview(row.project, limit: 160)
         prompt = preview(row.prompt, limit: 220)
         // Shell assignments can be recognized at the beginning of the target.
@@ -71,9 +78,13 @@ public struct IslandMonitor: Sendable {
     public private(set) var seeded = false
 
     public init() {}
+    /// Sessions with a turn in progress. Sessions waiting for a reply and
+    /// idle Connected sessions stay in the Monitor list but do not keep the
+    /// collapsed Island working (ISL-4: Idle is hidden).
+    public var working: [IslandCard] { live.filter(\.inProgress) }
     public var mode: IslandMode {
         if let banner { return banner.status == .failed ? .failed : .done }
-        return live.isEmpty ? .idle : .working
+        return live.contains(where:\.inProgress) ? .working : .idle
     }
     /// An initial snapshot and repeated updates never replay a sound or banner.
     @discardableResult public mutating func ingest(_ snapshot: IslandIndexSnapshot) -> Bool {

@@ -510,6 +510,12 @@ struct IslandWriteDenialEditor: Equatable {
         refreshPanelKeyboard()
         syncUsage()
         syncDecisionArming()
+        // A panel that shrinks or moves away from a still pointer receives no
+        // exit event. Treat the pointer as gone so a result banner can expire.
+        if let id = hoverID, !(panels[id].map { NSMouseInRect(NSEvent.mouseLocation,$0.frame,false) } ?? false) {
+            hoverID = nil; hoverTask?.cancel(); hoverTask = nil
+            if monitor.banner != nil && expiryAt == nil { scheduleExpiry() }
+        }
     }
 
     private func refreshPanelKeyboard() {
@@ -614,7 +620,8 @@ struct IslandWriteDenialEditor: Equatable {
             if !fits { finishResponseText(on:id) }
         }
         // AppKit selects the eligible Space independently for each display.
-        let allowFullScreen = open || model.islandPreferences.hideCollapsedInFullScreen != true
+        // A waiting request is Needs you: it stays visible in full screen (ISL-86).
+        let allowFullScreen = open || liveQualificationQueue != nil || model.islandPreferences.hideCollapsedInFullScreen != true
         let mode: NSWindow.CollectionBehavior = allowFullScreen ? .fullScreenAuxiliary : .fullScreenPrimary
         let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, mode]
         let qualification = bindQualification(on:id,reusingPanel:panels[id]?.collectionBehavior == behavior)
@@ -623,6 +630,7 @@ struct IslandWriteDenialEditor: Equatable {
                                     planPreview:planPreview,approvalPreview:approvalPreview,
                                     approvalQueue:approvalQueue,pendingQualificationCount:approvalSource?.isCodexShellNotice == true
                                         ? 0 : liveQueue.map { $0.waitingCount + 1 } ?? 0,
+                                    codexReminder:approvalSource?.isCodexShellNotice == true,
                                     qualificationPresentation:qualification)
         let panel: OverlayPanel
         var replacedHoveredPanel = false
@@ -654,7 +662,7 @@ struct IslandWriteDenialEditor: Equatable {
         if panel.ignoresMouseEvents != clickThrough { panel.ignoresMouseEvents = clickThrough }
         panel.place(fit,on:screen)
         if !panel.isVisible { panel.orderFrontRegardless() }
-        if replacedHoveredPanel && open && panel.isOnActiveSpace && panel.frame.contains(NSEvent.mouseLocation) {
+        if replacedHoveredPanel && open && panel.isOnActiveSpace && NSMouseInRect(NSEvent.mouseLocation,panel.frame,false) {
             // An expanded replacement can receive mouse exit without a new
             // arrival when its tracking area is created under the pointer.
             hoverID = id
@@ -670,6 +678,7 @@ struct IslandWriteDenialEditor: Equatable {
         planInputUnavailable = false
         writeDenialInputUnavailable = false
         fullPlanReview = nil
+        jumpUnavailable = false
         questionKeyboardWindow = keyboard && questionDraft != nil && NSApp.keyWindow?.accessibilityIdentifier() == "dashboardWindow"
             ? NSApp.keyWindow : nil
         pendingBannerJump = nil
@@ -682,6 +691,7 @@ struct IslandWriteDenialEditor: Equatable {
     }
     func close() {
         codexNoticeOpenedPanel = false
+        jumpUnavailable = false
         qualificationPresentation = nil
         fullPlanReview = nil
         if let responseEditor { finishResponseText(on:responseEditor.screen) }
@@ -1082,7 +1092,8 @@ struct IslandWriteDenialEditor: Equatable {
               let process = terminal.process, current.terminal == terminal,
               let scope = observedConnections[current.id] else {
             IslandJumpService.trace("no current jump target")
-            if current.indexed { dashboard(current.id) } else { jumpUnavailable = true }
+            // An unindexed card has no Dashboard session; ⌘-click on it does nothing.
+            if current.indexed { dashboard(current.id) } else if !dashboardOnly { jumpUnavailable = true }
             return
         }
         performJump(makeJumpIntent(session:current.id,bundle:bundle,process:process,terminal:terminal,

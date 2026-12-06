@@ -1618,10 +1618,41 @@ or a press that started before the new controls appeared, could therefore
 decide a request the user never saw; the same applied when Review full plan
 became Approve and review edits, or Prepare answers became Send answers, in
 place. Each visible decision surface (presentation, stage and whether its
-deciding controls fit the panel) now arms for
-the user's double-click interval, bounded to 0.5–1.5 s. Allow, Deny, plan
+deciding controls fit the panel) now arms for the user's double-click
+interval, bounded to 0.5–1.5 s. Allow, Deny, plan
 approval or feedback and sending answers or a denial reason are disabled
 until then, and the controller accepts them only when the triggering press
 or key began after arming. A rapid click series is dated from its first
-press. An accessibility action without a recent event uses the current time. Answer in terminal and Collapse stay immediate,
-because returning a request to the native prompt is always safe.
+press. An accessibility action without a recent event uses the current
+time. Answer in terminal and Collapse stay immediate, because returning a
+request to the native prompt is always safe.
+
+## DEV-153 — Working means a turn in progress; reconcile hover after layout (ISL-4, ISL-60)
+
+The collapsed Island treated every Monitor card as work, including sessions
+waiting for a reply (up to 30 minutes) and Connected sessions that had only
+started. The spinner and both ears therefore stayed on long after work
+stopped. Only a turn in progress now makes the Island Working: a running
+card, or a waiting card whose turn has not ended (a silent tool call or a
+permission prompt). Waiting for a reply and idle Connected sessions do not,
+and the collapsed count and agent dots cover the working sessions; the
+expanded Monitor still lists every live card. With nothing in progress the
+collapsed Island is hidden, as ISL-4 specifies; ⌃⌥Space still opens it. Separately, a panel that shrank away from a
+still pointer (collapse, Jump) received no mouse-exit event, so its hover
+pause kept the next Done/Failed banner on screen indefinitely. After each
+layout the controller now drops a hover whose panel no longer contains the
+pointer and resumes a paused banner timer. The containment test includes the
+panel's top edge, where a pointer pushed against the menu bar rests. A
+collapsed Codex reminder shows the attention mark and a count of one.
+
+## DEV-154 — Keep waiting requests visible in full screen (ISL-86)
+
+DEV-125 used `fullScreenPrimary` for every collapsed panel when the optional
+full-screen setting is on, which also hid a collapsed panel with a waiting
+request or Codex reminder. SPEC §19.3 keeps Needs you in full screen, and a
+hidden request could only time out to the terminal. A collapsed panel with a
+waiting request now uses `fullScreenAuxiliary`; activity and result banners
+still stay out. In the Monitor, the empty Needs you filter now says "No
+pending requests" when Connected, the Codex readout label is localized, and
+"Terminal unavailable" clears when the Island closes and no longer appears
+for a ⌘-click on a card that has no indexed session.

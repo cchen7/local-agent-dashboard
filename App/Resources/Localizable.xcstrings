@@ -2445,6 +2445,40 @@
         }
       }
     },
+    "No pending requests": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No pending requests"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无待处理请求"
+          }
+        }
+      }
+    },
+    "Codex 5h %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 5h %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 5 小时 %@"
+          }
+        }
+      }
+    },
     "No requests in Observe": {
       "extractionState": "manual",
       "localizations": {
