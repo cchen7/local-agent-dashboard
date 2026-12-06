@@ -69,7 +69,7 @@ remains a goal for a later release, after format capture and validation.
 | SEC-2 | No networking APIs in code. | CI grep forbids: `URLSession`, `NSURLConnection`, `import Network`, `NWConnection`, `NWListener`, `CFSocket`, `CFStream`, `socket(`, `getaddrinfo`, `WKWebView`, `SFSafariViewController`. |
 | SEC-3 | All agent sources remain **read-only** for the App and event bridge. The only M6 exception is the hooks installer, for the listed personal hook entries and their backups (§19). | Open sources read-only; snapshot external SQLite (§6.6); no source locks or timestamp changes. The installer runs as the user-run `adb-hooks`, or in-process in the App only from a confirmed Settings action, with user-selected grants for `~/.claude`, `~/.copilot`, `~/.codex` and `~/.agent-dashboard` (DEV-161); never automatically or as a child process. |
 | SEC-4 | No third-party SDKs. Dependency allow-list: GRDB.swift (pinned). A zstd decoder (BSD, vendored as source) is allowed **only if** `.jsonl.zst` files actually exist on the machine. | `Package.resolved` committed; CI checks the dependency list. |
-| SEC-5 | No child processes in the App or either island helper. No Apple Events except the M6 App's opt-in precise terminal jump (§12.1, D-I4). | Default to local app activation; require Automation consent for the specific allow-listed terminal. Denial, missing support or error falls back to app activation. If macOS declines that activation, Jump may open the running app through NSWorkspace like a Dock click; LaunchServices, not the App, sends the reopen event (DEV-162). Never send commands or keystrokes. |
+| SEC-5 | No child processes in the App or either island helper. No Apple Events except the M6 App's opt-in precise terminal jump (§12.1, D-I4). | Default to local app activation; require Automation consent for the specific allow-listed terminal. Denial, missing support or error falls back to app activation. If macOS declines that activation or does not confirm it, Jump may open the running app through NSWorkspace like a Dock click; the App sends no Apple event itself, and LaunchServices sends the reopen event as part of the open (DEV-162). Never send commands or keystrokes. |
 | SEC-6 | No embedded AI: no model calls of any kind, including the on-device Foundation Models framework and NaturalLanguage embeddings/classifiers. "Main topics" and "latest progress" use deterministic rules (§10). | Code review; CI grep for `FoundationModels`, `NLEmbedding`, `CoreML`, `CreateML`. |
 | SEC-7 | Keep the index and archived transcripts in the App's sandbox container. Only M6 Connected/Respond exchange minimal, masked, short-lived records in the user's private island spool (§19); never a transcript. | No Spotlight indexing, cloud storage or other shared locations. |
 | SEC-8 | No session content in logs. | `os.Logger` only; every content interpolation uses `privacy: .private`; no custom log files. |
@@ -1278,7 +1278,7 @@ select input sources. See the [input QA matrix](reports/FIXED-INPUT-QA.md).
 - [ ] Minimum / default / large window screenshots match Figma
 - [ ] Light mode works
 - [ ] Cost: for each supported agent, 3 sessions hand-priced from the price table match the app
-- [ ] The exact final Developer ID ZIP matches the approved revision and digest, passes notarization and distribution checks, and first launch/reopen is verified on a clean account. See [Release verification](RELEASE-VERIFY.md).
+- [ ] The exact final Developer ID ZIP matches the approved revision and digest, passes notarization and distribution checks, and first launch/reopen is verified on a clean account (not run for 0.2.0, recorded as unverified; DEV-163). See [Release verification](RELEASE-VERIFY.md).
 
 ---
 
@@ -1372,7 +1372,8 @@ capture exclusion, questions, Claude plans, precise Jump, sound controls,
 local notifications, health and compact ears (ISL-5–6, 30–31, 40–41, 52–55,
 62–63, 65, 73–74, 86 and 88). Other agents' plan flows and imported sound packs
 are P2 (ISL-42, 64); ISL-56 lists unsupported jumps. Priority never overrides
-agent evidence or the user's consent.
+agent evidence or the user's consent. For 0.2.0, DEV-163 defers ISL-51's
+editor folder and ISL-65 local notifications.
 
 ### 19.1 Installation tiers and user actions
 
@@ -1461,7 +1462,8 @@ planning with feedback. No default choice is submitted for the user.
 without a hint, an end, or a start older than 24 h clears the hint and its
 directory. A prompt alone does not establish a terminal or directory. Level 0 activates
 the recorded app (if macOS declines or does not confirm it, it opens that running app
-through NSWorkspace like a Dock click; DEV-162), or opens the local project folder in the VS Code family.
+through NSWorkspace like a Dock click; DEV-162). A VS Code-family editor is activated
+without opening a folder; the folder part of ISL-51 is deferred (DEV-163).
 Level 1 is limited to D-I4: select the matching TTY in Terminal or iTerm2;
 in Ghostty 1.3+ probe its scripting interface for each jump and match cwd then
 title. Apple Terminal requires the recorded PTY generation to match the
@@ -1487,7 +1489,8 @@ session start binds the requesting CLI generation to the exact frontmost
 terminal process. An unverified binding leaves the sound enabled. Silencing
 the first display does not queue a sound for later. With the keyboard-opened
 panel shown and its originating app still frontmost, ⇧⌘M toggles Island sounds. Hover and pointer-only expansion
-do not bind the chord. Use a local needs-you notification if the island is hidden.
+do not bind the chord. Use a local needs-you notification if the island is hidden
+(ISL-65; deferred until after 0.2.0, DEV-163).
 Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
 malformed packs). Choose the folder in Island Settings. Example UTF-8 manifest:
 
@@ -1506,8 +1509,10 @@ Island settings control displays, expansion, readout, sounds
 and response timeout; Respond is off until eligible hooks exist and the user opts in.
 Show per-agent hook status, trust/error and config path, with Install, Update,
 Repair and Uninstall actions (DEV-161): a system panel grants each needed folder
-on first use, a preview lists every hook entry, link and hook file the action adds
-or removes (not backups, receipts or status), and nothing is written until the
+on first use, a preview lists each hook entry and hook file the action adds or
+removes and each helper link an install creates or repairs (not the folders the
+installer creates or removes, the helper links the last uninstall removes,
+the installer lock file, backups, receipts or status), and nothing is written until the
 user confirms, except the empty `~/.agent-dashboard` the user names in a save panel. A copy-command alternative remains. Read installer status from
 the spool and show last event/pending count. Show the verified hook folder when
 Connected. Recheck the selected bookmark and directory identity on the explicit

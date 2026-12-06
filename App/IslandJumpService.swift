@@ -133,8 +133,9 @@ import os
     func forget(_ session: SessionKey) { router.forget(session) }
     func forgetAll() { router.forgetAll() }
 
-    /// Turn banners only activate the recorded instance. They do not
-    /// enumerate or select its tabs even when precise Jump is available.
+    /// Turn banners activate the recorded instance, with the same NSWorkspace
+    /// fallback (DEV-162). They do not enumerate or select its tabs even when
+    /// precise Jump is available.
     func activateBannerTerminal(_ terminal: IslandTerminalRecord, whileCurrent: @MainActor () -> Bool) async -> Bool {
         let workspace = IslandRunningWorkspace()
         guard let bundle = terminal.bundleID, let process = terminal.process,

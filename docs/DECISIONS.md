@@ -1851,9 +1851,12 @@ rule that the App never runs the installer, and only in this way:
 
 - The installer code moved into the library `ADHooksKit`, which the user-run
   `adb-hooks` and the App both link. The agent-invoked `adb-hook` does not.
-- The App writes only after an explicit click, an exact preview of every hook
-  entry, link and hook file it adds or removes, and a confirmation. As in the
-  CLI, backups, receipts and status records are not listed. Cancel is the
+- The App writes only after an explicit click, a preview and a confirmation.
+  The preview lists each hook entry and hook file the action adds or removes
+  and each helper link an install creates or repairs. As in the CLI, it does
+  not list the folders the installer creates or removes, the two helper links
+  the last uninstall removes, the installer lock file, backups, receipts or
+  status records. Cancel is the
   Escape action and no button responds to Return. Never automatically, in the
   background or as a child process. The one earlier write is creating the empty
   private `~/.agent-dashboard` that the user names in a save panel.
@@ -1879,10 +1882,10 @@ rule that the App never runs the installer, and only in this way:
 - Every installer guarantee is unchanged: receipts, revocation first, backups,
   the bytes/mode/inode check between preview and write, the installer lock,
   link repair, exact restore and the status rules of DEV-155 and DEV-159.
-  The CLI's output is unchanged, except that refused access (EACCES/EPERM)
-  now prints "Permission was refused; inspect status and the private backup
-  before retrying." An uninstall can be refused after it withdrew its
-  receipt, so the message keeps the backup advice.
+  The CLI's output is unchanged, except that a refused folder or file access
+  reported as `denied` now prints "Permission was refused; inspect status and
+  the private backup before retrying." An uninstall can be refused after it
+  withdrew its receipt, so the message keeps the backup advice.
 - After an install, the App connects through the `~/.agent-dashboard` grant, so
   choosing the `island` folder is no longer needed. A legacy `island` grant
   keeps working.
@@ -1953,3 +1956,31 @@ whether the open failed (NSWorkspace returned an error, or the app had no
 bundle URL), whether focus was confirmed and the
 elapsed milliseconds (category `island-jump` under the App's bundle
 identifier).
+
+## DEV-163 — Scope of the first Island release (0.2.0) — approved by the product owner
+
+On 2026-12-06 the product owner decided that 0.2.0, the first release with the
+Island, waits for the open M6 gates instead of shipping them as known limits,
+with these exceptions:
+
+- **Hardware this Mac lacks.** The test Mac is a 13″ MacBook Air (notched,
+  60 Hz) with one external display. Notch alignment on 14″ and 16″ MacBook Pro
+  models and physical 1024×640 and 1280×800 panels are untested on real
+  hardware. The evidence is the software viewport caps and the modelled
+  geometry tests; runs in the scaled modes of the available displays are
+  planned before the release. ProMotion refresh rates are untested. The
+  reports name each case that lacks real hardware; these gaps do not block
+  the release.
+- **ISL-51, editors.** Jump to a VS Code-family editor activates the recorded
+  running editor, with the DEV-162 fallback, and sends no folder URL. A folder
+  URL delivered in the same quit race would hand the folder to a replacement
+  editor process ([M6-EDITOR-URL-BOUNDARY](reports/M6-EDITOR-URL-BOUNDARY.md)).
+  The folder part of ISL-51 is deferred.
+- **ISL-65, local notifications (#111)**, are deferred to a later release.
+- **Clean-account first launch (§15.5)** is not run for 0.2.0. The isolated
+  SyntheticQA build, a separate build whose Island default differs, gives
+  partial evidence only; the release record lists clean-account first launch
+  as unverified.
+
+The Island stays on by default. Precise Jump (Apple Events), Codex Respond,
+EXP-I7/EXP-I8 and P2 items are outside this release, as before.

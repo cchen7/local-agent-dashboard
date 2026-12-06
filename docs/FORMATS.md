@@ -302,7 +302,7 @@ Automation from the ordinary App. See the [M6 gates](DEVELOPMENT_PLAN.md#m6-dyna
 | Codex CLI/app | Observe from supported local logs; Connected (start, prompt, turn end, interruption) when installed lifecycle callbacks in `~/.codex/hooks.json` reach the selected spool (DEV-159). An explicit launch of a verified Homebrew Codex CLI build (0.173.0, 0.174.0; DEV-160) can show a read-only shell reminder in the Island; other builds start without it. No shared permission registration, Codex desktop reminder or Codex Respond decisions. |
 | GitHub Copilot desktop | No independently qualified Island hook surface. Observe only where supported local records reach the index. |
 | Grok Build | No managed Island hook registration. Indexing stays deferred under the [release scope](RELEASE-SCOPE.md). |
-| Currently recorded terminal or editor | App-level activation only, after validating bundle ID, PID and creation time. No launching a replacement, guessed tab, or inner tmux/zellij pane selection. |
+| Currently recorded terminal or editor | App-level activation only, after validating bundle ID, PID and creation time. If macOS declines it or does not confirm it, Jump opens the running app through NSWorkspace like a Dock click, which can start the app again if it quits in that instant (DEV-162). No folder URL, guessed tab, or inner tmux/zellij pane selection. |
 
 To change an unqualified row, record the exact client or terminal build and
 the tested surface, retain sanitized success and failure evidence, and pass
