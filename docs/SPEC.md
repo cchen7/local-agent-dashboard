@@ -1490,7 +1490,7 @@ terminal process. An unverified binding leaves the sound enabled. Silencing
 the first display does not queue a sound for later. With the keyboard-opened
 panel shown and its originating app still frontmost, ⇧⌘M toggles Island sounds. Hover and pointer-only expansion
 do not bind the chord. Use a local needs-you notification if the island is hidden
-(ISL-65; deferred after 0.2.0, DEV-163).
+(ISL-65; deferred until after 0.2.0, DEV-163).
 Sound-pack import is later priority (local manifest + WAV/AIFF ≤2 s; reject
 malformed packs). Choose the folder in Island Settings. Example UTF-8 manifest:
 

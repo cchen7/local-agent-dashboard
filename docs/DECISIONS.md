@@ -1965,10 +1965,12 @@ with these exceptions:
 
 - **Hardware this Mac lacks.** The test Mac is a 13″ MacBook Air (notched,
   60 Hz) with one external display. Notch alignment on 14″ and 16″ MacBook Pro
-  models and physical 1024×640 and 1280×800 panels are covered only by the
-  scaled modes of the available displays and by the modelled geometry tests.
-  ProMotion refresh rates are untested. The reports name each case that lacks
-  real hardware; these gaps do not block the release.
+  models and physical 1024×640 and 1280×800 panels are untested on real
+  hardware. The evidence is the software viewport caps and the modelled
+  geometry tests; runs in the scaled modes of the available displays are
+  planned before the release. ProMotion refresh rates are untested. The
+  reports name each case that lacks real hardware; these gaps do not block
+  the release.
 - **ISL-51, editors.** Jump to a VS Code-family editor activates the recorded
   running editor, with the DEV-162 fallback, and sends no folder URL. A folder
   URL delivered in the same quit race would hand the folder to a replacement
