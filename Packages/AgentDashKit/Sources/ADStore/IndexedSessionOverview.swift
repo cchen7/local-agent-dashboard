@@ -66,17 +66,11 @@ public extension AgentStore {
     }
 
     private static func overview(in session: SessionKey, db: Database) throws -> IndexedSessionOverview? {
-        // Do not truncate before masking. Oversize stored values are omitted
-        // rather than exposing the unrecognizable prefix of a credential.
-        guard let header = try Row.fetchOne(db, sql: """
-            SELECT id,CASE WHEN length(CAST(latest_summary AS BLOB))<=1048576 THEN latest_summary END AS summary
-            FROM sessions WHERE agent=? AND native_id=?
-            """, arguments: [session.agent.rawValue, session.nativeID]) else { return nil }
-        let id: Int64 = header["id"]
+        guard let id = try Int64.fetchOne(db, sql: "SELECT id FROM sessions WHERE agent=? AND native_id=?",
+                                          arguments: [session.agent.rawValue, session.nativeID]) else { return nil }
         func latestText(_ kind: EventKind) throws -> String? {
             try Self.overviewMessage(in: id, agent: session.agent, kind: kind, db: db)
         }
-        let summary: String? = header["summary"]
         let files = try overviewFiles(in: id, order: "count DESC,last_ts DESC,path,op", limit: 10, db: db)
         let commands = try StructuredActionProjection.commands(in: id, db: db)
         let recentFiles = try overviewRecentFiles(in: id, db: db)
@@ -94,7 +88,7 @@ public extension AgentStore {
             topics = try overviewSearchableTopics(candidates, in: id, db: db)
         }
 
-        return try .init(summary: summary.flatMap { $0.isEmpty ? nil : $0 } ?? latestText(.summary),
+        return try .init(summary: latestText(.summary),
                          lastPrompt: latestText(.user), lastReply: latestText(.assistant),
                          topics: topics, recentActions: actions, files: files, commands: commands,
                          topicsVerified: observedTopics != nil)

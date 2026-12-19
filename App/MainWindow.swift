@@ -34,7 +34,7 @@ struct MainWindow: View {
                     sidebar
                 } detail: {
                     Group {
-                        if let store = model.usageStore {
+                        if let store = model.store {
                             TokenUsageEntry(store: store, pricing: model.pricing, editRedlines: {
                                 model.settingsPage = .thresholds
                                 openSettings()

@@ -2021,3 +2021,42 @@ copy still names the helpers there, as before. After an install the command
 says to install again from the new location when the App moves.
 
 0.2.0 ships as build 6 with this fix. Build 5 was not published.
+
+## DEV-165 — Stop reading session columns that are never written (§6, §10.3, SEC-8) — approved by the product owner
+
+A 0.2.0 code review found reads of two `sessions` columns that no product
+code has ever written. On 2026-12-07 the product owner chose to remove only
+the dead code: the columns and tables stay, there is no migration, and §6
+marks them.
+
+- **`latest_summary` and `first_prompt`** came from the M0 schema. No product
+  code has ever written them; only tests set `latest_summary`. Overview read
+  `latest_summary` ahead of summary events, and secret redaction scrubbed both
+  columns. The Overview now takes the latest summary from the session's
+  summary events (§10.3), and redaction covers `title` and `user_title`.
+  Titles still read the first eligible prompt event (§10.1), so
+  `first_prompt` stays a `title_source` value only.
+- **`session_keywords` stays in use.** Only development builds made before
+  0.1.0 was merged wrote it; live topics removed that writer before the
+  merge, so no 0.1.0 or later build writes it. Overview still shows those
+  labels when literal search can retrieve the session, until its topics
+  refresh, and the topic refresh and clear paths still delete them. Indexes
+  those development builds created keep their chips, and no data is lost.
+
+An older build that opens an index from this build sees `NULL` in both
+columns, as it always did.
+
+The same review removed code that nothing used:
+
+- `IndexSecretMasker.approvalText` and `approvalArguments` repeated
+  `SecretMasker`. Island callers now use `SecretMasker` directly; masking is
+  unchanged.
+- `DashboardModel.usageStore` repeated `store`.
+- `UsageStore.menuBarThroughput(now:)` repeated
+  `menuBarThroughputReading(now:)`, which the menu bar uses.
+- `updateSourceBookmark` is now internal, used only by tests. The App renews
+  access through `renewSourceAccess`, which also checks the folder's identity.
+
+This entry and other open PRs from the same review each append a numbered
+entry here. If they merge in a different order, keep every entry and
+renumber.

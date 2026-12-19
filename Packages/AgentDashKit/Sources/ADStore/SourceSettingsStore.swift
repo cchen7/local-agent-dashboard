@@ -9,7 +9,9 @@ public enum SourceSettingsEditFailure: Error, Equatable, Sendable {
 public extension AgentStore {
     /// Record a folder re-grant without writing back the picker’s older
     /// metadata snapshot. The source must still have the same identity.
-    func updateSourceBookmark(for id: Int64, agent: AgentKind, rootURL: URL, bookmark: Data) throws {
+    /// Test-only: the App re-grants through `renewSourceAccess`, which also
+    /// checks the folder's file-system identity.
+    internal func updateSourceBookmark(for id: Int64, agent: AgentKind, rootURL: URL, bookmark: Data) throws {
         guard rootURL.isFileURL, !bookmark.isEmpty else { throw StoreError.invalidLocation }
         try databasePool.write { db in
             try db.execute(sql: """

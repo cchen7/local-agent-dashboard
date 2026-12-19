@@ -404,7 +404,7 @@ CREATE TABLE sessions (
   environment TEXT NOT NULL,
   cwd TEXT, git_branch TEXT, git_sha TEXT,
   title TEXT, title_source TEXT,       -- agent | first_prompt | user
-  first_prompt TEXT,
+  first_prompt TEXT,                   -- reserved, never written: titles read the first prompt event (§10.1, DEV-165)
   started_at INTEGER, last_event_at INTEGER, ended_at INTEGER,
   status TEXT NOT NULL,                -- running | waiting | completed | failed | unknown
   status_reason TEXT,                  -- e.g. pending_tool_approval | turn_ended | error
@@ -415,7 +415,7 @@ CREATE TABLE sessions (
   tokens_output INTEGER DEFAULT 0, tokens_reasoning INTEGER DEFAULT 0,
   cost_micro_usd INTEGER DEFAULT 0,    -- list-price estimate (§8.4), 1e-6 USD
   context_window INTEGER, context_used INTEGER,
-  latest_summary TEXT,                 -- the agent's own latest summary, if any
+  latest_summary TEXT,                 -- reserved, never written: Overview reads the latest summary event (§10.3, DEV-165)
   source_deleted_at INTEGER,           -- when the agent cleaned up the raw file
   UNIQUE(agent, native_id)
 );
@@ -501,7 +501,7 @@ CREATE TABLE rate_limit_snapshots (
   PRIMARY KEY(agent, limit_id, window, ts)
 );
 
-CREATE TABLE session_keywords (
+CREATE TABLE session_keywords (        -- legacy labels from before live topics: a fallback until the session's topics refresh (DEV-165)
   session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   term TEXT NOT NULL, weight REAL NOT NULL,
   PRIMARY KEY(session_id, term)

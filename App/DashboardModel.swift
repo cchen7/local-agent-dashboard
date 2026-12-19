@@ -154,7 +154,6 @@ final class DashboardModel {
     }
     #endif
     private(set) var store: AgentStore? { didSet { islandPreferencesChanged?() } }
-    var usageStore: AgentStore? { store }
     private(set) var searchField = SearchFieldQuery()
     @ObservationIgnored private var lastQueryEdit: ContinuousClock.Instant?
     @ObservationIgnored private var pairedSearchPage: SearchPagePair?

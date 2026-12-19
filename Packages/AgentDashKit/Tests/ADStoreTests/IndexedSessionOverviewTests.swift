@@ -44,12 +44,12 @@ func sessionOverviewBoundsActionsAndText() async throws {
     defer { box.remove() }
     try box.store.write([
         box.session(box.key),
+        box.event(box.key, "summary", .summary, 3, 1, "bounded summary"),
         box.event(box.key, "tool", .toolResult, 4, 999, "fallback tool"),
         box.event(box.key, "overflow", .user, 5, 1000, String(repeating: "wide ", count: 210_000)),
     ])
     try await box.store.databasePool.write { db in
         let target = try #require(try Int64.fetchOne(db, sql: "SELECT id FROM sessions WHERE native_id='overview'"))
-        try db.execute(sql: "UPDATE sessions SET latest_summary='agent metadata summary' WHERE id=?", arguments: [target])
         try db.execute(sql: """
             INSERT INTO session_keywords(session_id,term,weight) VALUES(?,'rotation',4),(?,'lookup',2)
             """, arguments: [target, target])
@@ -66,7 +66,7 @@ func sessionOverviewBoundsActionsAndText() async throws {
     var snapshots = box.store.sessionOverviewUpdates(in: box.key).makeAsyncIterator()
     let value = try await snapshots.next()
     let result = try #require(value ?? nil)
-    #expect(result.summary == "agent metadata summary")
+    #expect(result.summary == "bounded summary")
     #expect(result.lastPrompt == nil)
     #expect(result.topics.isEmpty)
     #expect(result.files.count == 10 && result.files.first?.path == "src/1.swift")
@@ -109,7 +109,7 @@ func sessionOverviewMergesLiveToolActions() async throws {
     ])
 }
 
-@Test("SPEC §10.2: summary and path-only topics are absent unless literal search can retrieve this session",
+@Test("SPEC §10.2: legacy and path-only topics are absent unless literal search can retrieve this session",
       .timeLimit(.minutes(1)))
 func sessionOverviewOnlyShowsRetrievableTopics() async throws {
     let box = try OverviewFixture()
@@ -122,7 +122,6 @@ func sessionOverviewOnlyShowsRetrievableTopics() async throws {
     ])
     try await box.store.databasePool.write { db in
         let id = try #require(try Int64.fetchOne(db, sql: "SELECT id FROM sessions WHERE native_id='overview'"))
-        try db.execute(sql: "UPDATE sessions SET latest_summary='syntheticsummarytopic' WHERE id=?", arguments: [id])
         try db.execute(sql: """
             INSERT INTO file_touches(session_id,path,op,count,last_ts)
             VALUES(?,'/synthetic/syntheticfiletopic.swift','read',1,10)
@@ -135,7 +134,7 @@ func sessionOverviewOnlyShowsRetrievableTopics() async throws {
     var values = box.store.sessionOverviewUpdates(in: box.key).makeAsyncIterator()
     let snapshot = try await values.next()
     let overview = try #require(snapshot ?? nil)
-    #expect(overview.summary == "syntheticsummarytopic")
+    #expect(overview.summary == nil)
     #expect(overview.files.first?.path == "/synthetic/syntheticfiletopic.swift")
     #expect(overview.topics == ["syntheticeventtopic"])
     let scope = IndexedSearchScope(now: 100, timeZone: .gmt)

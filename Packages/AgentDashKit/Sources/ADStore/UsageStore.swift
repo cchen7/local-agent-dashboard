@@ -142,10 +142,6 @@ public extension AgentStore {
             .values(in: databasePool, bufferingPolicy: .bufferingNewest(1))
     }
 
-    func menuBarThroughput(now: Int64) async throws -> Int64 {
-        try await menuBarThroughputReading(now: now).tokens
-    }
-
     func menuBarThroughputReading(now: Int64) async throws -> (tokens: Int64, nextChangeAt: Int64?) {
         try await databasePool.read { db in
             var deadline = UsageDeadline(now: now)
