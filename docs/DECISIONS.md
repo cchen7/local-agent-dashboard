@@ -2111,3 +2111,48 @@ Trade-offs:
   before.
 
 No App changes.
+
+## DEV-167 — Fold a session's per-line records into one upsert per batch (ADP-3, NFR-3)
+
+The Claude decoder emits a session record for almost every line. Each one ran
+the full sessions upsert and, for Claude and Codex, the parent-link update. A
+writer batch now folds each run of records for one session into the run's
+first slot before saving (`AgentStore.coalescingSessionRuns`). The stored rows
+do not change:
+
+- A record joins the latest run for its session only when the fields the
+  upsert replaces agree: source, file, environment and the reference-only
+  flag. It must also name the same parent, because a resolved parent link is
+  never replaced. For agents other than Claude and Codex, a record that names a
+  parent never folds: saving such a parent does not resolve a waiting child,
+  so the child's own later record has to stay in place.
+- Session ids, parents and environments are compared by their bytes, as
+  SQLite compares them. Swift's string equality treats canonically equivalent
+  spellings, such as NFC and NFD, as one string, so it would fold two rows
+  into one. Claude prompt-history ids contain the recorded project path
+  unchanged, so two spellings of one folder are two rows.
+- The merge mirrors the upsert. Later non-null values win; the earliest start
+  and the latest event are kept; an unknown status keeps the earlier one; the
+  context window, usage and model move only with a record that has usage; a
+  reference-only run keeps its first record.
+- Records saved between folded ones read only the row's id, file and archive
+  state, which the run's first record already settles, and its project, which
+  the upsert never writes. The triggers on sessions fire on insert and on
+  file, archive and project changes, which happen at the same point as before.
+  Exclusion and archive screening still see every record.
+
+A store test saves one batch folded and the same records one at a time, with
+a file and its identity, and compares every stored session column, byte for
+byte, and the resolved parent. It includes ids that differ only in Unicode
+normalization, and a session that names its parent in only some records.
+Nine deliberate faults in the fold each fail it.
+
+A temporary local harness (not committed) imported 100 synthetic Claude files
+of 2,000 short lines each (68 MB) with a release build and a full rescan.
+With and without the fold, the stored sessions, events and tokens were the
+same. In four interleaved pairs the import took a median 24.6 s with the fold
+and 28.0 s without it, and the fold was faster in every pair. The machine was
+busy and the lines are short, so these numbers are indicative and not
+comparable with NFR-3. The NFR-3 benchmark (`firstIndexFromSyntheticCorpus`)
+was not run: `Tools/synthgen` cannot read the App's source registry from the
+developer shell.
