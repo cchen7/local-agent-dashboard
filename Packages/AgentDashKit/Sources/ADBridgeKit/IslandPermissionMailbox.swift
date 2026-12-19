@@ -392,10 +392,14 @@ package struct IslandPermissionMailbox: Sendable {
                   notice.heartbeatOwner == owner, notice.valid else { return .init(requests:[],recheck:nil) }
             candidates = [notice]
         } else {
-            let names = try requests.names(upTo:129)
-            // Never answer using a partial inventory as evidence of the head.
-            guard names.count <= 128 else { throw BridgeFailure.tooLarge }
-            candidates = names.sorted().compactMap { name in
+            let listing = try requests.cursor().next(upTo:1025)
+            // Never answer using a partial inventory as evidence of the head: the
+            // listing must reach the end of the folder within 1,024 entries. The
+            // bridge's own temporary and retiring files are not requests and do not
+            // count toward the 128 the reader considers; any other name does.
+            let counted = listing.names.filter { !$0.hasPrefix(".adb-") }
+            guard listing.finished, counted.count <= 128 else { throw BridgeFailure.tooLarge }
+            candidates = counted.sorted().compactMap { name in
                 guard name.hasSuffix(".json"), UUID(uuidString:String(name.dropLast(5))) != nil,
                       let file = try? requests.read(name,limit:BridgePermissionKind.maximumRecordBytes),
                       let request = try? BridgeJSON.decode(BridgePermissionRequest.self,file.data),

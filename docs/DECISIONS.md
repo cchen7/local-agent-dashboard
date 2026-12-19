@@ -2331,3 +2331,39 @@ the existing event-expiry timer. If the wall clock jumps, an expired request
 can stay on screen longer, but the hook's own monotonic deadline still removes
 its file, which refreshes the list, and an answer is checked against the
 expiry before it is written.
+
+## DEV-170 — The bridge's own temporary files don't fill a permission folder (BR-3, SEC-7)
+
+Each permission folder holds requests (or responses, invocations, or the
+Codex notice) published by writing `.adb-<UUID>.tmp` and renaming it into
+place. A writer stopped between those steps, for example a hook ended by its
+agent, leaves the temporary file behind. Retention also renames a file it
+removes to `.adb-retiring-…` first. The inventory counted every name in the
+request folder toward the 128 it reads, and refused the whole list as
+`tooLarge` above that. Nothing removed leftover temporary files from the
+permission folders, so they accumulated, and once they filled the inventory
+the feed stopped. The 0.2.0 review found this.
+
+Now:
+
+- **Counting.** Names that start with `.adb-` are the bridge's own temporary
+  and retiring files, never requests, so they don't count toward the 128.
+  Every other name still counts, as before. The listing stays bounded: it
+  must reach the end of the folder within 1,024 entries, or the list is
+  refused as `tooLarge`. The end is taken from the directory listing itself,
+  not inferred from how many names came back, so an entry whose name isn't
+  valid UTF-8 still counts toward the 1,024, and an answer never relies on a
+  listing the limit cut short. A read error partway through the folder still
+  looks like its end, as it did before; that is not addressed here.
+- **Cleanup.** The spool prune, which runs on launch and hourly, also removes
+  the bridge's own temporary files more than a day old from the four
+  permission folders (`requests`, `responses`, `respond-invocations` and
+  `codex-notices`). It applies the same checks as in the event folders: an
+  `.adb-<UUID>.tmp` name, and a regular file owned by the user with one link.
+  It removes nothing else there, not even files named like events; Respond's
+  publications still age out through `RespondRetention`. Like that retention,
+  a failed cleanup in these folders doesn't stop the reader.
+
+Unchanged: if the inventory is still too large, the feed stops, and the App
+turns off Respond and the Codex reminder and shows the Island as unavailable
+without retrying. It fails closed, as before; a retry policy is deferred.

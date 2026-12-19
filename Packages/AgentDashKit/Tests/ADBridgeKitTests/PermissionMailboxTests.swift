@@ -374,6 +374,76 @@ func permissionMailboxRejectsAPartialHeadInventory() throws {
     #expect(try f.responseDir().names().isEmpty)
 }
 
+@Test("BR-3: the bridge's own temporary files do not fill the 128-entry inventory")
+func permissionMailboxIgnoresItsTemporaryFilesInTheInventoryLimit() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let pending = try #require(try f.box.open(sessionID:"displayed",islandSeconds:30,hookSeconds:35))
+    let requests = try BridgeDirectory.anchor(f.root).child("requests",privateMode:true)
+    // Writers killed before their rename leave these behind.
+    for _ in 0..<200 { try requests.put(Data([0]),name:".adb-\(UUID().uuidString).tmp") }
+    try reader.pulse()  // Keep the heartbeat live however long the writes took.
+    let displayed = try #require(try reader.pendingPermissions().first)
+    try reader.answerOldestPermission(displayed,decision:.allowOnce)
+    #expect(f.box.poll(pending) == .decided(.allowOnce))
+    // A folder too large to list whole still proves nothing.
+    for _ in 0..<824 { try requests.put(Data([0]),name:".adb-\(UUID().uuidString).tmp") }
+    try reader.pulse()
+    #expect(throws: BridgeFailure.tooLarge) { try reader.pendingPermissions() }
+}
+
+@Test("BR-3, SEC-7: pruning removes only day-old temporary files, from all four permission folders")
+func spoolPruneRemovesStaleTemporaryFilesFromPermissionFolders() throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    let pending = try #require(try f.box.open(sessionID:"kept",islandSeconds:30,hookSeconds:35))
+    for area in ["respond-invocations","codex-notices"] {
+        try FileManager.default.createDirectory(at:f.root.appendingPathComponent(area),withIntermediateDirectories:false,
+                                                attributes:[.posixPermissions:0o700])
+    }
+    let base = try BridgeDirectory.anchor(f.root)
+    let requests = try base.child("requests",privateMode:true)
+    func age(_ relative: String) throws {
+        let day = timespec(tv_sec:time(nil) - 2 * 86_400,tv_nsec:0)
+        #expect(utimensat(AT_FDCWD,f.root.appendingPathComponent(relative).path,[day,day],AT_SYMLINK_NOFOLLOW) == 0)
+    }
+    func temporaryName() -> String { ".adb-\(UUID().uuidString).tmp" }
+    var staleTemps: [String:String] = [:], freshTemps: [String:String] = [:]
+    for area in RespondRetention.Area.allCases.map(\.rawValue) {
+        let dir = try base.child(area,privateMode:true)
+        staleTemps[area] = temporaryName(); freshTemps[area] = temporaryName()
+        try dir.put(Data([0]),name:staleTemps[area]!); try dir.put(Data([0]),name:freshTemps[area]!)
+        try age(area + "/" + staleTemps[area]!)
+    }
+    let stale = staleTemps["requests"]!, fresh = freshTemps["requests"]!
+    // Named like an event, which the events folder would prune, but not the bridge's here.
+    let eventLike = "0000000000000001-\(UUID().uuidString).json"
+    for name in ["extra-old",eventLike] { try requests.put(Data([0]),name:name) }
+    for name in [stale,"extra-old",eventLike,pending.request.id.uuidString + ".json"] { try age("requests/" + name) }
+    // Day-old names that are not the bridge's own regular temporary files stay.
+    let retiring = ".adb-retiring-\(UUID().uuidString)-\(UUID().uuidString).json"
+    let linked = temporaryName(), linkedTo = temporaryName(), folder = temporaryName(), symlink = temporaryName()
+    try requests.put(Data([0]),name:retiring)
+    try requests.put(Data([0]),name:linked)
+    #expect(link(f.root.appendingPathComponent("requests/" + linked).path,
+                 f.root.appendingPathComponent("requests/" + linkedTo).path) == 0)
+    try FileManager.default.createDirectory(at:f.root.appendingPathComponent("requests/" + folder),withIntermediateDirectories:false)
+    #expect(symlinkat("/nonexistent-synthetic-target",requests.fd,symlink) == 0)
+    for name in [retiring,linked,folder,symlink] { try age("requests/" + name) }
+    try reader.prune()
+    let names = Set(try requests.names())
+    #expect(!names.contains(stale) && names.isSuperset(of:[fresh,"extra-old",eventLike]))
+    for (kind,name) in [("retiring copy",retiring),("hard link",linked),("hard link",linkedTo),("folder",folder),("symlink",symlink)] {
+        #expect(names.contains(name),"day-old \(kind) removed")
+    }
+    for area in staleTemps.keys {
+        let left = Set(try base.child(area,privateMode:true).names())
+        #expect(!left.contains(staleTemps[area]!),"stale temporary file kept in \(area)")
+        #expect(left.contains(freshTemps[area]!),"fresh temporary file removed from \(area)")
+    }
+    #expect(try reader.pendingPermissions().map(\.id) == [pending.request.id])
+}
+
 @Test("SEC-9: the Write lane needs an opted-in owner and publishes validated display data only")
 func respondWriteNeedsItsOwnOwnerAndRedactsBeforePublication() throws {
     let f = try PermissionFixture(); defer { f.cleanup() }
