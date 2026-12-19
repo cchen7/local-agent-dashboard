@@ -4,6 +4,17 @@
 
 To upgrade, replace the old app; your existing index is kept.
 
+## 0.2.1 — 2026-12-19
+
+Fixes and less background work; supported features are unchanged.
+
+- **Much faster live indexing for Codex.** Each prompt sent in Codex used to make the app reread every known Codex session file (about 900 on the development Mac). Now only files that changed are read. Claude Code sessions also take fewer database writes.
+- **Island reviews and reminders no longer stall.** Temporary files left behind when a hook stopped midway used to pile up until the Island turned off reviews and reminders and showed as unavailable. They no longer count as requests, and ones older than a day are cleaned up at launch and every hour.
+- **A quieter Island when idle.** With Respond or reminders on, the app no longer reads the request folder every 40 ms; it reads it only when the folder changes or a request expires. Each hook event refreshes the Island once, only changed session cards are masked again, and tones no longer run on the main thread.
+- **Smoother session lists and transcripts.** Sessions are no longer looked up and transcripts reparsed every time the window changes focus or a live update arrives.
+- **Fixed a rare crash.** When two session IDs differed only in Unicode spelling (for example, two encodings of "é" in a project path), search results and the project-grouped list could crash. Both sessions now show and open separately.
+- Settings → Island no longer shows a Grok row; 0.2.x does not support Grok Build.
+
 ## 0.2.0 — 2026-12-06
 
 The first release with the Dynamic Island. After upgrading from 0.1.x the Island is on; turn it off in **Settings → Island**.
