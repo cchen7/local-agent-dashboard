@@ -458,6 +458,14 @@ public final class AgentStore: Sendable {
     public func upsertFile(_ file: SourceFile, checkpoint: Checkpoint?) throws -> Int64 {
         guard !file.relativePath.isEmpty, !file.relativePath.hasPrefix("/"),
               !file.relativePath.split(separator: "/").contains("..") else { throw StoreError.invalidRelativePath }
+        // An unchanged registration is a read. The no-op upsert below still counts
+        // as a change and would wake source_files observers for every scanned file.
+        if checkpoint == nil, let id = try databasePool.read({ db in
+            try Int64.fetchOne(db, sql: """
+                SELECT f.id FROM source_files f JOIN sources s ON s.id=f.source_id
+                WHERE f.source_id=? AND f.rel_path=? AND f.role=? AND s.removed=0
+                """, arguments: [file.sourceID, file.relativePath, file.role.rawValue])
+        }) { return id }
         return try databasePool.write { db in
             guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM sources WHERE id=? AND removed=0)",
                                     arguments: [file.sourceID]) == true else { throw StoreError.missingSource }
@@ -756,7 +764,7 @@ public final class AgentStore: Sendable {
         var blob: Int64?
         var origin: String?
         if value.kind == .toolResult, let capture = value.toolOutput {
-            if let address = capture.origin { origin = String(decoding: try JSONEncoder().encode(address), as: UTF8.self) }
+            if let address = capture.origin { origin = String(decoding: try recordEncoder.encode(address), as: UTF8.self) }
             if let text = capture.archiveText, let encoded = try ToolOutputArchive.encode(text, limit: ToolOutputArchive.limit(db)) {
                 try db.cachedStatement(sql: "INSERT INTO blobs(codec,raw_len,data) VALUES('lzfse',?,?)")
                     .execute(arguments: [encoded.rawCount, encoded.bytes])
@@ -765,7 +773,7 @@ public final class AgentStore: Sendable {
         }
         let inputOrigin: String?
         if value.kind == .toolCall, let address = value.toolInput?.origin {
-            inputOrigin = String(decoding: try JSONEncoder().encode(address), as: UTF8.self)
+            inputOrigin = String(decoding: try recordEncoder.encode(address), as: UTF8.self)
         } else { inputOrigin = nil }
         let toolAction = try encodedToolAction(value.toolAction)
         try db.cachedStatement(sql: """
@@ -833,7 +841,7 @@ public final class AgentStore: Sendable {
         guard !accepted, value.recordedOwnership == .inherited,
               value.session.agent == .claudeCode, value.kind == .assistant,
               !value.dedupeKey.hasPrefix("claude:event:file:"), let metadata = value.metadataJSON,
-              let fields = try? JSONDecoder().decode([String: String].self, from: Data(metadata.utf8)),
+              let fields = try? recordDecoder.decode([String: String].self, from: Data(metadata.utf8)),
               let messageID = fields["claude_message_id"], !messageID.isEmpty else { return }
         try db.cachedStatement(sql: """
             UPDATE events SET meta_json=json_set(coalesce(meta_json,'{}'),'$.claude_message_id',?)
@@ -845,11 +853,18 @@ public final class AgentStore: Sendable {
             """).execute(arguments: [messageID, value.dedupeKey, session])
     }
 
-    static func encodedToolAction(_ evidence: ToolActionEvidence?) throws -> String? {
-        guard let evidence, !evidence.isEmpty else { return nil }
+    // Shared by every event the writer saves instead of constructing a coder per record.
+    private static let recordEncoder = JSONEncoder()
+    private static let recordDecoder = JSONDecoder()
+    private static let toolActionEncoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return String(decoding: try encoder.encode(evidence), as: UTF8.self)
+        return encoder
+    }()
+
+    static func encodedToolAction(_ evidence: ToolActionEvidence?) throws -> String? {
+        guard let evidence, !evidence.isEmpty else { return nil }
+        return String(decoding: try toolActionEncoder.encode(evidence), as: UTF8.self)
     }
 
     private static func save(_ sample: RateLimitSnapshot, db: Database) throws {

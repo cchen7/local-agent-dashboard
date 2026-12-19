@@ -47,6 +47,17 @@ public extension AgentStore {
         }
     }
 
+    /// Files a discovery pass rereads although no hint named them: a reset or an
+    /// older parser left their progress behind, or their last import failed.
+    func staleSourceFilePaths(sourceID: Int64, parserVersion: Int) throws -> [String] {
+        try databasePool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT rel_path FROM source_files
+                WHERE source_id=? AND (parser_version<>? OR last_error IS NOT NULL)
+                """, arguments: [sourceID, parserVersion])
+        }
+    }
+
     /// Only previously indexed transcript files can become archived.
     func sourceArchiveCandidate(sourceID: Int64, relativePath: String) throws -> SourceArchiveCandidate? {
         try databasePool.read { db in

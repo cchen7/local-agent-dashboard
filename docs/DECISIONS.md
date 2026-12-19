@@ -2060,3 +2060,54 @@ The same review removed code that nothing used:
 This entry and other open PRs from the same review each append a numbered
 entry here. If they merge in a different order, keep every entry and
 renumber.
+
+## DEV-166 — Skip up-to-date files when a hint names an unknown path (FR-SRC-2, FR-STO-1, ADP-3)
+
+While watching, a file hint for a path the index did not know made the
+indexer run discovery and then re-import every known file of the source.
+Codex appends each prompt to `history.jsonl` at the root of its folder, and
+discovery never returns that file, so every prompt reopened every Codex
+transcript: about 900 files on the development Mac. Each reopened file was
+also registered again with a no-op upsert. SQLite counts that as a change,
+so observers of `source_files` re-fetched once per file.
+
+The watcher now handles three cases:
+
+- **Rescan** (lost, coalesced or ambiguous events, more than 256 pending
+  hints, or a user rescan or replay): unchanged. Discovery, then a pass over
+  every known file.
+- **Hint for an unknown path:** discovery still runs, because only discovery
+  authorizes a file. The pass imports the files discovery newly returned, the
+  hinted files, and known files that a reset, an older parser or a failed
+  import left behind. It still archives indexed transcripts that discovery no
+  longer returns and that are confirmed missing, and still records the scan
+  time. Known files that are already up to date are skipped; the old pass
+  only reopened them and read nothing.
+- **Hint for a known path:** unchanged. Only the hinted files are read.
+
+`upsertFile` with no checkpoint now answers from a read when the row exists
+with the same role and the source is not removed. A new file, a role change,
+a removed source and any call with a checkpoint still take the write path.
+The `topics_file_role` trigger fires only on a real role change, so skipping
+the no-op update loses no topic job.
+
+The event writer shares one JSON encoder, one decoder and one sorted-keys
+encoder for tool actions instead of creating them for every record. The
+output is unchanged.
+
+Trade-offs:
+
+- A known file deleted after discovery but before the pass is archived by
+  its own deletion event rather than by this pass.
+- A hint for a path discovery never returns, such as Codex `history.jsonl`,
+  still runs discovery on every write: it lists directories but reopens no
+  up-to-date file. Settings shows "Finding session files…" and then the size
+  of that pass, which can be "Files checked: 0 of 0". Skipping that discovery
+  needs an adapter rule that rejects such paths up front; it is deferred, as
+  is narrowing directory events.
+- Files that stay withheld (an expired archive or a session exclusion) keep a
+  reset parser version, and so do files whose decoder state index redaction
+  drops. Every discovery pass still rereads them, as every full pass did
+  before.
+
+No App changes.

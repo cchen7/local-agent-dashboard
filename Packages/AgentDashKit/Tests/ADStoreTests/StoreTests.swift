@@ -260,6 +260,41 @@ func idempotentWrites() throws {
     }
 }
 
+@Test("ADP-3: re-registering an unchanged file writes nothing, and a role change still applies")
+func unchangedFileRegistrationDoesNotWrite() throws {
+    try withStore { store, _ in
+        let session = try seed(store)
+        var file = SourceFile(sourceID: session.sourceID, relativePath: "synthetic.jsonl", role: .session)
+        let fileID = try store.upsertFile(file, checkpoint: nil)
+        func changes() -> Int { store.databasePool.writeWithoutTransaction { $0.totalChangesCount } }
+        let before = changes()
+        #expect(try store.upsertFile(file, checkpoint: nil) == fileID)
+        #expect(changes() == before)
+        file.role = .subagent
+        #expect(try store.upsertFile(file, checkpoint: nil) == fileID)
+        #expect(changes() > before)
+        let role = try store.databasePool.read {
+            try String.fetchOne($0, sql: "SELECT role FROM source_files WHERE id=?", arguments: [fileID])
+        }
+        #expect(role == "subagent")
+    }
+}
+
+@Test("FR-SRC-2: a discovery pass rereads files an older parser or a failed import left behind")
+func staleSourceFilesNeedAnotherPass() throws {
+    try withStore { store, _ in
+        let session = try seed(store)
+        for (path, version) in [("current.jsonl", 3), ("older.jsonl", 2), ("failed.jsonl", 3)] {
+            try store.upsertFile(.init(sourceID: session.sourceID, relativePath: path, role: .session, parserVersion: version),
+                                 checkpoint: nil)
+        }
+        try store.recordSourceFileImportFailure(.init(sourceID: session.sourceID, relativePath: "failed.jsonl",
+                                                      role: .session, parserVersion: 3))
+        #expect(Set(try store.staleSourceFilePaths(sourceID: session.sourceID, parserVersion: 3)) ==
+            ["older.jsonl", "failed.jsonl"])
+    }
+}
+
 @Test("M0: a bad batch rolls back events and FTS together")
 func atomicBatch() throws {
     try withStore { store, _ in

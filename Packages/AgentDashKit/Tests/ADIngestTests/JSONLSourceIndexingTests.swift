@@ -97,6 +97,16 @@ func copilotWorkspaceRenameWithoutEventReplay() async throws {
     #expect(restored.first?.title == "Changed 'native' title" && restored.first?.titleSource == .agent)
     #expect(try store.events(in: key) == events)
     #expect(try Data(contentsOf: streamFile) == payload)
+
+    // A rename that shares a request with a path discovery never returns still applies.
+    try Data("name: Batched title\n".utf8).write(to: sidecar, options: .atomic)
+    try Data("{}\n".utf8).write(to: root.appendingPathComponent("notes.jsonl"))
+    var title = try await sessions().first?.title
+    while title != "Batched title" {
+        _ = try await watchCompletedScan(updates.stream) { _ in true }
+        title = try await sessions().first?.title
+    }
+    #expect(try store.events(in: key) == events)
     worker.cancel()
     do { try await worker.value } catch is CancellationError {}
 }
@@ -145,9 +155,11 @@ func selectedSourceIndexesAndWatchesUntilCancelled() async throws {
 
     let newLine = #"{"type":"user","uuid":"synthetic-new-file","message":{"content":"Discovered synthetic file"}}"#
     let secondFile = project.appendingPathComponent(second + ".jsonl")
-    try Data((newLine + "\n").utf8).write(to: secondFile)
-    let discovered = try await watchCompletedScan(updates.stream) { $0.totalFiles == 2 }
-    #expect(discovered.failedFiles == 0)
+    let newBytes = Data((newLine + "\n").utf8)
+    try newBytes.write(to: secondFile)
+    // Discovery authorizes the new file; the unchanged known file is not re-imported.
+    let discovered = try await watchCompletedScan(updates.stream) { $0.bytesRead == Int64(newBytes.count) }
+    #expect(discovered.totalFiles == 1 && discovered.failedFiles == 0)
     #expect(try store.events(in: .init(agent: .claudeCode, nativeID: second)).count == 1)
 
     worker.cancel()
@@ -372,6 +384,170 @@ func indexingRootCannotBeSwitchedToAReplacement() throws {
     #expect(throws: SourceFileReader.Failure.rootChanged) {
         try SourceFileReader(root: root, relativePath: "records.jsonl", expectedRoot: expected)
     }
+}
+
+@Test("FR-SRC-2: a hint for an unknown path re-runs discovery without re-importing known files",
+      .timeLimit(.minutes(1)))
+func unknownHintRediscoversWithoutReimportingKnownFiles() async throws {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("source-hint-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let root = temp.appendingPathComponent("source")
+    let project = root.appendingPathComponent("projects/demo")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let key = SessionKey(agent: .claudeCode, nativeID: "00000000-0000-0000-0000-000000000055")
+    let file = project.appendingPathComponent(key.nativeID + ".jsonl")
+    let line = #"{"type":"user","uuid":"hint-start","message":{"content":"Known synthetic entry"}}"#
+    try Data((line + "\n").utf8).write(to: file)
+    let store = try AgentStore(databaseURL: temp.appendingPathComponent("index.sqlite"))
+    var entry = Source(agent: .claudeCode, label: "Synthetic", rootURL: root)
+    entry.id = try store.upsertSource(entry)
+    let source = entry
+    let updates = AsyncStream<SourceIndexUpdate>.makeStream(bufferingPolicy: .bufferingNewest(12))
+    let worker = Task {
+        defer { updates.continuation.finish() }
+        try await JSONLSourceIndexing.run(source: source, authorizedRoot: root, adapter: ClaudeCodeAdapter(), store: store) {
+            updates.continuation.yield($0)
+        }
+    }
+    defer { worker.cancel() }
+    _ = try await watchCompletedScan(updates.stream) { $0.checkedFiles == 1 && $0.bytesRead > 0 }
+    #expect(try store.events(in: key).count == 1)
+
+    // Discovery never returns a root-level notes file, so the hint authorizes nothing.
+    try Data("{}\n".utf8).write(to: root.appendingPathComponent("notes.jsonl"))
+    let hinted = try await watchCompletedScan(updates.stream) { $0.totalFiles == 0 }
+    #expect(hinted.bytesRead == 0 && hinted.failedFiles == 0)
+    #expect(try store.events(in: key).count == 1)
+
+    let append = #"{"type":"assistant","uuid":"hint-append","message":{"content":[{"type":"text","text":"Appended synthetic entry"}]}}"#
+    let delta = Data((append + "\n").utf8)
+    try appendData(delta, to: file)
+    let changed = try await watchCompletedScan(updates.stream) { $0.bytesRead == Int64(delta.count) }
+    #expect(changed.totalFiles == 1 && changed.failedFiles == 0)
+    #expect(try store.events(in: key).count == 2)
+    worker.cancel()
+    do { try await worker.value } catch is CancellationError {}
+}
+
+@Test("FR-SRC-2: a known file that changes in the same request as an unknown path is still read",
+      .timeLimit(.minutes(1)))
+func unknownHintBatchStillReadsChangedKnownFile() async throws {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("source-hint-batch-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let root = temp.appendingPathComponent("source")
+    let project = root.appendingPathComponent("projects/demo")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let key = SessionKey(agent: .claudeCode, nativeID: "00000000-0000-0000-0000-000000000059")
+    let file = project.appendingPathComponent(key.nativeID + ".jsonl")
+    let line = #"{"type":"user","uuid":"batch-start","message":{"content":"Known synthetic entry"}}"#
+    try Data((line + "\n").utf8).write(to: file)
+    let store = try AgentStore(databaseURL: temp.appendingPathComponent("index.sqlite"))
+    var entry = Source(agent: .claudeCode, label: "Synthetic", rootURL: root)
+    entry.id = try store.upsertSource(entry)
+    let source = entry
+    let updates = AsyncStream<SourceIndexUpdate>.makeStream(bufferingPolicy: .bufferingNewest(12))
+    let worker = Task {
+        defer { updates.continuation.finish() }
+        try await JSONLSourceIndexing.run(source: source, authorizedRoot: root, adapter: ClaudeCodeAdapter(), store: store) {
+            updates.continuation.yield($0)
+        }
+    }
+    defer { worker.cancel() }
+    _ = try await watchCompletedScan(updates.stream) { $0.checkedFiles == 1 && $0.bytesRead > 0 }
+
+    // Back-to-back changes share one request, as when Codex appends to a transcript
+    // and to its history.jsonl, a path discovery never returns.
+    let append = #"{"type":"assistant","uuid":"batch-append","message":{"content":[{"type":"text","text":"Appended synthetic entry"}]}}"#
+    let delta = Data((append + "\n").utf8)
+    try appendData(delta, to: file)
+    try Data("{}\n".utf8).write(to: root.appendingPathComponent("notes.jsonl"))
+    let changed = try await watchCompletedScan(updates.stream) { $0.bytesRead == Int64(delta.count) }
+    #expect(changed.totalFiles == 1 && changed.failedFiles == 0)
+    #expect(try store.events(in: key).count == 2)
+    worker.cancel()
+    do { try await worker.value } catch is CancellationError {}
+}
+
+@Test("FR-SRC-2: a discovery pass still rereads a known file whose progress was reset",
+      .timeLimit(.minutes(1)))
+func unknownHintRereadsResetKnownFile() async throws {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("source-hint-reset-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let root = temp.appendingPathComponent("source")
+    let project = root.appendingPathComponent("projects/demo")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let key = SessionKey(agent: .claudeCode, nativeID: "00000000-0000-0000-0000-000000000058")
+    let bytes = Data((#"{"type":"user","uuid":"reset-start","message":{"content":"Reset synthetic entry"}}"# + "\n").utf8)
+    try bytes.write(to: project.appendingPathComponent(key.nativeID + ".jsonl"))
+    let store = try AgentStore(databaseURL: temp.appendingPathComponent("index.sqlite"))
+    var entry = Source(agent: .claudeCode, label: "Synthetic", rootURL: root)
+    entry.id = try store.upsertSource(entry)
+    let source = entry
+    let updates = AsyncStream<SourceIndexUpdate>.makeStream(bufferingPolicy: .bufferingNewest(12))
+    let worker = Task {
+        defer { updates.continuation.finish() }
+        try await JSONLSourceIndexing.run(source: source, authorizedRoot: root, adapter: ClaudeCodeAdapter(), store: store) {
+            updates.continuation.yield($0)
+        }
+    }
+    defer { worker.cancel() }
+    _ = try await watchCompletedScan(updates.stream) { $0.checkedFiles == 1 && $0.bytesRead > 0 }
+
+    // Enabling thinking resets Claude progress; the next discovery pass must reread it.
+    #expect(try store.setIndexThinkingBlocksEnabled(true))
+    try Data("{}\n".utf8).write(to: root.appendingPathComponent("notes.jsonl"))
+    let reread = try await watchCompletedScan(updates.stream) { $0.bytesRead == Int64(bytes.count) }
+    #expect(reread.totalFiles == 1 && reread.failedFiles == 0)
+    #expect(try store.events(in: key).count == 1)
+    worker.cancel()
+    do { try await worker.value } catch is CancellationError {}
+}
+
+@Test("FR-STO-1: a deletion batched with an unknown path still archives the missing transcript",
+      .timeLimit(.minutes(1)))
+func unknownHintBatchStillArchivesDeletedTranscript() async throws {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("source-hint-archive-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let root = temp.appendingPathComponent("source")
+    let project = root.appendingPathComponent("projects/demo")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let kept = SessionKey(agent: .claudeCode, nativeID: "00000000-0000-0000-0000-000000000056")
+    let removed = SessionKey(agent: .claudeCode, nativeID: "00000000-0000-0000-0000-000000000057")
+    for key in [kept, removed] {
+        let line = #"{"type":"user","uuid":"synthetic-\#(key.nativeID)","message":{"content":"Synthetic archive entry"}}"#
+        try Data((line + "\n").utf8).write(to: project.appendingPathComponent(key.nativeID + ".jsonl"))
+    }
+    let store = try AgentStore(databaseURL: temp.appendingPathComponent("index.sqlite"))
+    var entry = Source(agent: .claudeCode, label: "Synthetic", rootURL: root)
+    let sourceID = try store.upsertSource(entry)
+    entry.id = sourceID
+    let source = entry
+    let updates = AsyncStream<SourceIndexUpdate>.makeStream(bufferingPolicy: .bufferingNewest(12))
+    let worker = Task {
+        defer { updates.continuation.finish() }
+        try await JSONLSourceIndexing.run(source: source, authorizedRoot: root, adapter: ClaudeCodeAdapter(), store: store) {
+            updates.continuation.yield($0)
+        }
+    }
+    defer { worker.cancel() }
+    _ = try await watchCompletedScan(updates.stream) { $0.checkedFiles == 2 && $0.bytesRead > 0 }
+    func fileID(_ key: SessionKey) throws -> Int64 {
+        try #require(try store.sourceArchiveCandidate(sourceID: sourceID,
+                                                      relativePath: "projects/demo/\(key.nativeID).jsonl")).id
+    }
+    let keptID = try fileID(kept)
+    let removedID = try fileID(removed)
+
+    // Back-to-back changes share one coalesced request.
+    try FileManager.default.removeItem(at: project.appendingPathComponent(removed.nativeID + ".jsonl"))
+    try Data("{}\n".utf8).write(to: root.appendingPathComponent("notes.jsonl"))
+    _ = try await watchCompletedScan(updates.stream) { _ in
+        (try? store.checkpoint(for: removedID)?.sourceFileWasMissing) == true
+    }
+    #expect(try store.checkpoint(for: keptID)?.sourceFileWasMissing == false)
+    #expect(try store.events(in: removed).count == 1)
+    worker.cancel()
+    do { try await worker.value } catch is CancellationError {}
 }
 
 private func watchCompletedScan(_ stream: AsyncStream<SourceIndexUpdate>,

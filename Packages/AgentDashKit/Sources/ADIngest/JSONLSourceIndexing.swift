@@ -179,9 +179,22 @@ public enum JSONLSourceIndexing {
             let request = pending.withLock { $0.take() }
             guard !request.isEmpty else { continue }
             try checkRoot()
-            if request.rescan || request.files.contains(where: { known[$0] == nil }) {
+            if request.rescan {
                 known = try discover()
                 onUpdate(.watching(try scan(Array(known.values), fullDiscovery: true, replay: request.replay)))
+            } else if request.files.contains(where: { known[$0] == nil }) {
+                // Discovery, not the notification, authorizes a new file. Unlike a
+                // rescan, skip known files that are already up to date: import new
+                // and hinted files plus those a reset, an older parser or a failed
+                // import left behind, and still archive missing transcripts.
+                let previous = known
+                known = try discover()
+                let stale = try store.staleSourceFilePaths(sourceID: sourceID, parserVersion: A.parserVersion)
+                    .map(FSEventsWatcher.FileID.init(relativePath:))
+                let targets = Set(known.keys.filter { previous[$0] == nil })
+                    .union(request.files).union(request.workspaceFiles).union(stale)
+                    .compactMap { known[$0] }
+                onUpdate(.watching(try scan(targets, fullDiscovery: true)))
             } else {
                 // A notification alone never authorizes a new file.
                 let relevant = request.files.union(request.workspaceFiles.filter { known[$0] != nil })
