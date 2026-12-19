@@ -48,7 +48,7 @@ struct SessionActionFooter: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 8)
-        .task(id: session) {
+        .task(id: session.exact) {
             do {
                 for try await value in store.indexedSessionActionUpdates(session) {
                     availability = value

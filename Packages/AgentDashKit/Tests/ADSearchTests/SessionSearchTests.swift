@@ -202,6 +202,73 @@ func masksCompleteSearchCandidate() throws {
     #expect(try fixture.store.events(in: session.key).first?.text == body)
 }
 
+@Test("NFR-2: normalization twins both appear in the index and in search, and each hit resolves to its own session")
+func searchHitsPairWithTheirOwnSessionWhenIdsDifferOnlyByNormalization() async throws {
+    let fixture = try SearchFixture()
+    defer { fixture.remove() }
+    let composed = SessionKey(agent: .codex, nativeID: "history:/synthetic/caf\u{E9}")
+    let decomposed = SessionKey(agent: .codex, nativeID: "history:/synthetic/cafe\u{301}")
+    #expect(composed == decomposed)
+    func record(_ key: SessionKey, _ title: String, _ cwd: String) -> SessionRecord {
+        .init(key: key, sourceID: fixture.sourceID, environment: "Test", cwd: cwd, title: title, startedAt: fixture.scope.now - 200)
+    }
+    try fixture.store.write([
+        .session(record(composed, "Composed twin", "/synthetic/caf\u{E9}")),
+        .session(record(decomposed, "Decomposed twin", "/synthetic/cafe\u{301}")),
+        fixture.event(composed, "composed-hit", 1, "zebra alpha note"),
+        fixture.event(decomposed, "decomposed-hit", 1, "zebra beta note"),
+    ])
+
+    let results = try fixture.run("zebra")
+    #expect(results.sessionCount == 2 && results.hits.count == 2)
+    var updates = fixture.store.indexedSessionUpdates().makeAsyncIterator()
+    let sessions = try #require(try await updates.next())
+    #expect(sessions.count == 2)
+    let lookup = sessions.keyedByExactID()
+    #expect(lookup.count == 2)
+
+    func snippet(_ hit: SessionSearchHit) -> String { hit.snippet.map(\.text).joined() }
+    let composedHit = try #require(results.hits.first { $0.id.exact == composed.exact })
+    let decomposedHit = try #require(results.hits.first { $0.id.exact == decomposed.exact })
+    #expect(snippet(composedHit).contains("alpha") && snippet(decomposedHit).contains("beta"))
+    #expect(composedHit.firstMatchKey == "composed-hit" && decomposedHit.firstMatchKey == "decomposed-hit")
+    #expect(lookup[composedHit.id.exact]?.title == "Composed twin")
+    #expect(lookup[decomposedHit.id.exact]?.title == "Decomposed twin")
+    // The transcript behind the second hit is the second session's.
+    let page = try #require(try fixture.store.transcriptPage(in: decomposedHit.id, request: .around(decomposedHit.firstMatchKey)))
+    #expect(page.events.map(\.dedupeKey) == ["decomposed-hit"])
+}
+
+@Test("NFR-2: a result page whose normalization twins swap order compares as changed")
+func resultPageComparesNormalizationTwinsByBytes() throws {
+    let fixture = try SearchFixture()
+    defer { fixture.remove() }
+    let composed = SessionKey(agent: .codex, nativeID: "history:/synthetic/caf\u{E9}")
+    let decomposed = SessionKey(agent: .codex, nativeID: "history:/synthetic/cafe\u{301}")
+    func record(_ key: SessionKey, _ title: String, active: Int64) -> SessionRecord {
+        .init(key: key, sourceID: fixture.sourceID, environment: "Test", cwd: "/synthetic/work", title: title,
+              startedAt: fixture.scope.now - 200, lastEventAt: active)
+    }
+    // Identical content, and event keys that differ only by normalization too.
+    try fixture.store.write([
+        .session(record(composed, "Composed twin", active: fixture.scope.now - 20)),
+        .session(record(decomposed, "Decomposed twin", active: fixture.scope.now - 10)),
+        fixture.event(composed, "hit:caf\u{E9}", 1, "zebra same note", timestamp: fixture.scope.now - 20),
+        fixture.event(decomposed, "hit:cafe\u{301}", 1, "zebra same note", timestamp: fixture.scope.now - 10),
+    ])
+    let before = try fixture.run("zebra", order: .recent)
+    #expect(before.hits.count == 2)
+    try fixture.store.write([
+        .session(record(composed, "Composed twin", active: fixture.scope.now - 1)),
+        fixture.event(composed, "later", 2, "unrelated", timestamp: fixture.scope.now - 1),
+    ])
+    let after = try fixture.run("zebra", order: .recent)
+    #expect(after.hits.count == 2)
+    #expect(before.hits.map(\.id.exact) == after.hits.reversed().map(\.id.exact))
+    #expect(before != after)
+    #expect(before == before)
+}
+
 @Test("NFR-4: search and safe snippets on one million synthetic index entries",
       .enabled(if: ProcessInfo.processInfo.environment["AGENTDASH_SEARCH_BENCHMARK"] == "1"),
       .timeLimit(.minutes(3)))

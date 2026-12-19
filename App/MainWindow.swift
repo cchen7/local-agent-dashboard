@@ -80,7 +80,7 @@ struct MainWindow: View {
                             SessionTranscript(session: session, store: store, search: search,
                                               hostHome: model.projectPathHome, contextWindowRules: model.contextWindowRules,
                                               displayCurrency: model.pricing.currency)
-                                .id(TranscriptSelection(session: session.id, query: search?.query,
+                                .id(TranscriptSelection(session: session.id.exact, query: search?.query,
                                                          privacyRevision: model.privacyRevision))
                                 #if AGENTDASH_SYNTHETIC_ONLY
                                 .environment(\.syntheticLongTranscriptSelection, {
@@ -258,7 +258,7 @@ struct MainWindow: View {
     }
 
     private func searchResults(_ results: SessionSearchResults, pending: Bool) -> some View {
-        let sessions = Dictionary(uniqueKeysWithValues: model.sessions.map { ($0.id, $0) })
+        let sessions = model.sessionsByID
         let currency = model.pricing.currency  // Resolved once, not per row.
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
@@ -292,11 +292,11 @@ struct MainWindow: View {
                 }
                 .padding(.horizontal, 12).padding(.bottom, 8)
             }
-            List(selection: $model.selectedSessionID) {
-                rows(results.hits.filter { sessions[$0.id] != nil }) { hit, name in
-                    if let session = sessions[hit.id] {
+            List(selection: selectedSessionRow) {
+                rows(results.hits.filter { sessions[$0.id.exact] != nil }) { hit, name in
+                    if let session = sessions[hit.id.exact] {
                         SessionListCell(session: session, snippet: hit.snippet, projectName: name,
-                                        currency: currency).tag(hit.id)
+                                        currency: currency).tag(hit.id.exact)
                             #if AGENTDASH_SYNTHETIC_ONLY
                             .background {
                                 if SyntheticNativeSearch.measuring, !pending, hit.id == results.hits.first?.id,
@@ -322,6 +322,12 @@ struct MainWindow: View {
         .accessibilityIdentifier(pending ? "sessions.searchPending" : "sessions.searchResults")
     }
 
+    /// Selects rows by id bytes, so sessions whose ids differ only by Unicode
+    /// normalization select separately. The model keeps the clicked row's own key.
+    private var selectedSessionRow: Binding<ExactSessionKey?> {
+        Binding(get: { model.selectedSessionID?.exact }, set: { model.selectedSessionID = $0?.key })
+    }
+
     @ViewBuilder private var sessionList: some View {
         if model.sessionIndexFailed {
             EmptyPanel(title: "Could not read the session list", symbol: "exclamationmark.triangle",
@@ -338,7 +344,7 @@ struct MainWindow: View {
                 .accessibilityIdentifier("empty.sessionFilter")
         } else {
             let currency = model.pricing.currency  // Resolved once, not per row.
-            List(selection: $model.selectedSessionID) {
+            List(selection: selectedSessionRow) {
                 rows(model.visibleSessions) { session, name in
                     SessionListCell(session: session, projectName: name, currency: currency)
                         #if AGENTDASH_SYNTHETIC_ONLY
@@ -353,7 +359,7 @@ struct MainWindow: View {
                             }
                         }
                         #endif
-                        .tag(session.id)
+                        .tag(session.id.exact)
                 }
             }
             // A newly indexed row can enter an already visible List before the
@@ -366,11 +372,11 @@ struct MainWindow: View {
     @ViewBuilder private func rows<Item: Identifiable, Row: View>(_ items: [Item], @ViewBuilder row: @escaping (Item, String?) -> Row)
     -> some View where Item.ID == SessionKey {
         if model.groupSessionsByProject, groupingFor == groupingInput, let sessionGrouping {
-            let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            let byID = items.keyedByExactID()
             ForEach(sessionGrouping.sections(for: items.map(\.id))) { section in
                 Section {
-                    ForEach(section.sessions, id: \.self) { id in
-                        if let item = byID[id] { row(item, section.group.name) }
+                    ForEach(section.sessions, id: \.exact) { id in
+                        if let item = byID[id.exact] { row(item, section.group.name) }
                     }
                 } header: {
                     HStack(spacing: 6) {
@@ -387,7 +393,7 @@ struct MainWindow: View {
                 }
             }
         } else {
-            ForEach(items) { item in row(item, nil) }
+            ForEach(items, id: \.id.exact) { item in row(item, nil) }
         }
     }
 
@@ -787,7 +793,7 @@ private struct LibraryInput: Equatable {
 }
 
 private struct TranscriptSelection: Hashable {
-    let session: SessionKey
+    let session: ExactSessionKey
     let query: String?
     let privacyRevision: UInt64
 }

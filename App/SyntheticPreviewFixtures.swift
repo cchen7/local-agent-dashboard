@@ -106,6 +106,28 @@ extension DashboardModel {
         let primary = SessionKey(agent: .codex, nativeID: "preview-import")
         let other = SessionKey(agent: .codex, nativeID: "preview-docs")
         let realNow = Int64(Date().timeIntervalSince1970 * 1000)
+        if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_NORMALIZATION_TWINS"] == "1" {
+            // Two sessions whose ids differ only by Unicode normalization (NFC and NFD of "é"), as
+            // Claude prompt-history ids can when the recorded project path is spelled both ways.
+            let composed = SessionKey(agent: .codex, nativeID: "history:/synthetic/caf\u{E9}")
+            let decomposed = SessionKey(agent: .codex, nativeID: "history:/synthetic/cafe\u{301}")
+            let ordinary = SessionKey(agent: .codex, nativeID: "twins-ordinary")
+            try store.write([
+                .session(.init(key: composed, sourceID: sourceID, environment: "Synthetic", cwd: "/synthetic/twin-a",
+                               title: "Composed twin", startedAt: realNow - 9_000, lastEventAt: realNow - 3_000)),
+                .session(.init(key: decomposed, sourceID: sourceID, environment: "Synthetic", cwd: "/synthetic/twin-b",
+                               title: "Decomposed twin", startedAt: realNow - 9_000, lastEventAt: realNow - 2_000)),
+                .session(.init(key: ordinary, sourceID: sourceID, environment: "Synthetic", cwd: "/synthetic/twin-c",
+                               title: "Ordinary twin neighbor", startedAt: realNow - 9_000, lastEventAt: realNow - 1_000)),
+                .event(.init(session: composed, sequence: 0, timestamp: realNow - 3_000, kind: .user,
+                             text: "Composed twin prompt", dedupeKey: "preview:twins:composed")),
+                .event(.init(session: decomposed, sequence: 0, timestamp: realNow - 2_000, kind: .user,
+                             text: "Decomposed twin prompt", dedupeKey: "preview:twins:decomposed")),
+                .event(.init(session: ordinary, sequence: 0, timestamp: realNow - 1_000, kind: .user,
+                             text: "Ordinary neighbor prompt", dedupeKey: "preview:twins:ordinary")),
+            ])
+            return
+        }
         if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_DETAIL_FACTS"] == "1" {
             try store.write([
                 .session(.init(key: primary, sourceID: sourceID, environment: "Synthetic",

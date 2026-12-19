@@ -46,6 +46,51 @@ func sessionGroupingPreservesScopedOrderAndUngroupedHistory() async throws {
     #expect(grouping.sections(for: []).isEmpty)
 }
 
+@Test("NFR-2: sessions whose ids differ only by normalization keep their own project and order",
+      .timeLimit(.minutes(1)))
+func sessionGroupingKeepsNormalizationTwinsApart() async throws {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("session-twins-\(UUID())")
+    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let store = try AgentStore(databaseURL: temp.appendingPathComponent("index.sqlite"))
+    let local = try store.upsertSource(.init(agent: .claudeCode, label: "Host",
+                                             rootURL: URL(fileURLWithPath: "/synthetic/.claude")))
+    // Prompt-history ids carry the recorded project path unchanged.
+    let composed = SessionKey(agent: .claudeCode, nativeID: "history:/synthetic/caf\u{E9}")
+    let decomposed = SessionKey(agent: .claudeCode, nativeID: "history:/synthetic/cafe\u{301}")
+    let plain = SessionKey(agent: .claudeCode, nativeID: "no-project")
+    try store.write([
+        .session(.init(key: composed, sourceID: local, environment: "Local", cwd: "/synthetic/caf\u{E9}",
+                       title: "Composed twin", lastEventAt: 20)),
+        .session(.init(key: decomposed, sourceID: local, environment: "Local", cwd: "/synthetic/cafe\u{301}",
+                       title: "Decomposed twin", lastEventAt: 10)),
+        .session(.init(key: plain, sourceID: local, environment: "Local", title: "No project", lastEventAt: 5)),
+    ])
+    #expect(composed == decomposed)
+
+    var catalog = store.indexedProjectUpdates(hostHome: "/synthetic").makeAsyncIterator()
+    let projects = try #require(try await catalog.next())
+    try #require(projects.count == 2)
+    func project(of key: SessionKey) -> IndexedProject? {
+        projects.first { $0.sessions.contains { $0.id.exact == key.exact } }
+    }
+    let composedProject = try #require(project(of: composed))
+    let decomposedProject = try #require(project(of: decomposed))
+    try #require(composedProject.id != decomposedProject.id)
+
+    let grouping = SessionProjectGrouping(projects: projects)
+    for ordered in [[composed, decomposed, plain], [decomposed, composed, plain]] {
+        let sections = grouping.sections(for: ordered)
+        #expect(sections.count == 3)
+        #expect(sections.map { $0.sessions.map(\.exact) } == ordered.map { [$0.exact] })
+        let expected = ordered.map { key -> SessionProjectGrouping.Group.ID in
+            if key.exact == plain.exact { return .ungrouped }
+            return .project(key.exact == composed.exact ? composedProject.id : decomposedProject.id)
+        }
+        #expect(sections.map(\.id) == expected)
+    }
+}
+
 private extension Array {
     var only: Element? { count == 1 ? first : nil }
 }

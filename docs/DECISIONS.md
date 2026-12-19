@@ -2156,3 +2156,99 @@ busy and the lines are short, so these numbers are indicative and not
 comparable with NFR-3. The NFR-3 benchmark (`firstIndexFromSyntheticCorpus`)
 was not run: `Tools/synthgen` cannot read the App's source registry from the
 developer shell.
+
+## DEV-168 — Render sessions and transcripts without repeating work (NFR-2, NFR-9)
+
+The 0.2.0 review found work that SwiftUI bodies repeated on every render:
+
+- **Transcript text.** Each transcript row masked its text, split code
+  blocks and parsed Markdown in its body. Bodies run again when the window
+  gains or loses focus, when settings change and on live updates. Parsing
+  alone takes about 2 ms for 4 KB and 12 ms for 40 KB of Markdown on the
+  development Mac. Rows now take their rendering from an in-memory cache keyed
+  by the exact text and the two masking settings. It holds up to 1,024 texts
+  or 8 MB of source text, and macOS can evict it under memory pressure. A
+  revealed original is parsed on demand and never cached. Neither is a tool
+  input or output read on request from its source file or the output archive:
+  those views drop such bodies when they close (DEV-071). Every change that
+  resets the session list, including display masking, index redaction and
+  thinking settings, also empties the cache.
+- **Session lookups.** The search results built a dictionary of every
+  session on each render, and the selected session was found by scanning the
+  visible list. The model now builds both lookups once per list update.
+- **Highlighted match.** Each transcript row looked up the highlighted
+  match's row by scanning the page's tool results. The lookup now runs once
+  per render.
+
+Fixing the lookups also removed a crash. `SessionKey` compares native ids as
+Swift strings, which treat canonically equivalent spellings (NFC and NFD) as
+one key, while the index keeps both as separate sessions. Claude
+prompt-history sessions are keyed by the recorded project path, unchanged.
+With both spellings in the list, `Dictionary(uniqueKeysWithValues:)` in the
+search results and in the project-grouped list trapped.
+
+Keeping the first session in those dictionaries only traded the crash for
+wrong rows: the second session's search hit showed the first session's title,
+a grouped list showed the first session twice, and selecting the second could
+open the first, because SwiftUI row and view identity used the same key (the
+detail view and its tasks were not restarted). The review of this change
+asked for byte-wise identity, so the lookups, grouping and selection tell the
+two sessions apart:
+
+- **`ExactSessionKey` (ADCore).** A small wrapper that compares the agent and
+  the UTF-8 bytes of the native id, following the byte comparisons used
+  elsewhere in the package. `key.exact` wraps a key, and
+  `keyedByExactID()` indexes `Identifiable` items by it. Byte-identical
+  duplicates, which the index cannot hold, keep the first item rather than
+  trapping.
+- **`SessionKey` is unchanged.** Island matching and every other subsystem
+  still compare it as Swift strings. Only the paths below use the exact
+  identity. The wrapped key keeps its original bytes, so a selection set from
+  the second session's row still finds the second session.
+- **Where it applies.** The model's session and visible-session lookups, the
+  selected session and its search hit, the search result pairing, project
+  membership in `SessionProjectGrouping`, the grouped and ungrouped rows, the
+  list's row tags and selection, the detail view's identity and its
+  per-session tasks, and the sessions list on the Projects page.
+- **Change notification.** The `@Observable` macro's setter notifies SwiftUI
+  only when the new value differs from the old one under `==`. With a stored
+  `SessionKey?`, selecting the second twin right after the first stored the
+  second's bytes but notified nothing, so the detail kept showing the first
+  session until something else redrew the window (the first fix missed this;
+  the independent re-review reproduced it). The model now stores the selection
+  as an `ExactSessionKey?` and `selectedSessionID` is a computed property over
+  it with the same type, so the notification compares bytes. The same applies
+  to `SessionSearchHit`: its `==`, which `SessionSearchResults` and the
+  search state use to decide whether a page changed, compares the id by
+  bytes. The model's other stored properties that hold session keys are the
+  session lists of `SessionListItem`, which is not `Equatable`, so every
+  assignment notifies. The Island's controller and monitor keep `SessionKey`
+  comparison on purpose and were not changed.
+- **Tests.** The package tests cover the identity, the lookup, the grouping,
+  the search pairing and the page comparison with synthetic twins. Two
+  `SmokeTests` use a SyntheticQA-only fixture
+  (`AGENTDASH_SYNTHETIC_NORMALIZATION_TWINS`, "Composed twin" and "Decomposed
+  twin" with ids that differ only by normalization, plus an ordinary session):
+  each twin opens its own title and transcript when reached from an ordinary
+  row, and when switching directly from one twin to the other. Without the
+  stored exact selection, the direct switch fails and the other passes.
+- **Not covered.** Island and the synthetic benchmark fixtures keep
+  `SessionKey` equality. The grouped list with twins, the Projects page list
+  and keyboard navigation between the twin rows have no UI test.
+
+Deferred from the same review:
+
+- **Usage chart hover.** Moving across buckets recomputes every series,
+  because the hover rule is a chart mark. Avoiding that means restructuring
+  the chart and comparing it visually.
+- **Projects on the Usage tab.** Selecting a project restarts the one
+  observation that reads the project list, its totals and the chart. Splitting
+  it changes how totals and the chart are matched to the selection.
+- **Clock locale.** With a 12- or 24-hour preference, every formatted time
+  builds a locale. Few are on screen at once.
+- **Cost labels.** The five cost labels (sessions, projects, menu bar, usage
+  and Island) already share `formattedMicroUSD`. They differ in layout and
+  wording, so merging them would change visible text. They also differ in
+  when they show "Unpriced"; that is a product decision, not a refactor.
+- **Main window body.** Splitting the single body into narrower views is a
+  larger refactor.
