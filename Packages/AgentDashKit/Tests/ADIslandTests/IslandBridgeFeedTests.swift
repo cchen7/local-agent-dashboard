@@ -4,6 +4,7 @@ import ADIsland
 import ADStore
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 private struct Fixture {
@@ -49,8 +50,8 @@ private actor Reports {
     func fail(_ error: any Error) { self.error = String(describing:error) }
     func stop() { stopped = true }
 }
-private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
-    let end = ContinuousClock.now.advanced(by:.seconds(3))
+private func eventually(within limit: Duration = .seconds(3), _ predicate: @Sendable () async -> Bool) async -> Bool {
+    let end = ContinuousClock.now.advanced(by:limit)
     while ContinuousClock.now < end {
         if await predicate() { return true }
         try? await Task.sleep(for:.milliseconds(15))
@@ -98,6 +99,222 @@ private func eventually(_ predicate: @Sendable () async -> Bool) async -> Bool {
     try FileManager.default.createSymbolicLink(at:f.root,withDestinationURL:moved)
     #expect(throws:(any Error).self) { try IslandSpool(selectedDirectory:f.root,hostHome:f.home) }
     #expect(throws:BridgeFailure.changed) { try IslandSpool(selectedDirectory:moved,hostHome:f.home) }
+}
+
+/// The feed's reads of a selected lane's request folder, seen through its probe.
+private final class PermissionReads: Sendable {
+    private let reads = Mutex<[(kind: IslandBridgeFeed.PermissionRead, requests: [UUID])]>([])
+    private let request = Mutex<UUID?>(nil)
+    func count(_ kind: IslandBridgeFeed.PermissionRead) -> Int { reads.withLock { $0.filter { $0.kind == kind }.count } }
+    func last(_ kind: IslandBridgeFeed.PermissionRead) -> [UUID]? { reads.withLock { $0.last { $0.kind == kind }?.requests } }
+    var published: UUID? { request.withLock { $0 } }
+    /// Records a read and returns how many reads of its kind there have been.
+    func record(_ kind: IslandBridgeFeed.PermissionRead, _ requests: [BridgePermissionRequest]) -> Int {
+        reads.withLock { $0.append((kind,requests.map(\.id))); return $0.filter { $0.kind == kind }.count }
+    }
+    func publish(_ id: UUID?) { request.withLock { $0 = id } }
+}
+
+private func runPermissionFeed(_ f: Fixture, reports: Reports,
+                               probe: @escaping @Sendable (IslandBridgeFeed.PermissionRead, [BridgePermissionRequest]) -> Void
+                                   = { _,_ in }) throws -> Task<Void, Never> {
+    for name in ["requests","responses"] {
+        try FileManager.default.createDirectory(at:f.root.appendingPathComponent(name),withIntermediateDirectories:false,
+                                                attributes:[.posixPermissions:0o700])
+    }
+    let spool = try IslandSpool(selectedDirectory:f.root,hostHome:f.home)
+    let intents = AsyncStream<IslandPermissionQualification.Intent>.makeStream()
+    return Task {
+        do {
+            try await IslandBridgeFeed.$permissionReadProbe.withValue(probe) {
+                try await IslandBridgeFeed.runPermissionQualification(spool,intents:intents.stream,completed:{ _,_ in }) {
+                    await reports.record($0)
+                }
+            }
+        } catch { await reports.fail(error) }
+        await reports.stop()
+    }
+}
+
+@Test("NFR-I1, NFR-7: permission requests appear, leave and expire without polling the request folder",
+      .timeLimit(.minutes(1)))
+func permissionFeedFollowsRequestFolderAndDeadlines() async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let reports = Reports()
+    let feed = try runPermissionFeed(f,reports:reports)
+    defer { feed.cancel() }
+    try #require(await eventually { await reports.latest != nil })
+    let box = try IslandPermissionMailbox(directory:f.root)
+    @Sendable func approvals() async -> [UUID]? { await reports.latest?.qualificationApprovals.map(\.id) }
+
+    // This review window lasts about 30 s, so only the folder change can clear it.
+    let removed = try #require(try box.open(sessionID:"example",islandSeconds:60,hookSeconds:35))
+    try #require(await eventually { await approvals() == [removed.request.id] })
+    try box.discard(removed)
+    try #require(await eventually { await approvals() == [] })
+
+    // A short hook wait leaves about two seconds; its expiry changes no file.
+    let expiring = try #require(try box.open(sessionID:"example",islandSeconds:60,hookSeconds:7))
+    try #require(await eventually { await approvals() == [expiring.request.id] })
+    try #require(await eventually { await approvals() == [] })
+    #expect(Date() >= expiring.request.expires)
+}
+
+@Test("NFR-7: a selected permission lane reads its request folder once, then only when the folder changes",
+      .timeLimit(.minutes(1)))
+func permissionFeedDoesNotReadAnIdleRequestFolder() async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let reports = Reports(), reads = PermissionReads()
+    let feed = try runPermissionFeed(f,reports:reports) { _ = reads.record($0,$1) }
+    defer { feed.cancel() }
+    try #require(await eventually { await reports.latest != nil && reads.count(.watch) > 0 })
+    // Reports read the folder too. Past the first two-second pulse, an idle
+    // lane is read by neither; the 40 ms poll this replaced read it 25 times a second.
+    try await Task.sleep(for:.milliseconds(300))
+    let reported = reads.count(.report)
+    try await Task.sleep(for:.seconds(2.5))
+    #expect(reads.count(.watch) == 1)
+    #expect(reads.count(.report) == reported)
+
+    let box = try IslandPermissionMailbox(directory:f.root)
+    @Sendable func approvals() async -> [UUID]? { await reports.latest?.qualificationApprovals.map(\.id) }
+    let pending = try #require(try box.open(sessionID:"example",islandSeconds:60,hookSeconds:35))
+    try #require(await eventually { await approvals() == [pending.request.id] })
+    try box.discard(pending)
+    try #require(await eventually { await approvals() == [] })
+    try await Task.sleep(for:.milliseconds(300))
+    let watched = reads.count(.watch), settled = reads.count(.report)
+    #expect(watched > 1)
+    try await Task.sleep(for:.seconds(1))
+    #expect(reads.count(.watch) == watched)
+    #expect(reads.count(.report) == settled)
+}
+
+@Test("NFR-I1: the feed watches its request folder before its first read, so a request published right after it is read",
+      .timeLimit(.minutes(1)))
+func permissionFeedWatchesItsRequestFolderBeforeTheFirstRead() async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let reports = Reports(), reads = PermissionReads()
+    let feed = try runPermissionFeed(f,reports:reports) { kind, requests in
+        guard reads.record(kind,requests) == 1, kind == .watch,
+              let box = try? IslandPermissionMailbox(directory:f.root) else { return }
+        reads.publish(try? box.open(sessionID:"example",islandSeconds:60,hookSeconds:35)?.request.id)
+    }
+    defer { feed.cancel() }
+    try #require(await eventually { reads.published != nil })
+    let published = try #require(reads.published)
+    // The first read listed nothing, so no deadline follows it, and a report's
+    // own read is not a watch read. Only the folder watch can cause this read.
+    #expect(await eventually { reads.last(.watch) == [published] })
+}
+
+/// Runs the feed on `lane` over a synthetic spool, and returns it with the
+/// mailbox that publishes the lane's requests.
+private func runLaneFeed(_ f: Fixture, lane: BridgePermissionLane, reports: Reports) async throws
+    -> (feed: Task<Void, Never>, box: IslandPermissionMailbox) {
+    let feed: Task<Void, Never>
+    switch lane {
+    case .codexShell:
+        let spool = try IslandSpool(selectedDirectory:f.root,hostHome:f.home)
+        let intents = AsyncStream<IslandPermissionQualification.Intent>.makeStream()
+        feed = Task {
+            do {
+                try await IslandBridgeFeed.runCodexShell(spool,intents:intents.stream,completed:{ _,_ in }) { await reports.record($0) }
+            } catch { await reports.fail(error) }
+            await reports.stop()
+        }
+    default: feed = try runPermissionFeed(f,reports:reports)
+    }
+    guard await eventually({ await reports.latest != nil }) else { feed.cancel(); throw BridgeFailure.io }
+    return (feed,try IslandPermissionMailbox(directory:f.root,lane:lane))
+}
+
+private func openRequest(_ box: IslandPermissionMailbox, lane: BridgePermissionLane, now: Date = .now) throws -> BridgePermissionRequest {
+    let pending: IslandPermissionMailbox.Pending?
+    if lane == .codexShell {
+        let owner = try #require(try box.currentRespondOwner())
+        let process = try #require(BridgeProcessIdentity.running(getpid()))
+        pending = try box.open(sessionID:"example",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,
+                               expectedOwner:owner,sourceProcess:process,now:now)
+    } else {
+        pending = try box.open(sessionID:"example",islandSeconds:60,hookSeconds:35,now:now)
+    }
+    return try #require(pending).request
+}
+
+@Test("NFR-I1, NFR-7: a request that is still valid reappears after a lifecycle refresh met a stale heartbeat",
+      .timeLimit(.minutes(1)), arguments: [BridgePermissionLane.codexShell, .fixture])
+func permissionFeedRestoresARequestAfterTheHeartbeatGap(_ lane: BridgePermissionLane) async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let reports = Reports()
+    let (feed,box) = try await runLaneFeed(f,lane:lane,reports:reports)
+    defer { feed.cancel() }
+    let request = try openRequest(box,lane:lane)
+    @Sendable func visible() async -> Bool {
+        await reports.latest?.qualificationApprovals.contains(where:{ $0.id == request.id }) == true
+    }
+    try #require(await eventually { await visible() })
+    try await Task.sleep(for:.milliseconds(120))
+
+    // A lifecycle refresh reports the request folder on its own. With a stale
+    // heartbeat nothing is listed, though no request file changed. A reader pulse
+    // between aging the heartbeat and the refresh would keep it listed: age it again.
+    let heartbeat = f.root.appendingPathComponent("heartbeat")
+    @Sendable func heartbeatAge() -> TimeInterval {
+        let modified = (try? FileManager.default.attributesOfItem(atPath:heartbeat.path)[.modificationDate]) as? Date
+        return modified.map { Date().timeIntervalSince($0) } ?? .infinity
+    }
+    var hidden = false
+    for _ in 0..<4 where !hidden {
+        try FileManager.default.setAttributes([.modificationDate:Date().addingTimeInterval(-10)],ofItemAtPath:heartbeat.path)
+        try f.record("SessionStart",at:.now)
+        hidden = await eventually(within:.seconds(1)) { await !visible() }
+    }
+    try #require(hidden)
+
+    // The reader pulses again. No request file changes; the feed has to look again,
+    // which it does within about half a second while the heartbeat is stale.
+    try #require(await eventually { heartbeatAge() < 3 })
+    #expect(request.expires > Date())
+    #expect(await eventually(within:.seconds(2)) { await visible() },
+            "The request was still valid and its reader live again, but did not reappear")
+}
+
+@Test("NFR-I1: a request whose start is a moment away appears at its start, with no file change to prompt it",
+      .timeLimit(.minutes(1)), arguments: [BridgePermissionLane.codexShell, .fixture])
+func permissionFeedListsARequestAtItsStart(_ lane: BridgePermissionLane) async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let reports = Reports()
+    let (feed,box) = try await runLaneFeed(f,lane:lane,reports:reports)
+    defer { feed.cancel() }
+    let request = try openRequest(box,lane:lane,now:.now.addingTimeInterval(1))
+    @Sendable func visible() async -> Bool {
+        await reports.latest?.qualificationApprovals.contains(where:{ $0.id == request.id }) == true
+    }
+    // The file is complete, but the request is not current yet.
+    try await Task.sleep(for:.milliseconds(300))
+    #expect(await !visible())
+    #expect(await eventually { await visible() }, "The request did not appear when it started")
+    #expect(Date() >= request.issued)
+}
+
+@Test("NFR-I1: replacing a permission lane's request folder ends the feed with changed, so the App sees the error",
+      .timeLimit(.minutes(1)), arguments: [BridgePermissionLane.codexShell, .fixture])
+func permissionFeedEndsWithChangedWhenItsRequestFolderIsReplaced(_ lane: BridgePermissionLane) async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let reports = Reports()
+    let (feed,_) = try await runLaneFeed(f,lane:lane,reports:reports)
+    defer { feed.cancel() }
+    // Give the folder watch time to register before the folder is replaced.
+    try await Task.sleep(for:.milliseconds(200))
+    #expect(await !reports.stopped)
+
+    let name = lane == .codexShell ? "codex-notices" : "requests"
+    try FileManager.default.moveItem(at:f.root.appendingPathComponent(name),to:f.home.appendingPathComponent("moved-" + name))
+    try FileManager.default.createDirectory(at:f.root.appendingPathComponent(name),withIntermediateDirectories:false,
+                                            attributes:[.posixPermissions:0o700])
+    try #require(await eventually { await reports.stopped }, "The feed kept running on a replaced request folder")
+    #expect(await reports.error == String(describing:BridgeFailure.changed))
 }
 
 @Test("ISL-52: the projected iTerm2 GUID belongs only to its recorded start")

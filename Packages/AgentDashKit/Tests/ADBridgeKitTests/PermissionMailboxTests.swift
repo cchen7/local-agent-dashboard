@@ -81,6 +81,73 @@ func permissionMailboxBindsLivenessAndDeadline() throws {
     #expect(try f.responseDir().read(request2.id.uuidString + ".json") != nil)
 }
 
+@Test("NFR-7: the request folder signals a publication and the inventory names the next deadline",
+      .timeLimit(.minutes(1)))
+func permissionMailboxSignalsChangesAndNextDeadline() async throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquirePermissionReader()
+    var changes = try reader.permissionChanges().makeAsyncIterator()
+    #expect(await changes.next() != nil)  // Yields once the folder is watched.
+    #expect(try reader.permissionInventory() == .init(requests:[],recheck:nil))
+
+    let pending = try #require(try f.box.open(sessionID:"fixture",islandSeconds:30,hookSeconds:35))
+    #expect(await changes.next() != nil)
+    let listed = try reader.permissionInventory()
+    let request = try #require(listed.requests.first)
+    #expect(listed.requests.count == 1 && request.id == pending.request.id)
+    #expect(IslandPermissionMailbox.nextBoundary(of:[request],after:request.issued.addingTimeInterval(-1)) == request.issued)
+    #expect(IslandPermissionMailbox.nextBoundary(of:[request],after:request.expires) == nil)
+
+    // A listed request also leaves when the heartbeat turns stale, which changes
+    // no request file, so look again at whichever comes first. Liveness counts
+    // the heartbeat's whole seconds; an empty list needs no look at it.
+    let heartbeat = f.root.appendingPathComponent("heartbeat").path
+    func beat(_ date: Date) throws { try FileManager.default.setAttributes([.modificationDate:date],ofItemAtPath:heartbeat) }
+    try beat(request.expires.addingTimeInterval(-2))
+    #expect(try reader.permissionInventory(now:request.expires.addingTimeInterval(-1)) == .init(requests:[request],recheck:request.expires))
+    #expect(try reader.permissionInventory(now:request.expires) == .init(requests:[],recheck:nil))
+    let pulse = Date(timeIntervalSince1970:request.issued.timeIntervalSince1970.rounded(.down))
+    try beat(pulse)
+    #expect(try reader.permissionInventory(now:pulse.addingTimeInterval(1)) == .init(requests:[request],recheck:pulse.addingTimeInterval(5)))
+
+    // A stale heartbeat changes no request file; the inventory asks to look again soon.
+    try beat(Date().addingTimeInterval(-10))
+    let stale = try reader.permissionInventory()
+    #expect(stale.requests.isEmpty && (stale.recheck ?? .distantFuture) <= Date().addingTimeInterval(1))
+    try reader.pulse()
+    #expect(try reader.permissionInventory().requests.map(\.id) == [request.id])
+
+    // Replacing the folder ends the signals, so the feed ends with `changed`.
+    try FileManager.default.moveItem(at:f.root.appendingPathComponent("requests"),
+                                     to:f.home.appendingPathComponent("replaced-requests"))
+    while await changes.next() != nil {}
+}
+
+@Test("NFR-7: the Codex notice slot signals a notice, which stays listed until its expiry and no later",
+      .timeLimit(.minutes(1)))
+func codexNoticeSlotSignalsAndNamesItsExpiry() async throws {
+    let f = try PermissionFixture(); defer { f.cleanup() }
+    let reader = try f.readerSpool.acquireCodexShellReader()
+    let codex = try IslandPermissionMailbox(directory:f.root,lane:.codexShell)
+    let owner = try #require(try codex.currentRespondOwner())
+    let process = try #require(BridgeProcessIdentity.running(getpid()))
+    var changes = try reader.permissionChanges().makeAsyncIterator()
+    #expect(await changes.next() != nil)
+    #expect(try reader.permissionInventory() == .init(requests:[],recheck:nil))
+
+    let pending = try #require(try codex.open(sessionID:"fixture",islandSeconds:6,hookSeconds:11,kind:.codexShellNotice,
+                                            expectedOwner:owner,sourceProcess:process))
+    #expect(await changes.next() != nil)
+    let notice = try #require(try reader.permissionInventory().requests.first)
+    #expect(notice.id == pending.request.id)
+
+    // The notice expires within six seconds without changing a file.
+    let heartbeat = f.root.appendingPathComponent("heartbeat").path
+    try FileManager.default.setAttributes([.modificationDate:notice.expires.addingTimeInterval(-2)],ofItemAtPath:heartbeat)
+    #expect(try reader.permissionInventory(now:notice.expires.addingTimeInterval(-1)) == .init(requests:[notice],recheck:notice.expires))
+    #expect(try reader.permissionInventory(now:notice.expires) == .init(requests:[],recheck:nil))
+}
+
 @Test("BR-3: malformed or permissive responses release without consuming them", arguments: [true,false])
 func permissionMailboxRejectsImproperResponse(_ restrictive: Bool) throws {
     let f = try PermissionFixture(); defer { f.cleanup() }

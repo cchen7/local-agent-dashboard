@@ -2252,3 +2252,82 @@ Deferred from the same review:
   when they show "Unpriced"; that is a product decision, not a refactor.
 - **Main window body.** Splitting the single body into narrower views is a
   larger refactor.
+
+## DEV-169 — Read permission requests on change, not every 40 ms (NFR-7, NFR-I1)
+
+While a permission lane was selected (Respond, the Codex shell reminder or
+the developer fixture), the Island feed read the lane's request folder every
+40 ms: a lease and heartbeat check, a listing of up to 129 names, and a read
+and decode of every request. The 0.2.0 review found this idle work, which
+NFR-7 rules out.
+
+The feed now reads the folder only:
+
+- **When its entries change.** A dispatch source watches the lane's request
+  folder, as `IslandSpool.changes()` already watches the event folders.
+  Requests are published by renaming a complete temporary file and removed by
+  unlinking, so a listed name always has complete content.
+- **When the list can change without a file changing.** That is the earliest
+  start or expiry among the lane's requests, and while a request is listed,
+  the moment the reader's heartbeat would turn stale
+  (`IslandPermissionMailbox.inventory`). A stale heartbeat drops every listed
+  request. A Respond or fixture hook then removes its request, which the watch
+  sees, but a Codex notice stays in its slot, so it could otherwise stay on
+  screen for the rest of its six seconds. The heartbeat is rewritten every two
+  seconds, so this adds a read about every four seconds while a request is on
+  screen, and none while the list is empty.
+- **Half a second later while the reader's heartbeat is stale**, for example
+  just after the Mac wakes. The reader rewrites its heartbeat every two
+  seconds, which changes no request file.
+
+If the request folder itself is replaced, the feed ends with `changed`, as it
+did when a read failed. The App handles any feed error the same way
+(`App/IslandIntegration.swift`): it turns Respond and the Codex shell
+reminder off, ends the permission review and shows the Island as unavailable.
+It does not restart the feed from that error path. The feed starts again only
+after a user action (a toggle, a folder choice, disconnect, reveal) or a change
+of host or activation.
+
+One owner reads the folder. The lifecycle reports used to list the request
+folder on their own, so a report and the folder watch could disagree. While
+the reader's heartbeat was stale, a report published an empty list, but the
+watch still held the list it had read and had no recheck armed for the moment
+the heartbeat would come back. If the heartbeat recovered before the watch's
+next deadline, the watch read the list it already held, saw no change and
+refreshed nothing, so a request that was still valid stayed hidden until it
+expired. The re-review of `2b5d936` reproduced this with a Codex notice: still
+hidden 3 s after recovery, about 1 s before its expiry. Now the watch and the
+reports read through one object (`PermissionWatch` in `IslandBridgeFeed`). It
+keeps the last list read by either and the next recheck, and each read
+replaces both. Whichever path reads last, the recheck follows that read, so
+while the heartbeat is stale it is half a second away. The watch also
+refreshes when its read differs from the last read by either path. A report
+still lists nothing while the heartbeat is stale, so nothing is shown that the
+hook could not answer, and no request is answered, approved or hidden any
+differently. The feed tests cover the case for a Codex notice and a fixture
+request, and a request whose start is a moment away appearing at its start
+without any file change. That second test fails if the per-file check in
+`inventory` uses `isCurrent(at:)` instead of `valid`, which would drop such a
+request with no recheck at its start.
+
+The folder is watched before the feed first reads it: the dispatch source
+registers when `resume()` returns, and the first read waits for the stream's
+first value, which comes after that. On the development Mac, a file created
+right after `resume()` was always signalled (1,000 runs) and one created
+before it never was (200 runs). `IslandBridgeFeed.permissionReadProbe`, a
+task-local value only tests set, sees the reads of the folder that the watch
+and the reports make; answering a request also reads it, after a person's
+choice. The feed tests use it to check that an idle lane is read by neither,
+across the reader's two-second pulse, and that a request published right after
+the watch's first read causes another watch read. Reports can't show that,
+because each report lists the requests itself.
+
+On the development Mac, a published request reached the feed's report in a
+median 6.6 ms (p95 9.4 ms, 20 runs) instead of 46 ms, and a removed request
+cleared in 2.8 ms instead of 41 ms. NFR-I1 allows 300 ms.
+
+The deadline sleeps on the monotonic clock for the wall-clock interval, like
+the existing event-expiry timer. If the wall clock jumps, an expired request
+can stay on screen longer, but the hook's own monotonic deadline still removes
+its file, which refreshes the list, and an answer is checked against the
+expiry before it is written.

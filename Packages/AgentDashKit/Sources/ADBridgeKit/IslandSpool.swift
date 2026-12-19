@@ -71,6 +71,13 @@ public struct IslandSpool: Sendable {
         package func pendingPermissions() throws -> [BridgePermissionRequest] {
             try permissionMailbox().list(owner:owner,lease:lease)
         }
+        package func permissionInventory(now: Date = .now) throws -> IslandPermissionMailbox.Inventory {
+            try permissionMailbox().inventory(owner:owner,lease:lease,now:now)
+        }
+        /// Changes to this lane's request folder; see `IslandPermissionMailbox.changes()`.
+        package func permissionChanges() throws -> AsyncStream<Void> {
+            try permissionMailbox().changes()
+        }
         package func answerPermission(_ request: BridgePermissionRequest, decision: BridgePermissionDecision) throws {
             try permissionMailbox().answer(request,decision:decision,owner:owner,lease:lease)
         }
