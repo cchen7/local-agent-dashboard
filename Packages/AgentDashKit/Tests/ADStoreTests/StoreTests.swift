@@ -260,6 +260,41 @@ func idempotentWrites() throws {
     }
 }
 
+@Test("ADP-3: re-registering an unchanged file writes nothing, and a role change still applies")
+func unchangedFileRegistrationDoesNotWrite() throws {
+    try withStore { store, _ in
+        let session = try seed(store)
+        var file = SourceFile(sourceID: session.sourceID, relativePath: "synthetic.jsonl", role: .session)
+        let fileID = try store.upsertFile(file, checkpoint: nil)
+        func changes() -> Int { store.databasePool.writeWithoutTransaction { $0.totalChangesCount } }
+        let before = changes()
+        #expect(try store.upsertFile(file, checkpoint: nil) == fileID)
+        #expect(changes() == before)
+        file.role = .subagent
+        #expect(try store.upsertFile(file, checkpoint: nil) == fileID)
+        #expect(changes() > before)
+        let role = try store.databasePool.read {
+            try String.fetchOne($0, sql: "SELECT role FROM source_files WHERE id=?", arguments: [fileID])
+        }
+        #expect(role == "subagent")
+    }
+}
+
+@Test("FR-SRC-2: a discovery pass rereads files an older parser or a failed import left behind")
+func staleSourceFilesNeedAnotherPass() throws {
+    try withStore { store, _ in
+        let session = try seed(store)
+        for (path, version) in [("current.jsonl", 3), ("older.jsonl", 2), ("failed.jsonl", 3)] {
+            try store.upsertFile(.init(sourceID: session.sourceID, relativePath: path, role: .session, parserVersion: version),
+                                 checkpoint: nil)
+        }
+        try store.recordSourceFileImportFailure(.init(sourceID: session.sourceID, relativePath: "failed.jsonl",
+                                                      role: .session, parserVersion: 3))
+        #expect(Set(try store.staleSourceFilePaths(sourceID: session.sourceID, parserVersion: 3)) ==
+            ["older.jsonl", "failed.jsonl"])
+    }
+}
+
 @Test("M0: a bad batch rolls back events and FTS together")
 func atomicBatch() throws {
     try withStore { store, _ in
@@ -276,6 +311,121 @@ func atomicBatch() throws {
         try store.databasePool.read { db throws -> Void in
             #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM events_fts WHERE events_fts MATCH 'rollbackneedle'") == 0)
         }
+    }
+}
+
+@Test("ADP-3: a batch folds a session's runs and stores the same rows as saving each record in order")
+func sessionRunsFoldWithoutChangingRows() throws {
+    try withStore { store, directory in
+        let sequential = try AgentStore(databaseURL: directory.appendingPathComponent("sequential.sqlite"))
+        func prepare(_ target: AgentStore) throws -> (source: Int64, copilot: Int64, file: Int64) {
+            let source = try target.upsertSource(Source(agent: .claudeCode, label: "Synthetic",
+                                                        rootURL: URL(fileURLWithPath: "/synthetic/claude")))
+            let copilot = try target.upsertSource(Source(agent: .copilot, label: "Synthetic",
+                                                         rootURL: URL(fileURLWithPath: "/synthetic/copilot")))
+            let file = try target.upsertFile(.init(sourceID: source, relativePath: "projects/p/main.jsonl", role: .session),
+                                             checkpoint: nil)
+            return (source, copilot, file)
+        }
+        let ids = try prepare(store)
+        #expect(try prepare(sequential) == ids)
+        let main = SessionKey(agent: .claudeCode, nativeID: "synthetic-main")
+        let owner = SessionKey(agent: .claudeCode, nativeID: "synthetic-owner")
+        let child = SessionKey(agent: .claudeCode, nativeID: "synthetic-child")
+        let sibling = SessionKey(agent: .claudeCode, nativeID: "synthetic-sibling")
+        let copilotChild = SessionKey(agent: .copilot, nativeID: "synthetic-copilot-child")
+        let copilotParent = SessionKey(agent: .copilot, nativeID: "synthetic-copilot-parent")
+        // Swift compares these spellings as one string; SQLite stores them as two rows.
+        let composed = SessionKey(agent: .claudeCode, nativeID: "synthetic-\u{E9}")
+        let decomposed = SessionKey(agent: .claudeCode, nativeID: "synthetic-e\u{301}")
+        let nested = SessionKey(agent: .claudeCode, nativeID: "synthetic-nested")
+        let late = SessionKey(agent: .claudeCode, nativeID: "synthetic-late")
+        let lateParent = SessionKey(agent: .claudeCode, nativeID: "synthetic-late-parent")
+        func session(_ key: SessionKey, file: Int64? = ids.file, environment: String = "Test",
+                     _ change: (inout SessionRecord) -> Void = { _ in }) -> NormalizedRecord {
+            var value = SessionRecord(key: key, sourceID: key.agent == .copilot ? ids.copilot : ids.source,
+                                      fileID: file, environment: environment)
+            change(&value)
+            return .session(value)
+        }
+        func event(_ key: SessionKey, _ sequence: Int64) -> NormalizedRecord {
+            .event(.init(session: key, sequence: sequence, timestamp: 100 + sequence, kind: .user,
+                         text: "synthetic \(sequence)", dedupeKey: "synthetic:\(key.nativeID):\(sequence)"))
+        }
+        let records: [NormalizedRecord] = [
+            session(child, file: nil) { $0.parentNativeID = main.nativeID; $0.startedAt = 50 },
+            session(main) { $0.cwd = "/a"; $0.startedAt = 100; $0.lastEventAt = 100; $0.gitBranch = "main"; $0.contextWindow = 7 },
+            event(main, 0),
+            session(main) {
+                $0.startedAt = 90; $0.lastEventAt = 150; $0.model = "m1"; $0.status = .running
+                $0.contextWindow = 1000; $0.contextUsed = 500; $0.contextModel = "m1"
+            },
+            session(owner, file: nil) { $0.referenceOnly = true; $0.startedAt = 10 },
+            event(owner, 1),
+            session(owner, file: nil) { $0.referenceOnly = true; $0.startedAt = 5; $0.cwd = "/x" },
+            session(main) { $0.cwd = "/b"; $0.lastEventAt = 140; $0.contextWindow = 999; $0.cliVersion = "2" },
+            session(main, environment: "Other") { $0.lastEventAt = 160 },
+            session(main) { $0.cwd = "/c"; $0.title = "Synthetic" },
+            event(main, 2),
+            // A resolved parent link is never replaced, so naming another parent starts a new run.
+            session(sibling, file: nil) { $0.parentNativeID = main.nativeID },
+            session(sibling, file: nil) { $0.parentNativeID = owner.nativeID },
+            // Saving a Copilot parent does not resolve its waiting child; the child's next record does.
+            session(copilotChild, file: nil) { $0.parentNativeID = copilotParent.nativeID },
+            session(copilotParent, file: nil),
+            session(copilotChild, file: nil) { $0.parentNativeID = copilotParent.nativeID },
+            // Byte-different ids are different rows and different parents.
+            session(composed, file: nil) { $0.startedAt = 20 },
+            event(composed, 3),
+            session(decomposed, file: nil) { $0.startedAt = 30 },
+            event(decomposed, 4),
+            session(nested, file: nil) { $0.parentNativeID = composed.nativeID },
+            session(nested, file: nil) { $0.parentNativeID = decomposed.nativeID },
+            // A record that names no parent leaves a waiting link for the parent's own save to resolve.
+            session(late, file: nil),
+            session(lateParent, file: nil),
+            session(late, file: nil) { $0.parentNativeID = "synthetic-absent" },
+        ]
+        let folded = AgentStore.coalescingSessionRuns(records)
+        #expect(folded.count { if case .session = $0 { true } else { false } } == 17)
+        #expect(folded.filter { if case .session = $0 { false } else { true } } ==
+            records.filter { if case .session = $0 { false } else { true } })
+
+        let checkpoint = Checkpoint(inode: 7, size: 1, offset: 1, parserVersion: 1, sequence: 0,
+                                    previousTimestamp: nil, device: 3)
+        let waiting = session(late, file: nil) { $0.parentNativeID = lateParent.nativeID }
+        try store.write([waiting], fileID: ids.file, checkpoint: checkpoint)
+        try sequential.write([waiting], fileID: ids.file, checkpoint: checkpoint)
+        try store.write(records, fileID: ids.file, checkpoint: checkpoint)
+        for record in records { try sequential.write([record], fileID: ids.file, checkpoint: checkpoint) }
+        // Compare text as stored bytes; Swift's string equality would match the two spellings.
+        func exact(_ value: DatabaseValue) -> DatabaseValue {
+            guard case .string(let text) = value.storage else { return value }
+            return Data(text.utf8).databaseValue
+        }
+        func rows(_ target: AgentStore) throws -> [[String: DatabaseValue]] {
+            try target.databasePool.read { db in
+                try Row.fetchAll(db, sql: """
+                    SELECT s.*, p.native_id AS parent_native FROM sessions s
+                    LEFT JOIN sessions p ON p.id=s.parent_session_id ORDER BY s.agent,s.native_id
+                    """).map { row in
+                    Dictionary(uniqueKeysWithValues: row.columnNames.filter { $0 != "id" && $0 != "parent_session_id" }
+                        .map { ($0, exact(row[$0])) })
+                }
+            }
+        }
+        let batched = try rows(store)
+        let reference = try rows(sequential)
+        #expect(batched.count == 11)
+        #expect(batched == reference)
+        func parent(of key: SessionKey) -> DatabaseValue? {
+            batched.first { $0["native_id"] == exact(key.nativeID.databaseValue) }?["parent_native"]
+        }
+        #expect(parent(of: child) == exact(main.nativeID.databaseValue))
+        #expect(parent(of: sibling) == exact(main.nativeID.databaseValue))
+        #expect(parent(of: copilotChild) == exact(copilotParent.nativeID.databaseValue))
+        #expect(parent(of: nested) == exact(composed.nativeID.databaseValue))
+        #expect(parent(of: late) == exact(lateParent.nativeID.databaseValue))
     }
 }
 

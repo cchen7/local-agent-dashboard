@@ -246,7 +246,7 @@ func nativeMenuBarThroughputMatchesThePanelAndExpires() async throws {
     try store.write([.session(.init(key: session, sourceID: source, environment: "Synthetic"))])
     var changes = store.menuBarThroughputChanges().makeAsyncIterator()
     _ = try await changes.next()
-    #expect(try await store.menuBarThroughput(now: now) == 0)
+    #expect(try await store.menuBarThroughputReading(now: now).tokens == 0)
     #expect(try await store.menuBarThroughputReading(now: now).nextChangeAt == nil)
     try store.write([
         .tokens(.init(session: session, timestamp: now - 60_001, counts: .init(output: 91), dedupeKey: "older")),
@@ -259,13 +259,13 @@ func nativeMenuBarThroughputMatchesThePanelAndExpires() async throws {
                       dedupeKey: "coarse")),
     ])
     _ = try await changes.next()
-    #expect(try await store.menuBarThroughput(now: now) == 17)
+    #expect(try await store.menuBarThroughputReading(now: now).tokens == 17)
     let panel = try store.menuUsage(now: now, timeZone: .gmt)
     #expect(panel.currentTokens == 17)
     #expect(panel.nextChangeAt == now + 1)
-    #expect(try await store.menuBarThroughput(now: now + 1) == 20)
+    #expect(try await store.menuBarThroughputReading(now: now + 1).tokens == 20)
     #expect(try await store.menuBarThroughputReading(now: now + 1).nextChangeAt == now + 60_000)
-    #expect(try await store.menuBarThroughput(now: now + 60_001) == 0)
+    #expect(try await store.menuBarThroughputReading(now: now + 60_001).tokens == 0)
     #expect(try await store.menuBarThroughputReading(now: now + 60_001).nextChangeAt == nil)
 }
 

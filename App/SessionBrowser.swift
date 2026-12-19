@@ -250,9 +250,11 @@ struct SessionTranscript: View {
                         if let inherited, search == nil {
                             InheritedTranscriptSection(child: session.id, summary: inherited, store: store)
                         }
+                        // The match does not depend on the row; resolve it once, not per row.
+                        let selectedKey = highlightedMatchKey
+                        let matchedRow = selectedKey.map(page.rowKey(forEvent:))
                         ForEach(page.events, id: \.dedupeKey) { event in
-                            let selectedKey = highlightedMatchKey
-                            let matched = selectedKey.map(page.rowKey(forEvent:)) == event.dedupeKey
+                            let matched = matchedRow == event.dedupeKey
                             TranscriptEventRow(event: event, result: page.toolResults[event.dedupeKey],
                                                matchKey: matched ? selectedKey : nil, store: store)
                                 .padding(matched ? 5 : 0)
@@ -300,9 +302,9 @@ struct SessionTranscript: View {
             SessionTitleEditor(session: session, store: store)
         }
         .task(id: running) { await observeActivity() }
-        .task(id: session.id) { await observeContext() }
-        .task(id: session.id) { await observeUsage() }
-        .task(id: session.id) { await observeInheritedTranscript() }
+        .task(id: session.id.exact) { await observeContext() }
+        .task(id: session.id.exact) { await observeUsage() }
+        .task(id: session.id.exact) { await observeInheritedTranscript() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session.transcript")
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -876,7 +878,7 @@ private struct ToolInputBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let text = original ?? TranscriptToolPreview.indexedText(event.text, masking: maskSecrets), !text.isEmpty {
-                ProtectedTranscriptText(raw: text, maskStructured: true)
+                ProtectedTranscriptText(raw: text, maskStructured: true, cacheable: original == nil)
             } else {
                 Text("No indexed input preview.").font(.caption).foregroundStyle(.secondary)
             }
@@ -958,7 +960,8 @@ private struct ToolResultOutput: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let text = original?.text ?? details?.archivedText ?? TranscriptToolPreview.indexedText(event.text, masking: maskSecrets) {
-                ProtectedTranscriptText(raw: text, maskStructured: true)
+                ProtectedTranscriptText(raw: text, maskStructured: true,
+                                        cacheable: original == nil && details?.archivedText == nil)
             } else {
                 Text("No indexed output preview.").font(.caption).foregroundStyle(.secondary)
             }
@@ -1027,24 +1030,28 @@ private struct ToolResultOutput: View {
 private struct ProtectedTranscriptText: View {
     let raw: String
     var maskStructured = false
+    /// Bodies read on request are dropped when their view closes (DEV-071), so never cache them.
+    var cacheable = true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.secretMaskingEnabled) private var maskSecrets
     @State private var revealedText: String?
 
     var body: some View {
-        let masked = maskSecrets ? (maskStructured ? IndexSecretMasker.text(raw) : SecretMasker.mask(raw)) : raw
+        let rendering = cacheable
+            ? TranscriptRenderCache.shared.rendering(raw, maskSecrets: maskSecrets, maskStructured: maskStructured)
+            : TranscriptRendering(raw: raw, maskSecrets: maskSecrets, maskStructured: maskStructured)
         let revealed = revealedText == raw
-        let displayed = revealed ? raw : masked
-        let sections = TranscriptFormatting.sections(displayed)
+        // The revealed original is parsed on demand and never cached.
+        let sections = revealed ? TranscriptRendering.sections(raw, maskRenderedText: false) : rendering.sections
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
-                if section.code {
-                    Text(verbatim: section.text).font(.body).monospaced()
+                if let inline = section.inline {
+                    Text(inline)
                 } else {
-                    Text(TranscriptFormatting.inline(section.text, maskRenderedText: maskSecrets && !revealed))
+                    Text(verbatim: section.text).font(.body).monospaced()
                 }
             }
-            if masked != raw {
+            if rendering.masksCredentials {
                 Button {
                     revealedText = revealed ? nil : raw
                 } label: {
@@ -1065,6 +1072,66 @@ private struct ProtectedTranscriptText: View {
             if !Task.isCancelled { revealedText = nil }
         }
     }
+}
+
+/// A transcript text split into code blocks and parsed inline Markdown.
+fileprivate struct TranscriptRendering {
+    struct Section {
+        let text: String
+        /// Parsed inline Markdown; nil for a code block.
+        let inline: AttributedString?
+    }
+
+    /// Sections as shown by default: masked when masking is on.
+    let sections: [Section]
+    /// Masking changed the text, so the row offers to reveal the original.
+    let masksCredentials: Bool
+
+    init(raw: String, maskSecrets: Bool, maskStructured: Bool) {
+        let masked = maskSecrets ? (maskStructured ? IndexSecretMasker.text(raw) : SecretMasker.mask(raw)) : raw
+        sections = Self.sections(masked, maskRenderedText: maskSecrets)
+        masksCredentials = masked != raw
+    }
+
+    static func sections(_ text: String, maskRenderedText: Bool) -> [Section] {
+        TranscriptFormatting.sections(text).map { section in
+            .init(text: section.text,
+                  inline: section.code ? nil : TranscriptFormatting.inline(section.text, maskRenderedText: maskRenderedText))
+        }
+    }
+}
+
+/// Masking, splitting and parsing a transcript text is the costly part of a
+/// row, and row bodies run again on focus changes, scrolling and live updates.
+/// Keep recent renderings in memory, keyed by the exact text and the masking
+/// settings. Revealed text and bodies read on request are never stored, and
+/// privacy changes clear it.
+@MainActor
+final class TranscriptRenderCache {
+    static let shared = TranscriptRenderCache()
+
+    private final class Entry {
+        let rendering: TranscriptRendering
+        init(_ rendering: TranscriptRendering) { self.rendering = rendering }
+    }
+
+    private let entries: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 1024
+        cache.totalCostLimit = 8 << 20  // Bytes of source text.
+        return cache
+    }()
+
+    fileprivate func rendering(_ raw: String, maskSecrets: Bool, maskStructured: Bool) -> TranscriptRendering {
+        // NSString compares code units, so texts that differ only in normalization stay apart.
+        let key = "\(maskSecrets ? 1 : 0)\(maskStructured ? 1 : 0)\(raw)" as NSString
+        if let entry = entries.object(forKey: key) { return entry.rendering }
+        let rendering = TranscriptRendering(raw: raw, maskSecrets: maskSecrets, maskStructured: maskStructured)
+        entries.setObject(Entry(rendering), forKey: key, cost: raw.utf8.count)
+        return rendering
+    }
+
+    func removeAll() { entries.removeAllObjects() }
 }
 
 private enum TranscriptFormatting {

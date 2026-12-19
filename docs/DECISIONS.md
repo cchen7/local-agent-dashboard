@@ -2021,3 +2021,471 @@ copy still names the helpers there, as before. After an install the command
 says to install again from the new location when the App moves.
 
 0.2.0 ships as build 6 with this fix. Build 5 was not published.
+
+## DEV-165 — Stop reading session columns that are never written (§6, §10.3, SEC-8) — approved by the product owner
+
+A 0.2.0 code review found reads of two `sessions` columns that no product
+code has ever written. On 2026-12-07 the product owner chose to remove only
+the dead code: the columns and tables stay, there is no migration, and §6
+marks them.
+
+- **`latest_summary` and `first_prompt`** came from the M0 schema. No product
+  code has ever written them; only tests set `latest_summary`. Overview read
+  `latest_summary` ahead of summary events, and secret redaction scrubbed both
+  columns. The Overview now takes the latest summary from the session's
+  summary events (§10.3), and redaction covers `title` and `user_title`.
+  Titles still read the first eligible prompt event (§10.1), so
+  `first_prompt` stays a `title_source` value only.
+- **`session_keywords` stays in use.** Only development builds made before
+  0.1.0 was merged wrote it; live topics removed that writer before the
+  merge, so no 0.1.0 or later build writes it. Overview still shows those
+  labels when literal search can retrieve the session, until its topics
+  refresh, and the topic refresh and clear paths still delete them. Indexes
+  those development builds created keep their chips, and no data is lost.
+
+An older build that opens an index from this build sees `NULL` in both
+columns, as it always did.
+
+The same review removed code that nothing used:
+
+- `IndexSecretMasker.approvalText` and `approvalArguments` repeated
+  `SecretMasker`. Island callers now use `SecretMasker` directly; masking is
+  unchanged.
+- `DashboardModel.usageStore` repeated `store`.
+- `UsageStore.menuBarThroughput(now:)` repeated
+  `menuBarThroughputReading(now:)`, which the menu bar uses.
+- `updateSourceBookmark` is now internal, used only by tests. The App renews
+  access through `renewSourceAccess`, which also checks the folder's identity.
+
+This entry and other open PRs from the same review each append a numbered
+entry here. If they merge in a different order, keep every entry and
+renumber.
+
+## DEV-166 — Skip up-to-date files when a hint names an unknown path (FR-SRC-2, FR-STO-1, ADP-3)
+
+While watching, a file hint for a path the index did not know made the
+indexer run discovery and then re-import every known file of the source.
+Codex appends each prompt to `history.jsonl` at the root of its folder, and
+discovery never returns that file, so every prompt reopened every Codex
+transcript: about 900 files on the development Mac. Each reopened file was
+also registered again with a no-op upsert. SQLite counts that as a change,
+so observers of `source_files` re-fetched once per file.
+
+The watcher now handles three cases:
+
+- **Rescan** (lost, coalesced or ambiguous events, more than 256 pending
+  hints, or a user rescan or replay): unchanged. Discovery, then a pass over
+  every known file.
+- **Hint for an unknown path:** discovery still runs, because only discovery
+  authorizes a file. The pass imports the files discovery newly returned, the
+  hinted files, and known files that a reset, an older parser or a failed
+  import left behind. It still archives indexed transcripts that discovery no
+  longer returns and that are confirmed missing, and still records the scan
+  time. Known files that are already up to date are skipped; the old pass
+  only reopened them and read nothing.
+- **Hint for a known path:** unchanged. Only the hinted files are read.
+
+`upsertFile` with no checkpoint now answers from a read when the row exists
+with the same role and the source is not removed. A new file, a role change,
+a removed source and any call with a checkpoint still take the write path.
+The `topics_file_role` trigger fires only on a real role change, so skipping
+the no-op update loses no topic job.
+
+The event writer shares one JSON encoder, one decoder and one sorted-keys
+encoder for tool actions instead of creating them for every record. The
+output is unchanged.
+
+Trade-offs:
+
+- A known file deleted after discovery but before the pass is archived by
+  its own deletion event rather than by this pass.
+- A hint for a path discovery never returns, such as Codex `history.jsonl`,
+  still runs discovery on every write: it lists directories but reopens no
+  up-to-date file. Settings shows "Finding session files…" and then the size
+  of that pass, which can be "Files checked: 0 of 0". Skipping that discovery
+  needs an adapter rule that rejects such paths up front; it is deferred, as
+  is narrowing directory events.
+- Files that stay withheld (an expired archive or a session exclusion) keep a
+  reset parser version, and so do files whose decoder state index redaction
+  drops. Every discovery pass still rereads them, as every full pass did
+  before.
+
+No App changes.
+
+## DEV-167 — Fold a session's per-line records into one upsert per batch (ADP-3, NFR-3)
+
+The Claude decoder emits a session record for almost every line. Each one ran
+the full sessions upsert and, for Claude and Codex, the parent-link update. A
+writer batch now folds each run of records for one session into the run's
+first slot before saving (`AgentStore.coalescingSessionRuns`). The stored rows
+do not change:
+
+- A record joins the latest run for its session only when the fields the
+  upsert replaces agree: source, file, environment and the reference-only
+  flag. It must also name the same parent, because a resolved parent link is
+  never replaced. For agents other than Claude and Codex, a record that names a
+  parent never folds: saving such a parent does not resolve a waiting child,
+  so the child's own later record has to stay in place.
+- Session ids, parents and environments are compared by their bytes, as
+  SQLite compares them. Swift's string equality treats canonically equivalent
+  spellings, such as NFC and NFD, as one string, so it would fold two rows
+  into one. Claude prompt-history ids contain the recorded project path
+  unchanged, so two spellings of one folder are two rows.
+- The merge mirrors the upsert. Later non-null values win; the earliest start
+  and the latest event are kept; an unknown status keeps the earlier one; the
+  context window, usage and model move only with a record that has usage; a
+  reference-only run keeps its first record.
+- Records saved between folded ones read only the row's id, file and archive
+  state, which the run's first record already settles, and its project, which
+  the upsert never writes. The triggers on sessions fire on insert and on
+  file, archive and project changes, which happen at the same point as before.
+  Exclusion and archive screening still see every record.
+
+A store test saves one batch folded and the same records one at a time, with
+a file and its identity, and compares every stored session column, byte for
+byte, and the resolved parent. It includes ids that differ only in Unicode
+normalization, and a session that names its parent in only some records.
+Nine deliberate faults in the fold each fail it.
+
+A temporary local harness (not committed) imported 100 synthetic Claude files
+of 2,000 short lines each (68 MB) with a release build and a full rescan.
+With and without the fold, the stored sessions, events and tokens were the
+same. In four interleaved pairs the import took a median 24.6 s with the fold
+and 28.0 s without it, and the fold was faster in every pair. The machine was
+busy and the lines are short, so these numbers are indicative and not
+comparable with NFR-3. The NFR-3 benchmark (`firstIndexFromSyntheticCorpus`)
+was not run: `Tools/synthgen` cannot read the App's source registry from the
+developer shell.
+
+## DEV-168 — Render sessions and transcripts without repeating work (NFR-2, NFR-9)
+
+The 0.2.0 review found work that SwiftUI bodies repeated on every render:
+
+- **Transcript text.** Each transcript row masked its text, split code
+  blocks and parsed Markdown in its body. Bodies run again when the window
+  gains or loses focus, when settings change and on live updates. Parsing
+  alone takes about 2 ms for 4 KB and 12 ms for 40 KB of Markdown on the
+  development Mac. Rows now take their rendering from an in-memory cache keyed
+  by the exact text and the two masking settings. It holds up to 1,024 texts
+  or 8 MB of source text, and macOS can evict it under memory pressure. A
+  revealed original is parsed on demand and never cached. Neither is a tool
+  input or output read on request from its source file or the output archive:
+  those views drop such bodies when they close (DEV-071). Every change that
+  resets the session list, including display masking, index redaction and
+  thinking settings, also empties the cache.
+- **Session lookups.** The search results built a dictionary of every
+  session on each render, and the selected session was found by scanning the
+  visible list. The model now builds both lookups once per list update.
+- **Highlighted match.** Each transcript row looked up the highlighted
+  match's row by scanning the page's tool results. The lookup now runs once
+  per render.
+
+Fixing the lookups also removed a crash. `SessionKey` compares native ids as
+Swift strings, which treat canonically equivalent spellings (NFC and NFD) as
+one key, while the index keeps both as separate sessions. Claude
+prompt-history sessions are keyed by the recorded project path, unchanged.
+With both spellings in the list, `Dictionary(uniqueKeysWithValues:)` in the
+search results and in the project-grouped list trapped.
+
+Keeping the first session in those dictionaries only traded the crash for
+wrong rows: the second session's search hit showed the first session's title,
+a grouped list showed the first session twice, and selecting the second could
+open the first, because SwiftUI row and view identity used the same key (the
+detail view and its tasks were not restarted). The review of this change
+asked for byte-wise identity, so the lookups, grouping and selection tell the
+two sessions apart:
+
+- **`ExactSessionKey` (ADCore).** A small wrapper that compares the agent and
+  the UTF-8 bytes of the native id, following the byte comparisons used
+  elsewhere in the package. `key.exact` wraps a key, and
+  `keyedByExactID()` indexes `Identifiable` items by it. Byte-identical
+  duplicates, which the index cannot hold, keep the first item rather than
+  trapping.
+- **`SessionKey` is unchanged.** Island matching and every other subsystem
+  still compare it as Swift strings. Only the paths below use the exact
+  identity. The wrapped key keeps its original bytes, so a selection set from
+  the second session's row still finds the second session.
+- **Where it applies.** The model's session and visible-session lookups, the
+  selected session and its search hit, the search result pairing, project
+  membership in `SessionProjectGrouping`, the grouped and ungrouped rows, the
+  list's row tags and selection, the detail view's identity and its
+  per-session tasks, and the sessions list on the Projects page.
+- **Change notification.** The `@Observable` macro's setter notifies SwiftUI
+  only when the new value differs from the old one under `==`. With a stored
+  `SessionKey?`, selecting the second twin right after the first stored the
+  second's bytes but notified nothing, so the detail kept showing the first
+  session until something else redrew the window (the first fix missed this;
+  the independent re-review reproduced it). The model now stores the selection
+  as an `ExactSessionKey?` and `selectedSessionID` is a computed property over
+  it with the same type, so the notification compares bytes. The same applies
+  to `SessionSearchHit`: its `==`, which `SessionSearchResults` and the
+  search state use to decide whether a page changed, compares the id by
+  bytes. The model's other stored properties that hold session keys are the
+  session lists of `SessionListItem`, which is not `Equatable`, so every
+  assignment notifies. The Island's controller and monitor keep `SessionKey`
+  comparison on purpose and were not changed.
+- **Tests.** The package tests cover the identity, the lookup, the grouping,
+  the search pairing and the page comparison with synthetic twins. Two
+  `SmokeTests` use a SyntheticQA-only fixture
+  (`AGENTDASH_SYNTHETIC_NORMALIZATION_TWINS`, "Composed twin" and "Decomposed
+  twin" with ids that differ only by normalization, plus an ordinary session):
+  each twin opens its own title and transcript when reached from an ordinary
+  row, and when switching directly from one twin to the other. Without the
+  stored exact selection, the direct switch fails and the other passes.
+- **Not covered.** Island and the synthetic benchmark fixtures keep
+  `SessionKey` equality. The grouped list with twins, the Projects page list
+  and keyboard navigation between the twin rows have no UI test.
+
+Deferred from the same review:
+
+- **Usage chart hover.** Moving across buckets recomputes every series,
+  because the hover rule is a chart mark. Avoiding that means restructuring
+  the chart and comparing it visually.
+- **Projects on the Usage tab.** Selecting a project restarts the one
+  observation that reads the project list, its totals and the chart. Splitting
+  it changes how totals and the chart are matched to the selection.
+- **Clock locale.** With a 12- or 24-hour preference, every formatted time
+  builds a locale. Few are on screen at once.
+- **Cost labels.** The five cost labels (sessions, projects, menu bar, usage
+  and Island) already share `formattedMicroUSD`. They differ in layout and
+  wording, so merging them would change visible text. They also differ in
+  when they show "Unpriced"; that is a product decision, not a refactor.
+- **Main window body.** Splitting the single body into narrower views is a
+  larger refactor.
+
+## DEV-169 — Read permission requests on change, not every 40 ms (NFR-7, NFR-I1)
+
+While a permission lane was selected (Respond, the Codex shell reminder or
+the developer fixture), the Island feed read the lane's request folder every
+40 ms: a lease and heartbeat check, a listing of up to 129 names, and a read
+and decode of every request. The 0.2.0 review found this idle work, which
+NFR-7 rules out.
+
+The feed now reads the folder only:
+
+- **When its entries change.** A dispatch source watches the lane's request
+  folder, as `IslandSpool.changes()` already watches the event folders.
+  Requests are published by renaming a complete temporary file and removed by
+  unlinking, so a listed name always has complete content.
+- **When the list can change without a file changing.** That is the earliest
+  start or expiry among the lane's requests, and while a request is listed,
+  the moment the reader's heartbeat would turn stale
+  (`IslandPermissionMailbox.inventory`). A stale heartbeat drops every listed
+  request. A Respond or fixture hook then removes its request, which the watch
+  sees, but a Codex notice stays in its slot, so it could otherwise stay on
+  screen for the rest of its six seconds. The heartbeat is rewritten every two
+  seconds, so this adds a read about every four seconds while a request is on
+  screen, and none while the list is empty.
+- **Half a second later while the reader's heartbeat is stale**, for example
+  just after the Mac wakes. The reader rewrites its heartbeat every two
+  seconds, which changes no request file.
+
+If the request folder itself is replaced, the feed ends with `changed`, as it
+did when a read failed. The App handles any feed error the same way
+(`App/IslandIntegration.swift`): it turns Respond and the Codex shell
+reminder off, ends the permission review and shows the Island as unavailable.
+It does not restart the feed from that error path. The feed starts again only
+after a user action (a toggle, a folder choice, disconnect, reveal) or a change
+of host or activation.
+
+One owner reads the folder. The lifecycle reports used to list the request
+folder on their own, so a report and the folder watch could disagree. While
+the reader's heartbeat was stale, a report published an empty list, but the
+watch still held the list it had read and had no recheck armed for the moment
+the heartbeat would come back. If the heartbeat recovered before the watch's
+next deadline, the watch read the list it already held, saw no change and
+refreshed nothing, so a request that was still valid stayed hidden until it
+expired. The re-review of `2b5d936` reproduced this with a Codex notice: still
+hidden 3 s after recovery, about 1 s before its expiry. Now the watch and the
+reports read through one object (`PermissionWatch` in `IslandBridgeFeed`). It
+keeps the last list read by either and the next recheck, and each read
+replaces both. Whichever path reads last, the recheck follows that read, so
+while the heartbeat is stale it is half a second away. The watch also
+refreshes when its read differs from the last read by either path. A report
+still lists nothing while the heartbeat is stale, so nothing is shown that the
+hook could not answer, and no request is answered, approved or hidden any
+differently. The feed tests cover the case for a Codex notice and a fixture
+request, and a request whose start is a moment away appearing at its start
+without any file change. That second test fails if the per-file check in
+`inventory` uses `isCurrent(at:)` instead of `valid`, which would drop such a
+request with no recheck at its start.
+
+The folder is watched before the feed first reads it: the dispatch source
+registers when `resume()` returns, and the first read waits for the stream's
+first value, which comes after that. On the development Mac, a file created
+right after `resume()` was always signalled (1,000 runs) and one created
+before it never was (200 runs). `IslandBridgeFeed.permissionReadProbe`, a
+task-local value only tests set, sees the reads of the folder that the watch
+and the reports make; answering a request also reads it, after a person's
+choice. The feed tests use it to check that an idle lane is read by neither,
+across the reader's two-second pulse, and that a request published right after
+the watch's first read causes another watch read. Reports can't show that,
+because each report lists the requests itself.
+
+On the development Mac, a published request reached the feed's report in a
+median 6.6 ms (p95 9.4 ms, 20 runs) instead of 46 ms, and a removed request
+cleared in 2.8 ms instead of 41 ms. NFR-I1 allows 300 ms.
+
+The deadline sleeps on the monotonic clock for the wall-clock interval, like
+the existing event-expiry timer. If the wall clock jumps, an expired request
+can stay on screen longer, but the hook's own monotonic deadline still removes
+its file, which refreshes the list, and an answer is checked against the
+expiry before it is written.
+
+## DEV-170 — The bridge's own temporary files don't fill a permission folder (BR-3, SEC-7)
+
+Each permission folder holds requests (or responses, invocations, or the
+Codex notice) published by writing `.adb-<UUID>.tmp` and renaming it into
+place. A writer stopped between those steps, for example a hook ended by its
+agent, leaves the temporary file behind. Retention also renames a file it
+removes to `.adb-retiring-…` first. The inventory counted every name in the
+request folder toward the 128 it reads, and refused the whole list as
+`tooLarge` above that. Nothing removed leftover temporary files from the
+permission folders, so they accumulated, and once they filled the inventory
+the feed stopped. The 0.2.0 review found this.
+
+Now:
+
+- **Counting.** Names that start with `.adb-` are the bridge's own temporary
+  and retiring files, never requests, so they don't count toward the 128.
+  Every other name still counts, as before. The listing stays bounded: it
+  must reach the end of the folder within 1,024 entries, or the list is
+  refused as `tooLarge`. The end is taken from the directory listing itself,
+  not inferred from how many names came back, so an entry whose name isn't
+  valid UTF-8 still counts toward the 1,024, and an answer never relies on a
+  listing the limit cut short. A read error partway through the folder still
+  looks like its end, as it did before; that is not addressed here.
+- **Cleanup.** The spool prune, which runs on launch and hourly, also removes
+  the bridge's own temporary files more than a day old from the four
+  permission folders (`requests`, `responses`, `respond-invocations` and
+  `codex-notices`). It applies the same checks as in the event folders: an
+  `.adb-<UUID>.tmp` name, and a regular file owned by the user with one link.
+  It removes nothing else there, not even files named like events; Respond's
+  publications still age out through `RespondRetention`. Like that retention,
+  a failed cleanup in these folders doesn't stop the reader.
+
+Unchanged: if the inventory is still too large, the feed stops, and the App
+turns off Respond and the Codex reminder and shows the Island as unavailable
+without retrying. It fails closed, as before; a retry policy is deferred.
+
+## DEV-171 — Report each Island change once; re-mask only changed cards (NFR-7)
+
+The 0.2.0 review found repeated work for every hook event:
+
+- The feed sent the App a report after every refresh. Consuming an event
+  deletes its file, which signals the events folder again, so each hook event
+  caused at least two refreshes, and each sent a report. On the main actor,
+  each report updates the integration and reconfigures the Island panel,
+  which projects the Monitor again, masking every card's text, and redraws.
+- Every refresh read `installer-status.json` twice: before consuming events,
+  and again afterwards to catch a registration change that raced them.
+- The Monitor rebuilt the exclusion rules from the user's patterns on every
+  projection, and again for each Connected turn-end and prompt check.
+
+Now:
+
+- **One report per change.** The feed reports only when the update differs
+  from the last one it sent. `IslandConnections`, `BridgeInstallStatus` and
+  `IslandBridgeUpdate` are `Equatable`; nothing is encoded differently.
+  `IslandConnections` compares its histories and active sessions but not
+  the time of its last `apply`. That time only bounds `nextExpiry`, which the
+  feed reads from its own value. A change that comes with time alone, such as
+  a permission notice going stale or a Codex connection idling out, changes
+  the active sessions and is still reported.
+- **One status read when nothing was consumed.** The second read still runs
+  whenever the refresh took a snapshot or consumed events. With nothing
+  consumed, nothing can be obsolete, and a later change to the status file
+  signals the root folder, which the feed watches.
+- **Exclusion rules built when they change.** `IslandMonitor.useConnections`
+  rebuilds them only when the patterns or the home folder change, compared
+  byte for byte. The rules match characters exactly, so another spelling of
+  the same text, which Swift's `==` treats as equal, is a different rule.
+  Invalid rules still permit no Connected session.
+- **Cards kept while their inputs are unchanged.** The Monitor keeps each
+  session's last card with the row, connection and indexed flag it came
+  from, and reuses it when all three are equal and every text the card uses,
+  its session ID included, has the same bytes: masking works on exact
+  characters. `IslandCard`'s initializer is a pure function of these inputs,
+  so a kept card is the card a new projection would make. A changed session
+  gets a new card, masked as before.
+
+Not changed: the Island panel still restarts its index observation when the
+Connected sessions it observes change, which happens at a session start or
+end. The review suggested keeping one observation. But the Connected
+sessions are a parameter of the observation's query, and the Monitor takes a
+fresh snapshot as the privacy decision for a changed connection, so keeping
+one observation would mean reworking both. On the development Mac, a
+restarted observation delivered its first snapshot in a median 0.86 ms
+(maximum 3.3 ms, 12 runs) from a synthetic index of 2,000 sessions with 40
+events each, 5 of them running and Connected. That cost doesn't justify
+the rework.
+
+## DEV-172 — Island App cleanup from the 0.2.0 review; tones off the main actor (NFR-I1–I6)
+
+The 0.2.0 review listed small problems in the Island App and its helpers.
+Changed:
+
+- **No Grok row.** Settings › Island no longer shows a fixed "Grok Build —
+  Observe only" row. 0.2.x does not support Grok Build
+  ([release scope](RELEASE-SCOPE.md), DEV-008), so the row named an
+  integration that doesn't exist. Its string is removed from the catalog.
+- **One mapping each.** The feed and the App's integration both use
+  `BridgeAgent.agentKind` in ADIsland instead of their own copies of the
+  mapping. `BridgeInstallRoots.written(by:)` now takes the agents of one
+  action and returns the folders it writes, each once, the dashboard folder
+  first. Settings uses it to ask for folder grants (DEV-161) and to load the
+  saved grants for the preview and for the confirmed action, which each built
+  the list again. A new test records Codex and Copilot hook events, each with
+  its own session ID, and checks that each joins its own agent's session.
+  Before it, only Claude events went through the feed in tests, so a wrong
+  Codex or Copilot mapping went unnoticed.
+- **Enabled agents kept.** The App's integration stores the agents that have
+  a registered installation and updates them with the registrations, instead
+  of building a new set at each of its five uses.
+- **Layout computed once.** The open Island computes the height below its
+  ears once per layout and draws its ears through one helper.
+- **Configured JSON coders.** `BridgeJSON` keeps one configured encoder and
+  one decoder instead of building them for every call. Both are `Sendable`
+  and keep no state between calls.
+- **Volume saved when a drag ends.** The volume slider keeps a draft while it
+  is dragged and saves the volume when the drag ends, so the Island isn't
+  reconfigured for every step of the drag. A change without a drag, from the
+  keyboard or VoiceOver, is saved at once.
+- **Tones off the main actor.** The review said that each tone built a new
+  `AVAudioEngine`. Measured on the development Mac with Bluetooth output
+  (silent buffers, 10–22 runs per measurement), building and connecting an
+  engine took a median 2–3 ms, starting the output a median 51–70 ms (one
+  run 353 ms) and stopping it a median 74–97 ms. An imported sound's
+  `AVAudioPlayer` took a median 30 ms to start. All of this ran on the main
+  actor, and an approval's tone starts just before the Island opens. Tones
+  now play on one private serial queue, in the order the Island asks for
+  them; the main actor only checks the preferences and picks the notes. Each
+  built-in tone still gets a new engine: reusing one would save the 2–3 ms
+  but would then have to follow output-device changes itself, which a new
+  engine does by construction. The output still stops 300 ms after a
+  built-in tone and 2.1 s after an imported sound, so it is idle between
+  tones.
+
+Not changed. The product owner decided after these measurements:
+
+- **The hook callback.** The review suggested that `adb-hook` check its
+  registration first, clean the session journal less often, and skip
+  `ttyname` when no terminal is needed. Measured in-process on a debug build:
+  parsing the input and building the event took 9.6 µs, `ttyname` 0.6 µs,
+  reading the installer status 69 µs, and recording the event 1,009 µs with
+  the journal cleanup and 537 µs without. The recorder must check the
+  registration just before it publishes (DEV-117), so an earlier check adds a
+  second status read to every registered event and saves at most about 10 µs
+  for an unregistered one. The callback must read its input first in any
+  case: an agent writing to a callback that has already exited can get a
+  broken pipe. The cleanup's 0.5 ms and `ttyname`'s 0.6 µs are far inside the
+  50 ms budget for a non-blocking exit.
+- **Fixture code in Release.** Release includes the write, question and plan
+  fixture requests in ADBridgeKit and ADIsland. A package build condition
+  can't remove them: SyntheticQA, which uses them, builds the packages like
+  Release (`-O`, whole-module optimization, only `SWIFT_PACKAGE` defined), so
+  the condition would remove them there too. Real Respond plan approvals also
+  use `IslandPlanFixture.Mode`. A Release App never reads fixture requests:
+  it selects the fixture reader only when `qualifyPermission` is true, which,
+  like the QA question `qaQuestion`, needs `AGENTDASH_SYNTHETIC_ONLY` at
+  compile time. The helpers have no command that writes them.

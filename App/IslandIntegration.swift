@@ -17,7 +17,9 @@ import Observation
     private(set) var statuses: [BridgeAgent:BridgeInstallState] = [:]
     /// Installed by an earlier installer; installing again adds newer callbacks.
     private(set) var updatesAvailable: Set<BridgeAgent> = []
-    private(set) var registrations: [AgentKind:UUID] = [:]
+    private(set) var registrations: [AgentKind:UUID] = [:] { didSet { enabledAgents = Set(registrations.keys) } }
+    /// The agents with a registered hook installation, kept with `registrations`.
+    private(set) var enabledAgents: Set<AgentKind> = []
     private(set) var connections = IslandConnections()
     private(set) var lastEvent: Date?
     private(set) var installerReport: Date?
@@ -259,7 +261,7 @@ import Observation
                 .merging(update.status.agents.map { ($0.agent,$0.state) }) { $1 }
             self.updatesAvailable = Set(update.status.agents.filter { $0.state == .installed && $0.updateAvailable == true }.map(\.agent))
             self.registrations = Dictionary(uniqueKeysWithValues:update.status.installations.map { agent,id in
-                (Self.agentKind(agent),id)
+                (agent.agentKind,id)
             })
             self.rejected = update.rejected; self.unknownVersion = update.unknownVersion
             let approvals = update.qualificationApprovals.sorted {
@@ -309,9 +311,6 @@ import Observation
             }
         }
     }
-    var enabledAgents: Set<AgentKind> {
-        Set(registrations.keys)
-    }
     static func terminalName(_ bundle: String) -> String {
         switch bundle {
         case "com.apple.Terminal": "Terminal"
@@ -322,9 +321,6 @@ import Observation
         case "com.github.githubapp": "GitHub Copilot"
         default: bundle
         }
-    }
-    private static func agentKind(_ agent: BridgeAgent) -> AgentKind {
-        switch agent { case .claude: .claudeCode; case .copilot: .copilot; case .codex: .codex }
     }
     func copyCommand(_ agent: BridgeAgent, install: Bool? = nil) {
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/adb-hooks").path

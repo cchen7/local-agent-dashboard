@@ -78,6 +78,15 @@ public struct IslandCard: Identifiable, Equatable, Sendable {
 }
 
 public struct IslandMonitor: Sendable {
+    /// Exact equality: exclusion rules and masking compare characters, not
+    /// canonically equivalent spellings, as `String`'s `==` does.
+    private static func sameBytes(_ a: String?, _ b: String?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): true
+        case let (a?, b?): a.utf8.elementsEqual(b.utf8)
+        default: false
+        }
+    }
     public private(set) var live: [IslandCard] = []
     public private(set) var banner: IslandCard?
     public private(set) var bannerJump: IslandBannerJump?
@@ -96,6 +105,15 @@ public struct IslandMonitor: Sendable {
     private var scopes: [SessionKey:IslandConnectionScope] = [:]
     private var excluded: [String] = []
     private var home: String?
+    /// Built from `excluded` and `home` when either changes; nil when nothing
+    /// is excluded or the rules are invalid (then nothing is permitted).
+    private var exclusionRule: PathExclusions?
+    /// The last projection's inputs and card for each session. Masking a
+    /// card's text is the costly part, so an unchanged card is kept.
+    private struct Projected: Sendable {
+        let row: IndexedIslandSession, link: ConnectedIslandSession?, indexed: Bool, card: IslandCard
+    }
+    private var projected: [SessionKey: Projected] = [:]
     /// The prompt whose Done was already shown from a Connected turn end, and
     /// that turn end. The index confirms the same turn later and must not
     /// announce it again.
@@ -208,14 +226,14 @@ public struct IslandMonitor: Sendable {
     /// The index already holds the CLI's end-of-turn record and waits only for
     /// silence; a Connected turn end that no indexed activity follows confirms
     /// it now (EXP-I1). The turn must have been seen live, as for an indexed Done.
-    private func stopConfirms(_ row: IndexedIslandSession, rule: PathExclusions?) -> Bool {
+    private func stopConfirms(_ row: IndexedIslandSession) -> Bool {
         guard row.statusConfirmed, row.turnFinished, let reference = row.promptReference,
               let prompt = row.promptTime, let activity = row.activity, prompt <= activity,
               announced[row.id]?.key != reference.key, let prior = previous[row.id],
               // The same rules as an indexed Done, including a coalesced fast turn.
               prior.prompt?.key == reference.key ? prior.confirmed && prior.wasLive && !prior.finished
                 : prior.prompt.map({ reference.follows($0) }) ?? true,
-              let item = connections.active[row.id], item.latest == .stop, permitted(item,rule:rule),
+              let item = connections.active[row.id], item.latest == .stop, permitted(item),
               // A stop after a newer Connected prompt belongs to a later turn.
               item.lastPrompt.map({ Int64($0.timeIntervalSince1970 * 1000) < prompt + IslandCard.hookSlack }) ?? true
         else { return false }
@@ -224,8 +242,7 @@ public struct IslandMonitor: Sendable {
 
     private mutating func announceStop() -> Bool {
         guard seeded, banner?.status != .failed else { return false }
-        let rule = excluded.isEmpty ? nil : try? PathExclusions(excluded, hostHome:home)
-        guard let row = rows.first(where: { stopConfirms($0,rule:rule) }), let key = row.promptReference?.key,
+        guard let row = rows.first(where: { stopConfirms($0) }), let key = row.promptReference?.key,
               let stop = connections.active[row.id].map({ Int64($0.at.timeIntervalSince1970 * 1000) })
         else { return false }
         announced[row.id] = (key,stop)
@@ -245,7 +262,11 @@ public struct IslandMonitor: Sendable {
         // changing its start/installation requires a fresh index snapshot.
         eligible = eligible.filter { next[$0] != nil && next[$0] == scopes[$0] }
         scopes = next
-        connections = state; enabledAgents = Set(registrations.keys); excluded = exclusions; self.home = home
+        connections = state; enabledAgents = Set(registrations.keys)
+        if !exclusions.elementsEqual(excluded, by:Self.sameBytes) || !Self.sameBytes(home, self.home) {
+            excluded = exclusions; self.home = home
+            exclusionRule = exclusions.isEmpty ? nil : try? PathExclusions(exclusions, hostHome:home)
+        }
         project()
         if let banner, (scopes[banner.id] != nil && !eligible.contains(banner.id))
             || connectedPromptFollows(banner.id,activity:banner.activity) { dismissBanner() }
@@ -272,35 +293,55 @@ public struct IslandMonitor: Sendable {
         guard let banner, banner.id == jump.session, scopes[jump.session] == jump.scope,
               terminal(forBanner:banner) == jump.terminal else { bannerJump = nil; return }
     }
-    private func permitted(_ item: ConnectedIslandSession, rule: PathExclusions?) -> Bool {
+    private func permitted(_ item: ConnectedIslandSession) -> Bool {
         guard enabledAgents.contains(item.id.agent), eligible.contains(item.id) else { return false }
         if excluded.isEmpty { return true }
-        guard let path = item.terminal?.directory, let rule else { return false }
-        return rule.decision(for:path) == .notExcluded
+        guard let path = item.terminal?.directory, let exclusionRule else { return false }
+        return exclusionRule.decision(for:path) == .notExcluded
     }
     private func connectedPromptFollows(_ id: SessionKey, activity: Int64?) -> Bool {
-        guard let item = connections.active[id], item.prompted,
-              permitted(item,rule:excluded.isEmpty ? nil : try? PathExclusions(excluded, hostHome:home)) else { return false }
+        guard let item = connections.active[id], item.prompted, permitted(item) else { return false }
         return Int64(item.at.timeIntervalSince1970 * 1000) > (activity ?? 0)
+    }
+    private func card(_ row: IndexedIslandSession, connected link: ConnectedIslandSession?, indexed: Bool) -> IslandCard {
+        if let last = projected[row.id], last.indexed == indexed, last.row == row, last.link == link,
+           Self.identicalText(last.row, last.link, row, link) { return last.card }
+        return IslandCard(row, connected:link, indexed:indexed)
+    }
+    /// `==` treats canonically equivalent spellings as equal, and a session key
+    /// can match another session's that way. Masking and display use the exact
+    /// characters, so a kept card needs the same bytes in every text it uses.
+    private static func identicalText(_ a: IndexedIslandSession, _ x: ConnectedIslandSession?,
+                                      _ b: IndexedIslandSession, _ y: ConnectedIslandSession?) -> Bool {
+        sameBytes(a.id.nativeID,b.id.nativeID) && sameBytes(a.title,b.title) && sameBytes(a.project,b.project)
+            && sameBytes(a.prompt,b.prompt) && sameBytes(a.tool,b.tool) && sameBytes(a.toolTarget,b.toolTarget)
+            && sameBytes(a.lastReply,b.lastReply) && sameBytes(a.promptReference?.key,b.promptReference?.key)
+            && sameBytes(x?.terminal?.bundleID,y?.terminal?.bundleID)
+            && sameBytes(x?.terminal?.directory,y?.terminal?.directory) && sameBytes(x?.terminal?.tty,y?.terminal?.tty)
     }
     private mutating func project() {
         let indexed = Set(rows.map(\.id))
-        let rule = try? PathExclusions(excluded, hostHome: home)
-        var result: [IslandCard] = []
+        var result: [IslandCard] = [], kept: [SessionKey: Projected] = [:]
+        func add(_ row: IndexedIslandSession, connected link: ConnectedIslandSession?, indexed: Bool) {
+            let made = card(row, connected:link, indexed:indexed)
+            kept[row.id] = .init(row:row, link:link, indexed:indexed, card:made)
+            result.append(made)
+        }
         for row in rows {
             if scopes[row.id] != nil && !eligible.contains(row.id) { continue }
-            let link = connections.active[row.id].flatMap { permitted($0,rule:rule) ? $0 : nil }
+            let link = connections.active[row.id].flatMap { permitted($0) ? $0 : nil }
             if let end = connections.endedAt(row.id), enabledAgents.contains(row.id.agent),
                Int64(end.timeIntervalSince1970 * 1000) >= (row.activity ?? 0) { continue }
             if row.status == .running || row.status == .waiting || link != nil {
-                result.append(.init(row,connected:link))
+                add(row, connected:link, indexed:true)
             }
         }
-        for item in connections.active.values where !indexed.contains(item.id) && permitted(item,rule:rule) {
+        for item in connections.active.values where !indexed.contains(item.id) && permitted(item) {
             let row = IndexedIslandSession(id:item.id,status:.unknown,title:nil,project:item.terminal?.directory,
                                            prompt:nil,tool:nil,lastReply:nil,started:nil,activity:nil)
-            result.append(.init(row,connected:item,indexed:false))
+            add(row, connected:item, indexed:false)
         }
+        projected = kept
         live = result.sorted { a,b in
             if a.needsYou != b.needsYou { return a.needsYou }
             if (a.status == .running) != (b.status == .running) { return a.status == .running }

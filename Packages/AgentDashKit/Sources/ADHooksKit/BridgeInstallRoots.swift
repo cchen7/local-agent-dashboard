@@ -41,6 +41,9 @@ public struct BridgeInstallRoots: Sendable {
         }
     }
 
-    /// The folders an install or uninstall of `agent` writes to.
-    public static func written(by agent: BridgeAgent) -> [Folder] { [.dashboard, Folder(agent)] }
+    /// The folders an install or uninstall of `agents` writes to, each once.
+    public static func written(by agents: [BridgeAgent]) -> [Folder] {
+        var seen = Set<Folder>()
+        return ([.dashboard] + agents.map(Folder.init)).filter { seen.insert($0).inserted }
+    }
 }

@@ -203,3 +203,25 @@ func codexConnectionIdlesOut() {
     state.apply([.init(codex, at: t.addingTimeInterval(4_000), kind: .prompt)], now: t.addingTimeInterval(4_000))
     #expect(state.active[codex]?.prompted == true)
 }
+
+@Test("NFR-7: connection state compares by what it holds, not by when it was last applied")
+func connectionStateEqualityIgnoresTheApplyClock() {
+    let t = Date(timeIntervalSince1970: 500_000)
+    let live = SessionKey(agent: .claudeCode, nativeID: "live"), ended = SessionKey(agent: .claudeCode, nativeID: "ended")
+    var state = IslandConnections()
+    state.apply([.init(live, at: t, kind: .start), .init(live, at: t.addingTimeInterval(1), kind: .attention)],
+                now: t.addingTimeInterval(2))
+    // Applying nothing later, with nothing expiring, leaves an equal value.
+    var later = state
+    later.apply([], now: t.addingTimeInterval(60))
+    #expect(later == state)
+    // An ended session isn't active, but its end is part of the state.
+    var withEnd = state
+    withEnd.apply([.init(ended, at: t, kind: .start), .init(ended, at: t.addingTimeInterval(1), kind: .end)],
+                  now: t.addingTimeInterval(2))
+    #expect(withEnd.active == state.active && withEnd != state)
+    // A notice going stale changes no event, but it changes the state.
+    var stale = state
+    stale.apply([], now: t.addingTimeInterval(2 + IslandConnections.attentionLifetime))
+    #expect(stale != state)
+}

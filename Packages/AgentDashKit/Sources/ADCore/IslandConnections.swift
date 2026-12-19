@@ -1,7 +1,7 @@
 import Foundation
 
 /// Facts learned from a validated local non-blocking hook; never a permission request.
-public struct IslandConnectionEvent: Sendable {
+public struct IslandConnectionEvent: Equatable, Sendable {
     /// The raw value orders events stamped in the same millisecond.
     /// `attention` means the CLI shows its own permission prompt; `stop` and
     /// `fail` end a turn. Only `start` and `end` are lifecycle boundaries.
@@ -68,7 +68,7 @@ public struct IslandConnectionScope: Equatable, Sendable {
     fileprivate let ambiguousStart: Bool
 }
 
-public struct IslandConnections: Sendable {
+public struct IslandConnections: Equatable, Sendable {
     private static let lifetime: TimeInterval = 86_400
     public static let attentionLifetime: TimeInterval = 600
     /// Codex CLI reports no reliable session end (EXP-I1). Its connection
@@ -76,7 +76,7 @@ public struct IslandConnections: Sendable {
     /// reply wait does; the history and its terminal hints stay.
     public static let idleLifetime: TimeInterval = 1_800
     private static func endsSilently(_ agent: AgentKind) -> Bool { agent == .codex }
-    private struct History: Sendable {
+    private struct History: Equatable, Sendable {
         /// Newest event of every kind, of non-boundary kinds, and of ends.
         var newest: IslandConnectionEvent
         var activity: IslandConnectionEvent?
@@ -103,6 +103,14 @@ public struct IslandConnections: Sendable {
     private var lastApplied = Date.distantPast
     public private(set) var active: [SessionKey: ConnectedIslandSession] = [:]
     public init() {}
+
+    /// Equal when both hold the same histories and active sessions, which is
+    /// everything the App reads. The time of the last `apply` is left out: it
+    /// only bounds `nextExpiry`, which the feed reads from its own value. So
+    /// applying no events later, with nothing expiring, gives an equal value.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.histories == rhs.histories && lhs.active == rhs.active
+    }
     public func endedAt(_ id: SessionKey) -> Date? { histories[id].flatMap { $0.latest.kind == .end ? $0.latest.at : nil } }
     public func terminal(for id: SessionKey, now: Date) -> IslandTerminalRecord? {
         histories[id]?.terminal(since:now.addingTimeInterval(-Self.lifetime))

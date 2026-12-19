@@ -1441,16 +1441,17 @@ struct IslandWriteDenialEditor: Equatable {
     }
 }
 
-@MainActor private final class IslandTones {
+/// Starting and stopping audio output can block for tens of milliseconds
+/// (DEV-172), so tones play on a private serial queue, in the order the Island
+/// asks for them. Mutable state is confined to `queue`.
+private final class IslandTones: @unchecked Sendable {
+    private let queue = DispatchQueue(label:"com.agentdashboard.island.tones",qos:.userInitiated)
     private var playback: (AVAudioEngine,AVAudioPlayerNode)?
     private var importedPlayback: AVAudioPlayer?
-    private var cleanup: Task<Void,Never>?
+    /// Each stop or tone starts a new generation; a delayed cleanup ends only its own.
+    private var generation = 0
 
-    func stop() {
-        cleanup?.cancel(); cleanup = nil
-        playback?.0.stop(); playback = nil
-        importedPlayback?.stop(); importedPlayback = nil
-    }
+    func stop() { queue.async { self.halt() } }
 
     func play(_ event: IslandSoundEvent, prefs: IslandPreferences, imported: Data?) {
         let enabled = switch event {
@@ -1460,28 +1461,6 @@ struct IslandWriteDenialEditor: Equatable {
         case .approval,.question,.planReady: true
         }
         guard prefs.sound,prefs.volume > 0,enabled else { return }
-        stop()
-        if let imported, let player = try? AVAudioPlayer(data:imported) {
-            player.volume = Float(min(prefs.volume,1))
-            if player.play() {
-                importedPlayback = player
-                #if AGENTDASH_SYNTHETIC_ONLY
-                if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
-                    FileHandle.standardOutput.write(Data("synthetic-island: imported sound playing\n".utf8))
-                }
-                #endif
-                cleanup = Task { [weak self] in
-                    try? await Task.sleep(for:.milliseconds(2100))
-                    guard !Task.isCancelled else { return }
-                    self?.importedPlayback?.stop(); self?.importedPlayback = nil
-                }
-                return
-            }
-        }
-        let rate = 22_050.0
-        guard let format = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1),
-              let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:4410), let samples = buffer.floatChannelData?[0] else { return }
-        buffer.frameLength = buffer.frameCapacity
         let notes: [Double] = switch event {
         case .done: [523.25,783.99]
         case .failed: [392,246.94]
@@ -1490,12 +1469,46 @@ struct IslandWriteDenialEditor: Equatable {
         case .question: [440,659.25]
         case .planReady: [587.33,783.99]
         }
+        let volume = prefs.volume
+        queue.async { self.start(notes:notes,volume:volume,imported:imported) }
+    }
+
+    private func halt() {
+        generation &+= 1
+        playback?.0.stop(); playback = nil
+        importedPlayback?.stop(); importedPlayback = nil
+    }
+
+    private func start(notes: [Double], volume: Double, imported: Data?) {
+        halt()
+        let current = generation
+        if let imported, let player = try? AVAudioPlayer(data:imported) {
+            player.volume = Float(min(volume,1))
+            if player.play() {
+                importedPlayback = player
+                #if AGENTDASH_SYNTHETIC_ONLY
+                if ProcessInfo.processInfo.environment["AGENTDASH_SYNTHETIC_ISLAND_METRICS"] == "1" {
+                    FileHandle.standardOutput.write(Data("synthetic-island: imported sound playing\n".utf8))
+                }
+                #endif
+                queue.asyncAfter(deadline:.now() + .milliseconds(2100)) {
+                    guard self.generation == current else { return }
+                    self.importedPlayback?.stop(); self.importedPlayback = nil
+                }
+                return
+            }
+        }
+        let rate = 22_050.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1),
+              let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:4410), let samples = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = buffer.frameCapacity
         for n in 0..<Int(buffer.frameLength) {
             let t = Double(n)/rate
             let envelope = min(1,t*120) * min(1,(0.2-t)*35)
             let wave = sin(2 * .pi * notes[n<2205 ? 0 : 1] * t) >= 0 ? 1.0 : -1.0
-            samples[n] = Float(wave*envelope*0.06*prefs.volume)
+            samples[n] = Float(wave*envelope*0.06*volume)
         }
+        // A new engine for each tone follows the current output device.
         let engine = AVAudioEngine(), node = AVAudioPlayerNode()
         engine.attach(node)
         do {
@@ -1505,9 +1518,8 @@ struct IslandWriteDenialEditor: Equatable {
             try node.playAudio()
         } catch { engine.stop(); return }
         playback = (engine,node)
-        cleanup = Task { [weak self] in
-            try? await Task.sleep(for:.milliseconds(300))
-            guard let self,!Task.isCancelled else { return }
+        queue.asyncAfter(deadline:.now() + .milliseconds(300)) {
+            guard self.generation == current else { return }
             self.playback?.0.stop(); self.playback = nil
         }
     }

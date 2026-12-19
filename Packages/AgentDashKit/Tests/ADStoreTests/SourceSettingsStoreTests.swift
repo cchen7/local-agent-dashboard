@@ -1,7 +1,7 @@
 import ADCore
-import ADStore
 import Foundation
 import Testing
+@testable import ADStore
 
 @Test("FR-SRC-1/2: editing source metadata preserves a newer bookmark, file checkpoint and session")
 func sourceSettingsPreservePermissionsAndIndex() throws {

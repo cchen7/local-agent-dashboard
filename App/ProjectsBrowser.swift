@@ -440,7 +440,7 @@ private struct ProjectDetail: View {
                 EmptyPanel(title: "No matching sessions", symbol: "line.3.horizontal.decrease",
                            message: "Change the agent or status filter.")
             } else {
-                List(filtered) { item in
+                List(filtered, id: \.session.id.exact) { item in
                     Button { openSession(item.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             SessionListCell(session: item.session, currency: currency)

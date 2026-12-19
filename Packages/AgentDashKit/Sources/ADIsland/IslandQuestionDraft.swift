@@ -105,7 +105,7 @@ public struct IslandQuestionDraft: Equatable, Sendable {
 
     private static func display(_ text: String, limit: Int) -> String? {
         guard text.utf8.count <= 8192 else { return nil }
-        let safe = IndexSecretMasker.approvalText(text)
+        let safe = SecretMasker.approvalText(text)
             .split(whereSeparator:\.isWhitespace).joined(separator:" ")
         guard !safe.isEmpty else { return nil }
         return safe.count > limit ? String(safe.prefix(limit-1)) + "…" : safe

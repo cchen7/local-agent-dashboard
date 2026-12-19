@@ -150,23 +150,6 @@
         }
       }
     },
-    "Observe only": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Observe only"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅观察"
-          }
-        }
-      }
-    },
     "Review Claude requests": {
       "extractionState": "manual",
       "localizations": {

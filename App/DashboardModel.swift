@@ -135,8 +135,19 @@ final class DashboardModel {
     private(set) var onboardingSaving = false
     private(set) var onboardingChoice: Set<Int64> = []
     private(set) var sourcePreviews: [Int64: SourceFilePreview] = [:]
-    private(set) var sessions: [SessionListItem] = []
-    var selectedSessionID: SessionKey?
+    private(set) var sessions: [SessionListItem] = [] { didSet { sessionsByID = sessions.keyedByExactID() } }
+    /// Built once per list update, not on every render. Keyed by id bytes: ids that
+    /// differ only by Unicode normalization are separate sessions.
+    private(set) var sessionsByID: [ExactSessionKey: SessionListItem] = [:]
+    /// Stored by id bytes. An `@Observable` setter notifies only when the new value
+    /// differs from the old one, and `SessionKey` treats ids that differ only by
+    /// Unicode normalization as equal, so a switch between such sessions would
+    /// not redraw the detail.
+    var selectedSessionID: SessionKey? {
+        get { selectedExactSessionID?.key }
+        set { selectedExactSessionID = newValue?.exact }
+    }
+    private var selectedExactSessionID: ExactSessionKey?
     private(set) var sessionIndexLoaded = false
     private(set) var sessionIndexFailed = false
     private var loaded = false
@@ -154,7 +165,6 @@ final class DashboardModel {
     }
     #endif
     private(set) var store: AgentStore? { didSet { islandPreferencesChanged?() } }
-    var usageStore: AgentStore? { store }
     private(set) var searchField = SearchFieldQuery()
     @ObservationIgnored private var lastQueryEdit: ContinuousClock.Instant?
     @ObservationIgnored private var pairedSearchPage: SearchPagePair?
@@ -203,7 +213,10 @@ final class DashboardModel {
     private var searchHome: String? { didSet { islandPreferencesChanged?() } }
     private(set) var smartGroups: [SavedSessionSearch] = []
     private(set) var libraryFilter: SessionLibraryFilter?
-    private(set) var visibleSessions: [SessionListItem] = []
+    private(set) var visibleSessions: [SessionListItem] = [] {
+        didSet { visibleSessionsByID = visibleSessions.keyedByExactID() }
+    }
+    private var visibleSessionsByID: [ExactSessionKey: SessionListItem] = [:]
     private(set) var sidebarAgents: [SidebarAgent] = []
     private(set) var sidebarEnvironments: [SidebarEnvironment] = []
 
@@ -223,12 +236,18 @@ final class DashboardModel {
 
     var selectedTranscriptSearch: SessionTranscriptSearch? {
         guard isSearchingSessions, case .results(let results) = sessionSearchState, let scope = lastSearchScope,
-              let hit = results.hits.first(where: { $0.id == selectedSessionID }) else { return nil }
+              let hit = results.hits.first(where: { isSelected($0.id) }) else { return nil }
         return .init(query: sessionSearchText, scope: scope, firstMatchKey: hit.firstMatchKey, count: hit.matchCount)
     }
 
     var selectedSession: SessionListItem? {
-        visibleSessions.first { $0.id == selectedSessionID }
+        selectedSessionID.flatMap { visibleSessionsByID[$0.exact] }
+    }
+
+    /// Compares id bytes, not Swift strings: the selection must not follow a
+    /// session whose id only differs by Unicode normalization.
+    private func isSelected(_ id: SessionKey) -> Bool {
+        selectedSessionID?.exact == id.exact
     }
 
     func load() async {
@@ -754,6 +773,7 @@ final class DashboardModel {
     }
 
     private func invalidateTextPresentation() {
+        TranscriptRenderCache.shared.removeAll()
         sessions = []
         visibleSessions = []
         sidebarEnvironments = []
@@ -802,7 +822,7 @@ final class DashboardModel {
     }
 
     private func selectSearchHit(_ results: SessionSearchResults) {
-        if !results.hits.contains(where: { $0.id == selectedSessionID }) {
+        if !results.hits.contains(where: { isSelected($0.id) }) {
             selectedSessionID = results.hits.first?.id
         }
     }
@@ -888,7 +908,7 @@ final class DashboardModel {
     }
 
     private func selectVisibleSession() {
-        if !visibleSessions.contains(where: { $0.id == selectedSessionID }) {
+        if !visibleSessions.contains(where: { isSelected($0.id) }) {
             selectedSessionID = visibleSessions.first?.id
         }
     }

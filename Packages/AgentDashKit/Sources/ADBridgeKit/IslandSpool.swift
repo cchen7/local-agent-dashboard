@@ -71,6 +71,13 @@ public struct IslandSpool: Sendable {
         package func pendingPermissions() throws -> [BridgePermissionRequest] {
             try permissionMailbox().list(owner:owner,lease:lease)
         }
+        package func permissionInventory(now: Date = .now) throws -> IslandPermissionMailbox.Inventory {
+            try permissionMailbox().inventory(owner:owner,lease:lease,now:now)
+        }
+        /// Changes to this lane's request folder; see `IslandPermissionMailbox.changes()`.
+        package func permissionChanges() throws -> AsyncStream<Void> {
+            try permissionMailbox().changes()
+        }
         package func answerPermission(_ request: BridgePermissionRequest, decision: BridgePermissionDecision) throws {
             try permissionMailbox().answer(request,decision:decision,owner:owner,lease:lease)
         }
@@ -331,11 +338,11 @@ public struct IslandSpool: Sendable {
     @discardableResult package func prune(now: Date = .now, lease: BridgeDirectory.Lock? = nil) throws -> Int {
         try checkReader(lease)
         var removed = 0
-        func removeExpired(_ dir: BridgeDirectory) throws {
+        func removeExpired(_ dir: BridgeDirectory, events: Bool = true) throws {
             for name in try dir.names() {
                 let ownTemp = name.hasPrefix(".adb-") && name.hasSuffix(".tmp") &&
                     UUID(uuidString: String(name.dropFirst(5).dropLast(4))) != nil
-                guard ownTemp || Self.eventFilename(name) else { continue }
+                guard ownTemp || (events && Self.eventFilename(name)) else { continue }
                 var info = stat()
                 guard fstatat(dir.fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_uid == getuid(),
                       info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
@@ -351,6 +358,15 @@ public struct IslandSpool: Sendable {
             let stale=fstat(dir.fd,&info)==0 && now.timeIntervalSince1970-Double(info.st_mtimespec.tv_sec)>86400
             try removeExpired(dir)
             if stale { _ = unlinkat(sessions.fd,name,AT_REMOVEDIR) }
+        }
+        // A writer killed before its rename also leaves a temporary file in a
+        // permission folder. Respond's own publications age out through
+        // RespondRetention; here only the temporary files go. Like that
+        // retention, this cleanup never disconnects the reader.
+        let base = try root()
+        for area in RespondRetention.Area.allCases {
+            guard let dir = try? base.child(area.rawValue,privateMode:true) else { continue }
+            try? removeExpired(dir,events:false)
         }
         return removed
     }

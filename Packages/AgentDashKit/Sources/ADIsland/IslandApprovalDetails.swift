@@ -33,7 +33,7 @@ public enum IslandApprovalDetails: Equatable, Sendable {
         guard !server.isEmpty, !tool.isEmpty, server.utf8.count <= 256, tool.utf8.count <= 256,
               argumentsJSON.utf8.count <= maximumInput,
               let object = try? JSONSerialization.jsonObject(with:Data(argumentsJSON.utf8)) as? [String:Any],
-              let formatted = try? JSONSerialization.data(withJSONObject:IndexSecretMasker.approvalArguments(object),
+              let formatted = try? JSONSerialization.data(withJSONObject:SecretMasker.approvalArguments(object),
                                                           options:[.sortedKeys,.prettyPrinted,.withoutEscapingSlashes]) else {
             return .unavailable
         }

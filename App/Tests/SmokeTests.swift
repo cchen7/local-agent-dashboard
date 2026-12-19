@@ -229,6 +229,44 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(window.exists && docs.exists)
     }
 
+    /// Ids that differ only by Unicode normalization are two sessions. Each must show its own
+    /// title and transcript, whichever row the user comes from.
+    func testNormalizationTwinsOpenTheirOwnSessionFromAnOrdinaryRow() throws {
+        app.launchEnvironment["AGENTDASH_SYNTHETIC_NORMALIZATION_TWINS"] = "1"
+        _ = try launch(size: CGSize(width: 1120, height: 720), appearance: "dark", populated: true)
+        let list = element("sessions.list")
+        XCTAssertTrue(list.staticTexts["Composed twin"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(list.staticTexts["Decomposed twin"].firstMatch.exists)
+        let detail = element("session.transcript")
+        XCTAssertTrue(detail.staticTexts["Ordinary twin neighbor"].waitForExistence(timeout: 5))
+        openTwinRow("Decomposed twin", prompt: "Decomposed twin prompt", replacing: "Ordinary twin neighbor")
+        openTwinRow("Ordinary twin neighbor", prompt: "Ordinary neighbor prompt", replacing: "Decomposed twin")
+        openTwinRow("Composed twin", prompt: "Composed twin prompt", replacing: "Ordinary twin neighbor")
+        openTwinRow("Ordinary twin neighbor", prompt: "Ordinary neighbor prompt", replacing: "Composed twin")
+    }
+
+    /// Selecting one twin and then the other is a change `SessionKey` equality cannot see.
+    func testNormalizationTwinsSwitchDirectlyFromOneToTheOther() throws {
+        app.launchEnvironment["AGENTDASH_SYNTHETIC_NORMALIZATION_TWINS"] = "1"
+        _ = try launch(size: CGSize(width: 1120, height: 720), appearance: "dark", populated: true)
+        XCTAssertTrue(element("session.transcript").staticTexts["Ordinary twin neighbor"].waitForExistence(timeout: 5))
+        openTwinRow("Composed twin", prompt: "Composed twin prompt", replacing: "Ordinary twin neighbor")
+        openTwinRow("Decomposed twin", prompt: "Decomposed twin prompt", replacing: "Composed twin")
+        openTwinRow("Composed twin", prompt: "Composed twin prompt", replacing: "Decomposed twin")
+    }
+
+    private func openTwinRow(_ title: String, prompt: String, replacing previous: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let detail = element("session.transcript")
+        element("sessions.list").staticTexts[title].firstMatch.click()
+        XCTAssertTrue(detail.staticTexts[title].waitForExistence(timeout: 5), "Missing the title of \(title)",
+                      file: file, line: line)
+        XCTAssertTrue(detail.staticTexts[prompt].waitForExistence(timeout: 5), "Missing the transcript of \(title)",
+                      file: file, line: line)
+        XCTAssertTrue(detail.staticTexts[previous].waitForNonExistence(timeout: 5),
+                      "\(previous) is still shown after opening \(title)", file: file, line: line)
+    }
+
     func testGroupedSearchPreservesResultsAcrossPages() throws {
         app.launchEnvironment["AGENTDASH_SYNTHETIC_GROUPING_SEARCH"] = "1"
         let window = try launch(size: CGSize(width: 1120, height: 720), appearance: "dark",

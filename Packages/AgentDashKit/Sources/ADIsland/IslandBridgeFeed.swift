@@ -1,8 +1,9 @@
 import ADBridgeKit
 import ADCore
 import Foundation
+import Synchronization
 
-public struct IslandBridgeUpdate: Sendable {
+public struct IslandBridgeUpdate: Equatable, Sendable {
     public let connections: IslandConnections
     public let status: BridgeInstallStatus
     public let lastEvent: Date?
@@ -153,6 +154,68 @@ public enum IslandPermissionQualification {
 /// No model or window owns this loop. Subscribe before the snapshot so writes
 /// during launch cannot be missed. Closing the scope cancels its two children.
 public enum IslandBridgeFeed {
+    /// Which read of a selected lane's request folder the probe sees.
+    package enum PermissionRead: Sendable { case watch, report }
+    /// Sees the reads of a selected lane's request folder that the folder
+    /// watch and the reports make, so tests can check that the feed reads it
+    /// only when something changes (NFR-7, NFR-I1). Both go through
+    /// `PermissionWatch`. Answering a request also reads it, after a person's
+    /// choice. The App never sets this.
+    @TaskLocal package static var permissionReadProbe: (@Sendable (PermissionRead, [BridgePermissionRequest]) -> Void)?
+
+    /// The one owner of what the feed last read from a permission lane's request
+    /// folder and of when it must read it again. The folder watch and every
+    /// report read through it, so whichever reads last, the next recheck follows
+    /// that read, and a read that differs from the last one is seen by the
+    /// watch too. Otherwise a report that hid a request during a stale heartbeat
+    /// could leave the watch believing the request still listed, with no recheck
+    /// to bring it back (NFR-I1, NFR-7).
+    private final class PermissionWatch: Sendable {
+        private struct State {
+            var previous: [BridgePermissionRequest]?
+            var recheck: Task<Void, Never>?
+            var closed = false
+        }
+        private let reader: IslandSpool.Reader
+        private let state = Mutex(State())
+        /// Yields when the folder changes or a recheck is due.
+        let wake = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
+
+        init(reader: IslandSpool.Reader) { self.reader = reader }
+
+        /// The current requests, and whether they differ from the last read by
+        /// either caller. Names the next recheck, replacing the previous one.
+        func read(_ source: PermissionRead) throws -> (requests: [BridgePermissionRequest], changed: Bool) {
+            let wake = wake.continuation
+            let (inventory, changed) = try state.withLock { state in
+                let inventory = try reader.permissionInventory()
+                let changed = state.previous != inventory.requests
+                state.previous = inventory.requests
+                state.recheck?.cancel()
+                state.recheck = state.closed ? nil : inventory.recheck.map { instant in
+                    Task {
+                        // A request is current until, not at, its expiry.
+                        let delay = max(0,instant.timeIntervalSinceNow) + 0.001
+                        do {
+                            try await Task.sleep(for:.seconds(delay))
+                            wake.yield(())
+                        } catch {}
+                    }
+                }
+                return (inventory, changed)
+            }
+            permissionReadProbe?(source,inventory.requests)
+            return (inventory.requests,changed)
+        }
+
+        func close() {
+            state.withLock { state in
+                state.closed = true
+                state.recheck?.cancel(); state.recheck = nil
+            }
+        }
+    }
+
     public static func run(_ spool: IslandSpool, report: @escaping @Sendable (IslandBridgeUpdate) async -> Void) async throws {
         try await run(spool,qualification:nil,report:report)
     }
@@ -193,6 +256,8 @@ public enum IslandBridgeFeed {
         }
         let signals = try spool.changes()
         let refresh = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
+        let permissions = qualification == nil ? nil : PermissionWatch(reader:reader)
+        defer { permissions?.close() }
         try reader.prune()
         try await withThrowingTaskGroup(of:Void.self) { group in
             group.addTask {
@@ -210,10 +275,13 @@ public enum IslandBridgeFeed {
                 }
                 var expiration: Task<Void,Never>?
                 defer { expiration?.cancel() }
+                var reported: IslandBridgeUpdate?
                 for await _ in refresh.stream {
                     try Task.checkCancellation()
                     guard let status = try spool.installerStatus() else { throw BridgeFailure.unowned }
                     let installations = status.installations
+                    // Whether this refresh took events from the spool, from a snapshot or the queue.
+                    var consumed = false
                     if registered != installations {
                         let retained = installations.keys.filter { installations[$0] == registered[$0] }
                         state.keepAgents(Set(retained.map(agentKind)))
@@ -222,19 +290,27 @@ public enum IslandBridgeFeed {
                         registered = installations
                         let now = Date()
                         apply(try reader.snapshot(for:changed,now:now),now:now)
+                        consumed = true
                     }
                     var more: Bool
                     repeat {
                         try Task.checkCancellation()
                         let now = Date(), batch = try reader.consumeEvents(now:now)
                         apply(batch.events,now:now)
+                        consumed = consumed || !batch.events.isEmpty
                         rejected += batch.rejected; unknown += batch.unknownVersion; more = batch.hasMore
                         if more { await Task.yield() }
                     } while more
                     // A publication can race a registration change. Don't
                     // report the obsolete one; the next snapshot can recover
                     // current events consumed while the status was changing.
-                    guard let current = try spool.installerStatus() else { throw BridgeFailure.unowned }
+                    // With nothing consumed, nothing can be obsolete, and a
+                    // later change to the status signals the root folder.
+                    var current = status
+                    if consumed {
+                        guard let reread = try spool.installerStatus() else { throw BridgeFailure.unowned }
+                        current = reread
+                    }
                     if current.installations != registered {
                         refresh.continuation.yield(())
                         continue
@@ -250,11 +326,16 @@ public enum IslandBridgeFeed {
                             } catch {}
                         }
                     }
-                    let approvals = try qualification == nil ? [] : reader.pendingPermissions().map {
-                        IslandPermissionQualification.Request(source:$0)
+                    var approvals: [IslandPermissionQualification.Request] = []
+                    if let permissions {
+                        approvals = try permissions.read(.report).requests.map { IslandPermissionQualification.Request(source:$0) }
                     }
-                    await report(.init(connections:state, status:current, lastEvent:latest.values.max(),
-                                       rejected:rejected, unknownVersion:unknown, qualificationApprovals:approvals))
+                    let update = IslandBridgeUpdate(connections:state, status:current, lastEvent:latest.values.max(),
+                                                    rejected:rejected, unknownVersion:unknown, qualificationApprovals:approvals)
+                    // Deleting consumed events signals the folder again, and
+                    // that refresh, like an expiry that expires nothing,
+                    // changes nothing. Report only a change.
+                    if update != reported { reported = update; await report(update) }
                 }
                 throw BridgeFailure.changed
             }
@@ -269,7 +350,7 @@ public enum IslandBridgeFeed {
                     }
                 }
             }
-            if let qualification {
+            if let qualification, let permissions {
                 group.addTask {
                     for await intent in qualification.intents {
                         try Task.checkCancellation()
@@ -284,14 +365,23 @@ public enum IslandBridgeFeed {
                     }
                 }
                 group.addTask {
-                    // Sample only while a permission reader is selected. The
-                    // default Connected feed does not watch request files.
-                    var previous: [BridgePermissionRequest]?
-                    while !Task.isCancelled {
-                        let current = try reader.pendingPermissions()
-                        if previous != current { previous = current; refresh.continuation.yield(()) }
-                        try await Task.sleep(for:.milliseconds(40))
+                    // Watch only while a permission reader is selected; the
+                    // default Connected feed does not read request files. Read
+                    // them when the folder changes, and when a request starts
+                    // or expires, which changes no file. No idle polling (NFR-7).
+                    let changes = try reader.permissionChanges()
+                    let watch = Task {
+                        for await _ in changes { permissions.wake.continuation.yield(()) }
+                        permissions.wake.continuation.finish()
                     }
+                    defer { watch.cancel() }
+                    for await _ in permissions.wake.stream {
+                        try Task.checkCancellation()
+                        if try permissions.read(.watch).changed { refresh.continuation.yield(()) }
+                    }
+                    try Task.checkCancellation()
+                    // The request folder itself was replaced; end the feed.
+                    throw BridgeFailure.changed
                 }
             }
             defer { group.cancelAll() }
@@ -299,9 +389,7 @@ public enum IslandBridgeFeed {
         }
     }
 
-    private static func agentKind(_ agent: BridgeAgent) -> AgentKind {
-        switch agent { case .claude: .claudeCode; case .copilot: .copilot; case .codex: .codex }
-    }
+    private static func agentKind(_ agent: BridgeAgent) -> AgentKind { agent.agentKind }
 
     private static func connection(_ event: BridgeEvent) -> IslandConnectionEvent {
         let key = SessionKey(agent:agentKind(event.agent), nativeID:event.sessionID)

@@ -8,18 +8,6 @@ public enum IndexSecretMasker {
         projectText(text, scope: .text, depth: 0)
     }
 
-    /// Apply the approval credential policy when a display field is text
-    /// but can contain encoded JSON.
-    package static func approvalText(_ text: String) -> String {
-        SecretMasker.approvalText(text)
-    }
-
-    /// MCP arguments may encode headers as fields, name/value records,
-    /// or JSON inside a string. These rules apply only to that preview.
-    package static func approvalArguments(_ object: [String: Any]) -> Any {
-        SecretMasker.approvalArguments(object)
-    }
-
     public static func eventMetadata(_ text: String) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return nil }
         let safe = project(object, scope: .eventMetadata, depth: 0)

@@ -20,7 +20,9 @@ public struct SessionProjectGrouping: Sendable {
         public fileprivate(set) var sessions: [SessionKey]
     }
 
-    private let membership: [SessionKey: Group]
+    /// Keyed by id bytes: ids that differ only by Unicode normalization are
+    /// separate sessions and can belong to different projects.
+    private let membership: [ExactSessionKey: Group]
     private static let ungrouped = Group(id: .ungrouped, name: nil, context: nil)
 
     public init(projects: [IndexedProject], maskSecrets: Bool = true) {
@@ -28,12 +30,12 @@ public struct SessionProjectGrouping: Sendable {
             guard let text, !text.isEmpty, text.utf8.count <= 16_384 else { return nil }
             return maskSecrets ? IndexSecretMasker.text(text) : text
         }
-        var memberships: [SessionKey: Group] = [:]
+        var memberships: [ExactSessionKey: Group] = [:]
         for project in projects {
             let group = Group(id: .project(project.id), name: label(project.name),
                               context: label(project.location ?? project.path))
             for member in project.sessions {
-                memberships[member.id] = group
+                memberships[member.id.exact] = group
             }
         }
         membership = memberships
@@ -46,7 +48,7 @@ public struct SessionProjectGrouping: Sendable {
         var indices: [Group.ID: Int] = [:]
         var groups: [Section] = []
         for key in ordered {
-            let group = membership[key] ?? Self.ungrouped
+            let group = membership[key.exact] ?? Self.ungrouped
             if let index = indices[group.id] {
                 groups[index].sessions.append(key)
             } else {

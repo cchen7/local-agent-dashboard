@@ -458,6 +458,14 @@ public final class AgentStore: Sendable {
     public func upsertFile(_ file: SourceFile, checkpoint: Checkpoint?) throws -> Int64 {
         guard !file.relativePath.isEmpty, !file.relativePath.hasPrefix("/"),
               !file.relativePath.split(separator: "/").contains("..") else { throw StoreError.invalidRelativePath }
+        // An unchanged registration is a read. The no-op upsert below still counts
+        // as a change and would wake source_files observers for every scanned file.
+        if checkpoint == nil, let id = try databasePool.read({ db in
+            try Int64.fetchOne(db, sql: """
+                SELECT f.id FROM source_files f JOIN sources s ON s.id=f.source_id
+                WHERE f.source_id=? AND f.rel_path=? AND f.role=? AND s.removed=0
+                """, arguments: [file.sourceID, file.relativePath, file.role.rawValue])
+        }) { return id }
         return try databasePool.write { db in
             guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM sources WHERE id=? AND removed=0)",
                                     arguments: [file.sourceID]) == true else { throw StoreError.missingSource }
@@ -599,7 +607,7 @@ public final class AgentStore: Sendable {
                 """).execute(arguments: [dedupeKey, sequence, timestamp, session.nativeID, sourceFile,
                                           identity.device, identity.inode])
         }
-        for record in records {
+        for record in Self.coalescingSessionRuns(records) {
             switch record {
             case .session(let session):
                 let identity = recordIdentity.flatMap { $0.fileID == session.fileID ? $0 : nil }
@@ -696,6 +704,30 @@ public final class AgentStore: Sendable {
         return id
     }
 
+    /// Every `.session` record is a full row upsert, and the Claude decoder emits
+    /// one for almost every line. Fold each run of records for one session that
+    /// `sharesRun` into the run's first slot. `merged(with:)` mirrors the upsert
+    /// below, so the row ends the batch as if every record were saved in order.
+    /// Records saved in between read only the row's id, file and archive state,
+    /// which the run's first record already settles, and its project, which the
+    /// upsert never writes.
+    static func coalescingSessionRuns(_ records: [NormalizedRecord]) -> [NormalizedRecord] {
+        var result: [NormalizedRecord] = []
+        result.reserveCapacity(records.count)
+        var runs: [StoredSessionKey: Int] = [:]
+        for record in records {
+            guard case .session(let session) = record else { result.append(record); continue }
+            let stored = StoredSessionKey(session.key)
+            if let slot = runs[stored], case .session(let first) = result[slot], first.sharesRun(with: session) {
+                result[slot] = .session(first.merged(with: session))
+            } else {
+                runs[stored] = result.count
+                result.append(record)
+            }
+        }
+        return result
+    }
+
     private static func save(_ value: SessionRecord, recordIdentity: RecordIdentity?, db: Database) throws {
         try db.cachedStatement(sql: """
             INSERT INTO sessions(agent,native_id,source_id,file_id,environment,cwd,title,started_at,last_event_at,status,
@@ -756,7 +788,7 @@ public final class AgentStore: Sendable {
         var blob: Int64?
         var origin: String?
         if value.kind == .toolResult, let capture = value.toolOutput {
-            if let address = capture.origin { origin = String(decoding: try JSONEncoder().encode(address), as: UTF8.self) }
+            if let address = capture.origin { origin = String(decoding: try recordEncoder.encode(address), as: UTF8.self) }
             if let text = capture.archiveText, let encoded = try ToolOutputArchive.encode(text, limit: ToolOutputArchive.limit(db)) {
                 try db.cachedStatement(sql: "INSERT INTO blobs(codec,raw_len,data) VALUES('lzfse',?,?)")
                     .execute(arguments: [encoded.rawCount, encoded.bytes])
@@ -765,7 +797,7 @@ public final class AgentStore: Sendable {
         }
         let inputOrigin: String?
         if value.kind == .toolCall, let address = value.toolInput?.origin {
-            inputOrigin = String(decoding: try JSONEncoder().encode(address), as: UTF8.self)
+            inputOrigin = String(decoding: try recordEncoder.encode(address), as: UTF8.self)
         } else { inputOrigin = nil }
         let toolAction = try encodedToolAction(value.toolAction)
         try db.cachedStatement(sql: """
@@ -833,7 +865,7 @@ public final class AgentStore: Sendable {
         guard !accepted, value.recordedOwnership == .inherited,
               value.session.agent == .claudeCode, value.kind == .assistant,
               !value.dedupeKey.hasPrefix("claude:event:file:"), let metadata = value.metadataJSON,
-              let fields = try? JSONDecoder().decode([String: String].self, from: Data(metadata.utf8)),
+              let fields = try? recordDecoder.decode([String: String].self, from: Data(metadata.utf8)),
               let messageID = fields["claude_message_id"], !messageID.isEmpty else { return }
         try db.cachedStatement(sql: """
             UPDATE events SET meta_json=json_set(coalesce(meta_json,'{}'),'$.claude_message_id',?)
@@ -845,11 +877,18 @@ public final class AgentStore: Sendable {
             """).execute(arguments: [messageID, value.dedupeKey, session])
     }
 
-    static func encodedToolAction(_ evidence: ToolActionEvidence?) throws -> String? {
-        guard let evidence, !evidence.isEmpty else { return nil }
+    // Shared by every event the writer saves instead of constructing a coder per record.
+    private static let recordEncoder = JSONEncoder()
+    private static let recordDecoder = JSONDecoder()
+    private static let toolActionEncoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return String(decoding: try encoder.encode(evidence), as: UTF8.self)
+        return encoder
+    }()
+
+    static func encodedToolAction(_ evidence: ToolActionEvidence?) throws -> String? {
+        guard let evidence, !evidence.isEmpty else { return nil }
+        return String(decoding: try toolActionEncoder.encode(evidence), as: UTF8.self)
     }
 
     private static func save(_ sample: RateLimitSnapshot, db: Database) throws {
@@ -948,5 +987,65 @@ public final class AgentStore: Sendable {
                               checkpoint.offset, checkpoint.size, fileID])
         guard db.changesCount == 1 else { throw StoreError.missingFile }
         return checkpoint
+    }
+}
+
+/// The sessions table compares ids byte by byte. Swift's `String` equality and
+/// hashing would also match canonically equivalent spellings, such as NFC and
+/// NFD, which are two rows there.
+private struct StoredSessionKey: Hashable {
+    let agent: AgentKind
+    let nativeID: [UInt8]
+
+    init(_ key: SessionKey) {
+        agent = key.agent
+        nativeID = Array(key.nativeID.utf8)
+    }
+}
+
+private extension SessionRecord {
+    /// Folding must leave the same row and parent link as saving in order, so the
+    /// fields the upsert replaces must agree. A parent link, once resolved, is never
+    /// replaced, so the named parent must agree too. Saving a Claude or Codex row
+    /// always resolves waiting links; for other agents only a row that names a
+    /// parent does, so they keep each such record in place.
+    func sharesRun(with other: SessionRecord) -> Bool {
+        key.agent == other.key.agent && Self.sameBytes(key.nativeID, other.key.nativeID) &&
+            sourceID == other.sourceID && fileID == other.fileID && Self.sameBytes(environment, other.environment) &&
+            (referenceOnly == true) == (other.referenceOnly == true) &&
+            Self.sameBytes(parentNativeID, other.parentNativeID) &&
+            (parentNativeID == nil || key.agent == .claudeCode || key.agent == .codex)
+    }
+
+    /// Compare as SQLite does; see `StoredSessionKey`.
+    static func sameBytes(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return a.utf8.elementsEqual(b.utf8)
+    }
+
+    /// The row after saving `self` and then `later` with the sessions upsert.
+    func merged(with later: SessionRecord) -> SessionRecord {
+        // A reference-only record never updates an existing row; only the first can insert one.
+        guard referenceOnly != true else { return self }
+        var value = later
+        value.cwd = later.cwd ?? cwd
+        value.title = later.title ?? title
+        value.startedAt = [startedAt, later.startedAt].compactMap { $0 }.min()
+        value.lastEventAt = [lastEventAt, later.lastEventAt].compactMap { $0 }.max()
+        if later.status == .unknown { value.status = status }
+        value.gitBranch = later.gitBranch ?? gitBranch
+        value.cliVersion = later.cliVersion ?? cliVersion
+        value.model = later.model ?? model
+        value.parentNativeID = later.parentNativeID ?? parentNativeID
+        value.entrypoint = later.entrypoint ?? entrypoint
+        value.modelProvider = later.modelProvider ?? modelProvider
+        value.gitSHA = later.gitSHA ?? gitSHA
+        // The context measurement moves only with a record that has one.
+        if later.contextUsed == nil {
+            value.contextWindow = contextWindow
+            value.contextUsed = contextUsed
+            value.contextModel = contextModel
+        }
+        return value
     }
 }

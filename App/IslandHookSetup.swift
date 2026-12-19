@@ -76,6 +76,12 @@ import Observation
     private func key(_ folder: Folder) -> String? { prefix.map { $0 + "island.folderGrant" + folder.rawValue } }
     private func bookmark(_ folder: Folder) -> Data? { key(folder).flatMap { UserDefaults.standard.data(forKey:$0) } }
     func hasGrant(_ folder: Folder) -> Bool { bookmark(folder) != nil }
+    /// The saved grants for the folders an action on `agents` writes to.
+    private func savedGrants(for agents: [BridgeAgent]) -> [Folder:Data] {
+        Dictionary(uniqueKeysWithValues:BridgeInstallRoots.written(by:agents).compactMap { folder in
+            bookmark(folder).map { (folder,$0) }
+        })
+    }
     private func forget(_ folder: Folder) { if let key = key(folder) { UserDefaults.standard.removeObject(forKey:key) } }
     private func remember(_ url: URL, as folder: Folder) throws {
         guard let key = key(folder) else { throw BridgeFailure.invalidPath }
@@ -126,8 +132,7 @@ import Observation
     func start(_ action: Action, agents: [BridgeAgent]) {
         guard !working, !agents.isEmpty, host != nil else { return }
         guard !Self.transientLocation else { sheet = .outcome(.init(action:action,agents:agents,problem:.moved,partial:false)); return }
-        let needed = [Folder.dashboard] + agents.map(Folder.init)
-        let missing = needed.filter { !hasGrant($0) }
+        let missing = BridgeInstallRoots.written(by:agents).filter { !hasGrant($0) }
         createFailed = false
         if missing.isEmpty { preview(action,agents:agents) }
         else { sheet = .access(.init(action:action,agents:agents,folders:missing)) }
@@ -135,9 +140,7 @@ import Observation
 
     private func preview(_ action: Action, agents: [BridgeAgent]) {
         guard let host else { return }
-        let grants = Dictionary(uniqueKeysWithValues:([Folder.dashboard] + agents.map(Folder.init)).compactMap { f in
-            bookmark(f).map { (f,$0) }
-        })
+        let grants = savedGrants(for:agents)
         working = true; sheet = nil
         Task {
             let result = await Task.detached(priority:.userInitiated) {
@@ -164,9 +167,7 @@ import Observation
     func confirm(_ preview: Preview) {
         guard let host, !working else { return }
         let agents = preview.plans.map(\.agent)
-        let grants = Dictionary(uniqueKeysWithValues:([Folder.dashboard] + agents.map(Folder.init)).compactMap { f in
-            bookmark(f).map { (f,$0) }
-        })
+        let grants = savedGrants(for:agents)
         let plans = preview.plans.filter(\.changed)
         working = true; sheet = nil
         Task {

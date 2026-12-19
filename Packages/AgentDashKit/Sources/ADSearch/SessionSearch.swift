@@ -14,6 +14,14 @@ public struct SessionSearchHit: Identifiable, Equatable, Sendable {
     public let firstMatchKey: String
     public let matchCount: Int
     public let snippet: [SearchSnippetPart]
+
+    /// Compares the session id by bytes. `SessionKey` treats ids that differ only
+    /// by Unicode normalization as equal, which would hide a page whose twin
+    /// sessions swapped order from change detection.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id.exact == rhs.id.exact && lhs.firstMatchKey == rhs.firstMatchKey
+            && lhs.matchCount == rhs.matchCount && lhs.snippet == rhs.snippet
+    }
 }
 
 public struct SessionSearchResults: Equatable, Sendable {

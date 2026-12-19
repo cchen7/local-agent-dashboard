@@ -226,13 +226,19 @@ package struct IslandPermissionMailbox: Sendable {
     }
 
     private func liveOwner(at now: Date) throws -> UUID? {
+        try liveness(at:now)?.owner
+    }
+
+    /// The reader whose heartbeat is live at `now`, and the last instant it
+    /// stays live unless the reader writes it again.
+    private func liveness(at now: Date) throws -> (owner: UUID, until: Date)? {
         guard let pulse = try root.read("heartbeat",limit:64),
               (0...5).contains(now.timeIntervalSince(pulse.modified)),
               let token = String(data:pulse.data,encoding:.utf8),
               let owner = UUID(uuidString:token),
               try root.hasActiveLock(Self.leaseName(owner,lane:lane))
         else { return nil }
-        return owner
+        return (owner,pulse.modified.addingTimeInterval(5))
     }
 
     /// A new reader's global lock cannot vouch for a previous heartbeat.
@@ -358,28 +364,81 @@ package struct IslandPermissionMailbox: Sendable {
     }
 
     package func list(owner: UUID, lease: BridgeDirectory.Lock, now: Date = .now) throws -> [BridgePermissionRequest] {
+        try inventory(owner:owner,lease:lease,now:now).requests
+    }
+
+    /// The current requests, and when they can next change while no file does.
+    package struct Inventory: Equatable, Sendable {
+        package let requests: [BridgePermissionRequest]
+        /// A request starts or expires, the heartbeat turns stale while a
+        /// request is listed, or a stale heartbeat should be read again.
+        package let recheck: Date?
+    }
+
+    package func inventory(owner: UUID, lease: BridgeDirectory.Lock, now: Date = .now) throws -> Inventory {
         try checkNames()
         try lease.check(in:root)
-        guard try liveOwner(at:now) == owner else { return [] }
+        // The reader rewrites its heartbeat every two seconds without touching
+        // the request folder, so look again shortly instead of waiting for a file.
+        guard let live = try liveness(at:now), live.owner == owner else {
+            return .init(requests:[],recheck:now.addingTimeInterval(0.5))
+        }
+        let candidates: [BridgePermissionRequest]
         if lane == .codexShell {
             let name = Self.codexNoticeName
             guard let file = try? requests.read(name,limit:BridgePermissionKind.codexShellNotice.recordLimit,readRetention:true),
                   RespondRetention.owns(file,name:name,area:.codexNotices,parent:try requests.identity()),
                   let notice = try? BridgeJSON.decode(BridgePermissionRequest.self,file.data),
-                  notice.heartbeatOwner == owner, notice.isCurrent(at:now) else { return [] }
-            return [notice]
+                  notice.heartbeatOwner == owner, notice.valid else { return .init(requests:[],recheck:nil) }
+            candidates = [notice]
+        } else {
+            let listing = try requests.cursor().next(upTo:1025)
+            // Never answer using a partial inventory as evidence of the head: the
+            // listing must reach the end of the folder within 1,024 entries. The
+            // bridge's own temporary and retiring files are not requests and do not
+            // count toward the 128 the reader considers; any other name does.
+            let counted = listing.names.filter { !$0.hasPrefix(".adb-") }
+            guard listing.finished, counted.count <= 128 else { throw BridgeFailure.tooLarge }
+            candidates = counted.sorted().compactMap { name in
+                guard name.hasSuffix(".json"), UUID(uuidString:String(name.dropLast(5))) != nil,
+                      let file = try? requests.read(name,limit:BridgePermissionKind.maximumRecordBytes),
+                      let request = try? BridgeJSON.decode(BridgePermissionRequest.self,file.data),
+                      request.name == name, request.heartbeatOwner == owner, request.valid,
+                      let kind = request.kind, lane.supports(kind), file.data.count <= kind.recordLimit
+                else { return nil }
+                return request
+            }
         }
-        let names = try requests.names(upTo:129)
-        // Never answer using a partial inventory as evidence of the head.
-        guard names.count <= 128 else { throw BridgeFailure.tooLarge }
-        return names.sorted().compactMap { name in
-            guard name.hasSuffix(".json"), UUID(uuidString:String(name.dropLast(5))) != nil,
-                  let file = try? requests.read(name,limit:BridgePermissionKind.maximumRecordBytes),
-                  let request = try? BridgeJSON.decode(BridgePermissionRequest.self,file.data),
-                  request.name == name, request.heartbeatOwner == owner, request.isCurrent(at:now),
-                  let kind = request.kind, lane.supports(kind), file.data.count <= kind.recordLimit
-            else { return nil }
-            return request
+        let current = candidates.filter { $0.isCurrent(at:now) }
+        // A listed request also leaves when the heartbeat turns stale, which
+        // changes no request file either. An empty list has nothing to drop.
+        let heartbeat = current.isEmpty ? nil : live.until
+        return .init(requests:current,
+                     recheck:[Self.nextBoundary(of:candidates,after:now),heartbeat].compactMap { $0 }.min())
+    }
+
+    /// The first start or expiry after `now`; the listed set changes only there.
+    static func nextBoundary(of requests: [BridgePermissionRequest], after now: Date) -> Date? {
+        requests.flatMap { [$0.issued, $0.expires] }.filter { $0 > now }.min()
+    }
+
+    /// Yield once the folder is watched, then whenever its entries change.
+    /// Requests are published by rename and removed by unlink, so a listed
+    /// name has complete content. Finish when the folder itself is replaced.
+    package func changes() -> AsyncStream<Void> {
+        let directory = requests
+        return AsyncStream(bufferingPolicy:.bufferingNewest(1)) { continuation in
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor:directory.fd,
+                eventMask:[.write,.delete,.rename,.revoke],queue:DispatchQueue(label:"AgentDashboard.island.permissions"))
+            source.setEventHandler {
+                let invalid: DispatchSource.FileSystemEvent = [.delete,.rename,.revoke]
+                if source.data.intersection(invalid).isEmpty { continuation.yield(()) }
+                else { continuation.finish() }
+            }
+            source.setCancelHandler { _ = directory.fd }
+            source.resume()
+            continuation.onTermination = { _ in source.cancel() }
+            continuation.yield(())
         }
     }
 

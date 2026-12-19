@@ -172,7 +172,7 @@ public struct BridgeBatch: Sendable {
     public let hasMore: Bool
 }
 public enum BridgeInstallState: String, Codable, Sendable { case installed, notInstalled, error }
-public struct BridgeInstallRow: Codable, Sendable {
+public struct BridgeInstallRow: Codable, Equatable, Sendable {
     public let agent: BridgeAgent
     public let state: BridgeInstallState
     public let configPath: String
@@ -186,7 +186,7 @@ public struct BridgeInstallRow: Codable, Sendable {
         self.updateAvailable = updateAvailable
     }
 }
-public struct BridgeInstallStatus: Codable, Sendable {
+public struct BridgeInstallStatus: Codable, Equatable, Sendable {
     public let v: Int
     public let updatedAt: Date
     public let agents: [BridgeInstallRow]
@@ -200,22 +200,25 @@ public struct BridgeInstallStatus: Codable, Sendable {
     }
 }
 package enum BridgeJSON {
-    package static func encode<T: Encodable>(_ value: T) throws -> Data {
+    // One configured coder each; they hold no state between calls.
+    private static let encoder: JSONEncoder = {
         let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         e.dateEncodingStrategy = .custom { date, encoder in
             var c = encoder.singleValueContainer()
             try c.encode(date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)))
         }
-        return try e.encode(value)
-    }
-    package static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        return e
+    }()
+    private static let decoder: JSONDecoder = {
         let d = JSONDecoder(); d.dateDecodingStrategy = .custom { decoder in
             let c = try decoder.singleValueContainer(); let value = try c.decode(String.self)
             if let date = try? Date(value, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)) { return date }
             return try Date(value, strategy: .iso8601)
         }
-        return try d.decode(type, from: data)
-    }
+        return d
+    }()
+    package static func encode<T: Encodable>(_ value: T) throws -> Data { try encoder.encode(value) }
+    package static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T { try decoder.decode(type, from: data) }
 }
 
 /// Only observed lifecycle hooks are parsed. No tool arguments, prompts,
