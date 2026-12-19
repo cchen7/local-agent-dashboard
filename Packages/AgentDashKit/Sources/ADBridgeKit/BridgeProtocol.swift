@@ -172,7 +172,7 @@ public struct BridgeBatch: Sendable {
     public let hasMore: Bool
 }
 public enum BridgeInstallState: String, Codable, Sendable { case installed, notInstalled, error }
-public struct BridgeInstallRow: Codable, Sendable {
+public struct BridgeInstallRow: Codable, Equatable, Sendable {
     public let agent: BridgeAgent
     public let state: BridgeInstallState
     public let configPath: String
@@ -186,7 +186,7 @@ public struct BridgeInstallRow: Codable, Sendable {
         self.updateAvailable = updateAvailable
     }
 }
-public struct BridgeInstallStatus: Codable, Sendable {
+public struct BridgeInstallStatus: Codable, Equatable, Sendable {
     public let v: Int
     public let updatedAt: Date
     public let agents: [BridgeInstallRow]

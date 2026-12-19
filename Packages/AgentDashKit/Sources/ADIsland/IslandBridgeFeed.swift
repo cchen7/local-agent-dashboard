@@ -3,7 +3,7 @@ import ADCore
 import Foundation
 import Synchronization
 
-public struct IslandBridgeUpdate: Sendable {
+public struct IslandBridgeUpdate: Equatable, Sendable {
     public let connections: IslandConnections
     public let status: BridgeInstallStatus
     public let lastEvent: Date?
@@ -275,10 +275,13 @@ public enum IslandBridgeFeed {
                 }
                 var expiration: Task<Void,Never>?
                 defer { expiration?.cancel() }
+                var reported: IslandBridgeUpdate?
                 for await _ in refresh.stream {
                     try Task.checkCancellation()
                     guard let status = try spool.installerStatus() else { throw BridgeFailure.unowned }
                     let installations = status.installations
+                    // Whether this refresh took events from the spool, from a snapshot or the queue.
+                    var consumed = false
                     if registered != installations {
                         let retained = installations.keys.filter { installations[$0] == registered[$0] }
                         state.keepAgents(Set(retained.map(agentKind)))
@@ -287,19 +290,27 @@ public enum IslandBridgeFeed {
                         registered = installations
                         let now = Date()
                         apply(try reader.snapshot(for:changed,now:now),now:now)
+                        consumed = true
                     }
                     var more: Bool
                     repeat {
                         try Task.checkCancellation()
                         let now = Date(), batch = try reader.consumeEvents(now:now)
                         apply(batch.events,now:now)
+                        consumed = consumed || !batch.events.isEmpty
                         rejected += batch.rejected; unknown += batch.unknownVersion; more = batch.hasMore
                         if more { await Task.yield() }
                     } while more
                     // A publication can race a registration change. Don't
                     // report the obsolete one; the next snapshot can recover
                     // current events consumed while the status was changing.
-                    guard let current = try spool.installerStatus() else { throw BridgeFailure.unowned }
+                    // With nothing consumed, nothing can be obsolete, and a
+                    // later change to the status signals the root folder.
+                    var current = status
+                    if consumed {
+                        guard let reread = try spool.installerStatus() else { throw BridgeFailure.unowned }
+                        current = reread
+                    }
                     if current.installations != registered {
                         refresh.continuation.yield(())
                         continue
@@ -319,8 +330,12 @@ public enum IslandBridgeFeed {
                     if let permissions {
                         approvals = try permissions.read(.report).requests.map { IslandPermissionQualification.Request(source:$0) }
                     }
-                    await report(.init(connections:state, status:current, lastEvent:latest.values.max(),
-                                       rejected:rejected, unknownVersion:unknown, qualificationApprovals:approvals))
+                    let update = IslandBridgeUpdate(connections:state, status:current, lastEvent:latest.values.max(),
+                                                    rejected:rejected, unknownVersion:unknown, qualificationApprovals:approvals)
+                    // Deleting consumed events signals the folder again, and
+                    // that refresh, like an expiry that expires nothing,
+                    // changes nothing. Report only a change.
+                    if update != reported { reported = update; await report(update) }
                 }
                 throw BridgeFailure.changed
             }

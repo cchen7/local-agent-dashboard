@@ -44,9 +44,9 @@ private struct Fixture {
     }
 }
 private actor Reports {
-    var latest: IslandBridgeUpdate?, stopped = false
+    var latest: IslandBridgeUpdate?, stopped = false, count = 0
     var error: String?
-    func record(_ update: IslandBridgeUpdate) { latest = update }
+    func record(_ update: IslandBridgeUpdate) { latest = update; count += 1 }
     func fail(_ error: any Error) { self.error = String(describing:error) }
     func stop() { stopped = true }
 }
@@ -87,6 +87,27 @@ private func eventually(within limit: Duration = .seconds(3), _ predicate: @Send
     #expect(throws:BridgeFailure.changed) { try IslandSpool(selectedDirectory:fixture.root,hostHome:fixture.home,identity:identity) }
     #expect(throws:BridgeFailure.changed) { try spool.consumeEvents() }
     #expect(!FileManager.default.fileExists(atPath:fixture.root.appendingPathComponent("heartbeat").path))
+}
+
+@Test("NFR-7: a hook event reaches the App once, not once for every refresh it causes",
+      .timeLimit(.minutes(1)))
+func oneHookEventLeadsToOneReport() async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let spool = try IslandSpool(selectedDirectory:f.root, hostHome:f.home), reports = Reports()
+    let reader = Task {
+        do { try await IslandBridgeFeed.run(spool) { await reports.record($0) } } catch {}
+    }
+    defer { reader.cancel() }
+    try #require(await eventually { await reports.latest != nil })
+    try await Task.sleep(for:.milliseconds(300))
+    let before = await reports.count
+    let id = SessionKey(agent:.claudeCode,nativeID:"example")
+    try f.record("SessionStart",at:Date())
+    try #require(await eventually { await reports.latest?.connections.active[id] != nil })
+    // Publishing the event and deleting it once consumed both signal the
+    // folder; only the refresh that applied it changed anything.
+    try await Task.sleep(for:.milliseconds(300))
+    #expect(await reports.count == before + 1)
 }
 
 @Test func unrelatedOrSymlinkedFolderCannotBeConsumedEvenWithMatchingNames() throws {

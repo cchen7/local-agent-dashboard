@@ -14,6 +14,93 @@ func maskToolTargetBeforeJoiningTheToolName() {
     #expect(rendered?.contains("syntheticShouldNeverBeShown") == false)
 }
 
+@Test("ISL-11: a card shows a session's new text, and an unchanged session keeps its card")
+func monitorRebuildsOnlyChangedCards() {
+    func row(_ id: String, title: String) -> IndexedIslandSession {
+        .init(id:.init(agent:.claudeCode,nativeID:id),status:.running,title:title,project:nil,
+              prompt:nil,tool:nil,lastReply:nil,started:10,activity:30)
+    }
+    var monitor = IslandMonitor()
+    monitor.ingest([row("a",title:"First title"),row("b",title:"Other title")])
+    monitor.ingest([row("a",title:"Second title"),row("b",title:"Other title")])
+    #expect(Set(monitor.live.compactMap(\.title)) == ["Second title","Other title"])
+}
+
+@Test("SEC-7: changing the exclusions on a running Monitor applies the new rules at once")
+func monitorRebuildsExclusionRulesWhenTheyChange() {
+    let now = Date(), id = SessionKey(agent:.claudeCode,nativeID:"connected")
+    let terminal = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:"/example/work",tty:nil)
+    var state = IslandConnections()
+    state.apply([.init(id,at:now,kind:.start,terminal:terminal),.init(id,at:now,kind:.prompt)],now:now)
+    let registrations = [AgentKind.claudeCode:UUID()]
+    var monitor = IslandMonitor()
+    func visible(_ exclusions: [String], home: String? = nil) -> Bool {
+        monitor.useConnections(state,registrations:registrations,exclusions:exclusions,home:home)
+        _ = monitor.ingest(IslandIndexSnapshot(rows:[],eligibleConnections:[id]))
+        return monitor.live.map(\.id) == [id]
+    }
+    #expect(visible([]))
+    #expect(!visible(["/example/work"]))
+    #expect(visible(["/example/other"]))
+    #expect(visible(["~/work"],home:"/other"))
+    #expect(!visible(["~/work"],home:"/example"))
+    // A home-relative rule without a home is invalid, so nothing is permitted.
+    #expect(!visible(["~/work"]))
+    #expect(visible([]))
+}
+
+@Test("ISL-11: a card shows a session's text in its new spelling, as masking compares characters")
+func monitorRebuildsACardForAnotherSpelling() {
+    func row(_ title: String) -> IndexedIslandSession {
+        .init(id:.init(agent:.claudeCode,nativeID:"a"),status:.running,title:title,project:nil,
+              prompt:nil,tool:nil,lastReply:nil,started:10,activity:30)
+    }
+    let composed = "Caf\u{e9} notes", decomposed = "Cafe\u{301} notes"
+    #expect(composed == decomposed)  // Equal as Swift strings, but not the same characters.
+    var monitor = IslandMonitor()
+    monitor.ingest([row(composed)])
+    monitor.ingest([row(decomposed)])
+    #expect(monitor.live.first?.title.map { Array($0.unicodeScalars) } == Array(decomposed.unicodeScalars))
+}
+
+@Test("SEC-7: exclusions in another Unicode spelling are rules of their own, as rules compare characters")
+func monitorRebuildsExclusionRulesForAnotherSpelling() {
+    let now = Date(), id = SessionKey(agent:.claudeCode,nativeID:"connected")
+    let composed = "/example/caf\u{e9}", decomposed = "/example/cafe\u{301}"
+    let terminal = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:decomposed,tty:nil)
+    var state = IslandConnections()
+    state.apply([.init(id,at:now,kind:.start,terminal:terminal),.init(id,at:now,kind:.prompt)],now:now)
+    let registrations = [AgentKind.claudeCode:UUID()]
+    var monitor = IslandMonitor()
+    func visible(_ exclusions: [String]) -> Bool {
+        monitor.useConnections(state,registrations:registrations,exclusions:exclusions,home:nil)
+        _ = monitor.ingest(IslandIndexSnapshot(rows:[],eligibleConnections:[id]))
+        return monitor.live.map(\.id) == [id]
+    }
+    #expect(composed == decomposed)
+    #expect(visible([composed]))
+    #expect(!visible([decomposed]))
+}
+
+@Test("SEC-7: a home folder in another Unicode spelling makes a ~/ rule of its own")
+func monitorRebuildsExclusionRulesForAnotherHomeSpelling() {
+    let now = Date(), id = SessionKey(agent:.claudeCode,nativeID:"connected")
+    let composed = "/Users/caf\u{e9}", decomposed = "/Users/cafe\u{301}"
+    let terminal = IslandTerminalRecord(bundleID:"com.apple.Terminal",directory:decomposed + "/work",tty:nil)
+    var state = IslandConnections()
+    state.apply([.init(id,at:now,kind:.start,terminal:terminal),.init(id,at:now,kind:.prompt)],now:now)
+    let registrations = [AgentKind.claudeCode:UUID()]
+    var monitor = IslandMonitor()
+    func visible(home: String) -> Bool {
+        monitor.useConnections(state,registrations:registrations,exclusions:["~/work"],home:home)
+        _ = monitor.ingest(IslandIndexSnapshot(rows:[],eligibleConnections:[id]))
+        return monitor.live.map(\.id) == [id]
+    }
+    #expect(composed == decomposed)
+    #expect(visible(home:composed))
+    #expect(!visible(home:decomposed))
+}
+
 @Test func indexSnapshotsDoNotInventApprovalOrReplayCompletion() throws {
     func row(_ id: String, _ status: SessionStatus) -> IndexedIslandSession {
         .init(id: .init(agent: .codex, nativeID: id), status: status, title: id, project: nil,

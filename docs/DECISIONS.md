@@ -2367,3 +2367,55 @@ Now:
 Unchanged: if the inventory is still too large, the feed stops, and the App
 turns off Respond and the Codex reminder and shows the Island as unavailable
 without retrying. It fails closed, as before; a retry policy is deferred.
+
+## DEV-171 — Report each Island change once; re-mask only changed cards (NFR-7)
+
+The 0.2.0 review found repeated work for every hook event:
+
+- The feed sent the App a report after every refresh. Consuming an event
+  deletes its file, which signals the events folder again, so each hook event
+  caused at least two refreshes, and each sent a report. On the main actor,
+  each report updates the integration and reconfigures the Island panel,
+  which projects the Monitor again, masking every card's text, and redraws.
+- Every refresh read `installer-status.json` twice: before consuming events,
+  and again afterwards to catch a registration change that raced them.
+- The Monitor rebuilt the exclusion rules from the user's patterns on every
+  projection, and again for each Connected turn-end and prompt check.
+
+Now:
+
+- **One report per change.** The feed reports only when the update differs
+  from the last one it sent. `IslandConnections`, `BridgeInstallStatus` and
+  `IslandBridgeUpdate` are `Equatable`; nothing is encoded differently.
+  `IslandConnections` compares its histories and active sessions but not
+  the time of its last `apply`. That time only bounds `nextExpiry`, which the
+  feed reads from its own value. A change that comes with time alone, such as
+  a permission notice going stale or a Codex connection idling out, changes
+  the active sessions and is still reported.
+- **One status read when nothing was consumed.** The second read still runs
+  whenever the refresh took a snapshot or consumed events. With nothing
+  consumed, nothing can be obsolete, and a later change to the status file
+  signals the root folder, which the feed watches.
+- **Exclusion rules built when they change.** `IslandMonitor.useConnections`
+  rebuilds them only when the patterns or the home folder change, compared
+  byte for byte. The rules match characters exactly, so another spelling of
+  the same text, which Swift's `==` treats as equal, is a different rule.
+  Invalid rules still permit no Connected session.
+- **Cards kept while their inputs are unchanged.** The Monitor keeps each
+  session's last card with the row, connection and indexed flag it came
+  from, and reuses it when all three are equal and every text the card uses,
+  its session ID included, has the same bytes: masking works on exact
+  characters. `IslandCard`'s initializer is a pure function of these inputs,
+  so a kept card is the card a new projection would make. A changed session
+  gets a new card, masked as before.
+
+Not changed: the Island panel still restarts its index observation when the
+Connected sessions it observes change, which happens at a session start or
+end. The review suggested keeping one observation. But the Connected
+sessions are a parameter of the observation's query, and the Monitor takes a
+fresh snapshot as the privacy decision for a changed connection, so keeping
+one observation would mean reworking both. On the development Mac, a
+restarted observation delivered its first snapshot in a median 0.86 ms
+(maximum 3.3 ms, 12 runs) from a synthetic index of 2,000 sessions with 40
+events each, 5 of them running and Connected. That cost doesn't justify
+the rework.
