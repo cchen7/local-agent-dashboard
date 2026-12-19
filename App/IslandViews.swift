@@ -11,6 +11,10 @@ import SwiftUI
 struct IslandSettingsPane: View {
     let model: DashboardModel
     @Environment(\.locale) private var locale
+    /// A drag changes only this draft, and the volume is saved when it ends,
+    /// so the Island isn't reconfigured for every step of the drag.
+    @State private var volumeDraft: Double?
+    @State private var draggingVolume = false
     private func binding<T>(_ key: WritableKeyPath<IslandPreferences,T>) -> Binding<T> {
         .init(get: { model.islandPreferences[keyPath:key] }, set: { value in model.updateIsland { $0[keyPath:key] = value } })
     }
@@ -64,7 +68,14 @@ struct IslandSettingsPane: View {
                     get:{model.islandPreferences.suppressFrontmostSound != false},
                     set:{flag in model.updateIsland { $0.suppressFrontmostSound = flag }}))
                     .accessibilityIdentifier("island.settings.suppressFrontmostSound")
-                Slider(value:binding(\.volume),in:0...1) { Text("Volume") }
+                Slider(value:.init(get:{ volumeDraft ?? model.islandPreferences.volume }, set:{ value in
+                    if draggingVolume { volumeDraft = value } else { model.updateIsland { $0.volume = value } }
+                }),in:0...1) { Text("Volume") } onEditingChanged: { editing in
+                    draggingVolume = editing
+                    guard !editing, let value = volumeDraft else { return }
+                    volumeDraft = nil
+                    model.updateIsland { $0.volume = value }
+                }
                 IslandSoundPackControls(model:model.islandSounds)
             }
             Section("Agent integration") {
@@ -168,7 +179,6 @@ struct IslandSettingsPane: View {
                 }.menuStyle(.borderlessButton).fixedSize()
             }.disabled(setup.working)
         }
-        LabeledContent("Grok Build") { Text("Observe only") }.accessibilityIdentifier("island.bridge.row.grok")
         if bridge.canEnableRespond || bridge.respondEnabled || bridge.codexShellEnabled {
             Toggle("Review Claude requests",isOn:.init(get:{ bridge.respondEnabled },
                                                               set:{ bridge.setRespondEnabled($0) }))
@@ -339,29 +349,28 @@ struct IslandSurface: View {
     var body: some View {
         GeometryReader { geometry in
             let questionDraft = controller.questionDraft
+            let available = geometry.size.height-top
             VStack(spacing:0) {
                 if open, let questionDraft {
                     let question = qualificationPresentation.flatMap { $0.request.isQuestion ? $0 : nil }
-                    let available = geometry.size.height-top
                     let waiting = approvalQueue?.waitingCount ?? 0
                     let showsWaiting = controller.questionEditor != screenID
                         && IslandQuestionPreview.fitsWaiting(height:available,count:waiting)
-                    ears(foldedQueue:waiting > 0 && !showsWaiting ? waiting : nil).foregroundStyle(.white).frame(height:top)
+                    openEars(foldedQueue:waiting > 0 && !showsWaiting ? waiting : nil)
                     IslandQuestionPreview(controller:controller,screen:screenID,draft:questionDraft,
                                           available:available,presentation:question,queue:approvalQueue,showsWaiting:showsWaiting)
                         .id(question?.epoch)
                 } else if open, let planPreview {
                     let planRequest = qualificationPresentation.flatMap { $0.request.isPlan ? $0 : nil }
-                    let available = geometry.size.height-top
                     let waiting = approvalQueue?.waitingCount ?? 0
                     let editingFeedback = planRequest.map { controller.isEditingPlanFeedback($0) } ?? false
                     let showsWaiting = !editingFeedback && IslandPlanPreview.fitsWaiting(height:available,count:waiting)
-                    ears(foldedQueue:waiting > 0 && !showsWaiting ? waiting : nil).foregroundStyle(.white).frame(height:top)
+                    openEars(foldedQueue:waiting > 0 && !showsWaiting ? waiting : nil)
                     IslandPlanPreview(plan:planPreview,available:available,controller:controller,
                                       presentation:planRequest,queue:approvalQueue,showsWaiting:showsWaiting)
                         .id(planRequest?.epoch)
                 } else if open, qualificationPresentation?.request.isCodexShellNotice == true {
-                    ears().foregroundStyle(.white).frame(height:top)
+                    openEars()
                     VStack(alignment:.leading,spacing:4) {
                         Text("Check Codex in Terminal").font(.headline)
                             .accessibilityIdentifier("island.codexShell.notice")
@@ -373,7 +382,6 @@ struct IslandSurface: View {
                         }
                     }.padding(.horizontal,14).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                 } else if open, let approvalPreview {
-                    let available = geometry.size.height-top
                     let editor = qualificationPresentation.flatMap { controller.writeDenialEditor(for:$0) }
                     let layout = IslandApprovalPreview.Layout(details:approvalPreview,available:available,queue:approvalQueue,
                                                               editingDenial:editor != nil)
@@ -383,24 +391,23 @@ struct IslandSurface: View {
                                               waitingForWrite:bridge.qualificationInFlight == presented.request.id,
                                               answer:{ controller.answerQualification(presented,$0) })
                     }
-                    ears(foldedQueue:layout.foldedCount).foregroundStyle(.white).frame(height:top)
+                    openEars(foldedQueue:layout.foldedCount)
                     IslandApprovalPreview(details:approvalPreview,queue:approvalQueue,layout:layout,qualification:qualification,
                                           controller:controller,denialEditor:editor,
                                           close:controller.close,openDashboard:{ controller.dashboard() })
                         .id(qualification?.presentation.epoch)
                 } else if open {
-                    let belowEars = geometry.size.height-top
                     let narrow = geometry.size.width<560
                     let choices = controller.jumpChoices
-                    let showKeyHint = !narrow && belowEars >= IslandMonitorLayout.height(cardCount:rows.count,compact:compact)
-                    ears().foregroundStyle(.white).frame(height:top)
+                    let showKeyHint = !narrow && available >= IslandMonitorLayout.height(cardCount:rows.count,compact:compact)
+                    openEars()
                     if choices.isEmpty {
                         filters(showKeyHint:showKeyHint).padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
                     } else {
                         jumpChooserHeader.padding(.horizontal,12).frame(height:IslandMonitorLayout.filters)
                     }
                     if !choices.isEmpty {
-                        if belowEars < IslandMonitorLayout.height(cardCount:1,compact:compact) {
+                        if available < IslandMonitorLayout.height(cardCount:1,compact:compact) {
                             monitorSummary(Text("Open Dashboard to see all sessions"))
                         } else {
                             ScrollView {
@@ -413,7 +420,7 @@ struct IslandSurface: View {
                         Text(filter != .needs ? "No active sessions"
                              : controller.model.islandIntegration.state == .connected ? "No pending requests" : "No requests in Observe")
                             .foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
-                    } else if !IslandMonitorLayout.showsSessionRows(cardCount:rows.count,heightBelowEars:belowEars,compact:compact) {
+                    } else if !IslandMonitorLayout.showsSessionRows(cardCount:rows.count,heightBelowEars:available,compact:compact) {
                         monitorSummary(Text("Active sessions: \(rows.count)"))
                     } else {
                         ScrollView {
@@ -527,6 +534,11 @@ struct IslandSurface: View {
 
     static func canEditWriteDenial(height: CGFloat, hasQueue: Bool) -> Bool {
         IslandApprovalPreview.Layout.canEditDenial(height:height,hasQueue:hasQueue)
+    }
+
+    /// The ears above an open Island's content.
+    private func openEars(foldedQueue: Int? = nil) -> some View {
+        ears(foldedQueue:foldedQueue).foregroundStyle(.white).frame(height:top)
     }
 
     private func ears(foldedQueue: Int? = nil) -> some View {

@@ -117,7 +117,8 @@ func planChangesMatchSummary() throws {
     try app.apply(install)
     let again = try app.plan(.install,agent:.codex)
     #expect(!again.changed && again.changes.isEmpty && again.summary.hasSuffix("No change."))
-    #expect(BridgeInstallRoots.written(by:.codex) == [.dashboard,.codex])
+    #expect(BridgeInstallRoots.written(by:[.codex]) == [.dashboard,.codex])
+    #expect(BridgeInstallRoots.written(by:[.codex,.claude,.codex]) == [.dashboard,.codex,.claude])
 }
 
 @Test("DEV-161: exact-path roots refuse a group- or world-writable home, as the CLI does")

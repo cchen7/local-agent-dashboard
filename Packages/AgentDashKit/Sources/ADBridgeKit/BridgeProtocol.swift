@@ -200,22 +200,25 @@ public struct BridgeInstallStatus: Codable, Equatable, Sendable {
     }
 }
 package enum BridgeJSON {
-    package static func encode<T: Encodable>(_ value: T) throws -> Data {
+    // One configured coder each; they hold no state between calls.
+    private static let encoder: JSONEncoder = {
         let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         e.dateEncodingStrategy = .custom { date, encoder in
             var c = encoder.singleValueContainer()
             try c.encode(date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)))
         }
-        return try e.encode(value)
-    }
-    package static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        return e
+    }()
+    private static let decoder: JSONDecoder = {
         let d = JSONDecoder(); d.dateDecodingStrategy = .custom { decoder in
             let c = try decoder.singleValueContainer(); let value = try c.decode(String.self)
             if let date = try? Date(value, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)) { return date }
             return try Date(value, strategy: .iso8601)
         }
-        return try d.decode(type, from: data)
-    }
+        return d
+    }()
+    package static func encode<T: Encodable>(_ value: T) throws -> Data { try encoder.encode(value) }
+    package static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T { try decoder.decode(type, from: data) }
 }
 
 /// Only observed lifecycle hooks are parsed. No tool arguments, prompts,

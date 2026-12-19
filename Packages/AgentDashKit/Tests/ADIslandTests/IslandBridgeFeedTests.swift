@@ -20,24 +20,31 @@ private struct Fixture {
         }
         try publish(installation)
     }
-    func publish(_ active: UUID?) throws {
+    /// `others` also installs Copilot or Codex.
+    func publish(_ active: UUID?, others: [BridgeAgent:UUID] = [:]) throws {
         let url = root.appendingPathComponent("installer-status.json"), pending = root.appendingPathComponent(UUID().uuidString)
         var row = ["agent":"claude","state":active == nil ? "notInstalled" : "installed","configPath":"~/.claude/settings.json"]
         row["installationID"] = active?.uuidString
-        let data = try JSONSerialization.data(withJSONObject:["v":1,"updatedAt":"2030-01-02T00:00:00Z","agents":[
-            row,
-            ["agent":"copilot","state":"notInstalled","configPath":"~/.copilot/hooks/agent-dashboard.json"]]])
+        var rows = [row,["agent":"copilot","state":"notInstalled","configPath":"~/.copilot/hooks/agent-dashboard.json"]]
+        for (agent,id) in others {
+            rows.removeAll { $0["agent"] == agent.rawValue }
+            rows.append(["agent":agent.rawValue,"state":"installed","configPath":agent.configPath,"installationID":id.uuidString])
+        }
+        let data = try JSONSerialization.data(withJSONObject:["v":1,"updatedAt":"2030-01-02T00:00:00Z","agents":rows])
         defer { try? FileManager.default.removeItem(at:pending) }
         guard FileManager.default.createFile(atPath:pending.path,contents:data,attributes:[.posixPermissions:0o600]),
               rename(pending.path,url.path) == 0 else { throw BridgeFailure.io }
     }
-    func record(_ callback: String, at: Date, cwd: String = "/example/work", program: String? = "Apple_Terminal",
-                installation override: UUID? = nil, sessionToken: String? = nil) throws {
-        let bytes = try JSONSerialization.data(withJSONObject:["session_id":"example","hook_event_name":callback,"cwd":cwd])
+    func record(_ callback: String, at: Date, agent: BridgeAgent = .claude, session: String = "example",
+                cwd: String = "/example/work", program: String? = "Apple_Terminal", installation override: UUID? = nil,
+                sessionToken: String? = nil) throws {
+        var input: [String:Any] = [agent == .copilot ? "sessionId" : "session_id":session,"cwd":cwd]
+        if agent != .copilot { input["hook_event_name"] = callback }
+        let bytes = try JSONSerialization.data(withJSONObject:input)
         var env = program.map { ["TERM_PROGRAM":$0] } ?? [:]
         env["ITERM_SESSION_ID"] = sessionToken
         env["TERM_SESSION_ID"] = sessionToken
-        let parsed = try BridgeInput.event(agent:.claude,installationID:override ?? installation,callback:callback,input:bytes,
+        let parsed = try BridgeInput.event(agent:agent,installationID:override ?? installation,callback:callback,input:bytes,
                 environment:env,tty:"/dev/ttys991",now:at)
         let item = try #require(parsed)
         try IslandSpool(directory:root).record(item)
@@ -546,6 +553,27 @@ func selectedSpoolKeepsTheStableITermGUIDOnlyUntilTheNextStart() async throws {
     try #require(await eventually {
         let session = await reports.latest?.connections.active[id]
         return session?.prompted == true && session?.terminal == nil
+    })
+    reader.cancel(); await reader.value
+}
+
+@Test("DEV-172: Codex and Copilot hook events join their own agents' sessions")
+func codexAndCopilotEventsJoinTheirOwnAgentsSessions() async throws {
+    let f = try Fixture(); defer { try? FileManager.default.removeItem(at:f.home) }
+    let codex = UUID(), copilot = UUID(), at = Date().addingTimeInterval(-2)
+    try f.publish(f.installation,others:[.codex:codex,.copilot:copilot])
+    // Own session IDs, so swapping the two agents' mappings changes the keys.
+    try f.record("SessionStart",at:at,agent:.codex,session:"codex-example",installation:codex)
+    try f.record("sessionStart",at:at,agent:.copilot,session:"copilot-example",installation:copilot)
+    let spool = try IslandSpool(selectedDirectory:f.root,hostHome:f.home), reports = Reports()
+    let reader = Task {
+        do { try await IslandBridgeFeed.run(spool) { await reports.record($0) } } catch {}
+    }
+    defer { reader.cancel() }
+    let expected: Set = [SessionKey(agent:.codex,nativeID:"codex-example"),SessionKey(agent:.copilot,nativeID:"copilot-example")]
+    try #require(await eventually {
+        guard let active = await reports.latest?.connections.active else { return false }
+        return Set(active.keys) == expected
     })
     reader.cancel(); await reader.value
 }

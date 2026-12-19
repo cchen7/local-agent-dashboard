@@ -2419,3 +2419,73 @@ restarted observation delivered its first snapshot in a median 0.86 ms
 (maximum 3.3 ms, 12 runs) from a synthetic index of 2,000 sessions with 40
 events each, 5 of them running and Connected. That cost doesn't justify
 the rework.
+
+## DEV-172 — Island App cleanup from the 0.2.0 review; tones off the main actor (NFR-I1–I6)
+
+The 0.2.0 review listed small problems in the Island App and its helpers.
+Changed:
+
+- **No Grok row.** Settings › Island no longer shows a fixed "Grok Build —
+  Observe only" row. 0.2.x does not support Grok Build
+  ([release scope](RELEASE-SCOPE.md), DEV-008), so the row named an
+  integration that doesn't exist. Its string is removed from the catalog.
+- **One mapping each.** The feed and the App's integration both use
+  `BridgeAgent.agentKind` in ADIsland instead of their own copies of the
+  mapping. `BridgeInstallRoots.written(by:)` now takes the agents of one
+  action and returns the folders it writes, each once, the dashboard folder
+  first. Settings uses it to ask for folder grants (DEV-161) and to load the
+  saved grants for the preview and for the confirmed action, which each built
+  the list again. A new test records Codex and Copilot hook events, each with
+  its own session ID, and checks that each joins its own agent's session.
+  Before it, only Claude events went through the feed in tests, so a wrong
+  Codex or Copilot mapping went unnoticed.
+- **Enabled agents kept.** The App's integration stores the agents that have
+  a registered installation and updates them with the registrations, instead
+  of building a new set at each of its five uses.
+- **Layout computed once.** The open Island computes the height below its
+  ears once per layout and draws its ears through one helper.
+- **Configured JSON coders.** `BridgeJSON` keeps one configured encoder and
+  one decoder instead of building them for every call. Both are `Sendable`
+  and keep no state between calls.
+- **Volume saved when a drag ends.** The volume slider keeps a draft while it
+  is dragged and saves the volume when the drag ends, so the Island isn't
+  reconfigured for every step of the drag. A change without a drag, from the
+  keyboard or VoiceOver, is saved at once.
+- **Tones off the main actor.** The review said that each tone built a new
+  `AVAudioEngine`. Measured on the development Mac with Bluetooth output
+  (silent buffers, 10–22 runs per measurement), building and connecting an
+  engine took a median 2–3 ms, starting the output a median 51–70 ms (one
+  run 353 ms) and stopping it a median 74–97 ms. An imported sound's
+  `AVAudioPlayer` took a median 30 ms to start. All of this ran on the main
+  actor, and an approval's tone starts just before the Island opens. Tones
+  now play on one private serial queue, in the order the Island asks for
+  them; the main actor only checks the preferences and picks the notes. Each
+  built-in tone still gets a new engine: reusing one would save the 2–3 ms
+  but would then have to follow output-device changes itself, which a new
+  engine does by construction. The output still stops 300 ms after a
+  built-in tone and 2.1 s after an imported sound, so it is idle between
+  tones.
+
+Not changed. The product owner decided after these measurements:
+
+- **The hook callback.** The review suggested that `adb-hook` check its
+  registration first, clean the session journal less often, and skip
+  `ttyname` when no terminal is needed. Measured in-process on a debug build:
+  parsing the input and building the event took 9.6 µs, `ttyname` 0.6 µs,
+  reading the installer status 69 µs, and recording the event 1,009 µs with
+  the journal cleanup and 537 µs without. The recorder must check the
+  registration just before it publishes (DEV-117), so an earlier check adds a
+  second status read to every registered event and saves at most about 10 µs
+  for an unregistered one. The callback must read its input first in any
+  case: an agent writing to a callback that has already exited can get a
+  broken pipe. The cleanup's 0.5 ms and `ttyname`'s 0.6 µs are far inside the
+  50 ms budget for a non-blocking exit.
+- **Fixture code in Release.** Release includes the write, question and plan
+  fixture requests in ADBridgeKit and ADIsland. A package build condition
+  can't remove them: SyntheticQA, which uses them, builds the packages like
+  Release (`-O`, whole-module optimization, only `SWIFT_PACKAGE` defined), so
+  the condition would remove them there too. Real Respond plan approvals also
+  use `IslandPlanFixture.Mode`. A Release App never reads fixture requests:
+  it selects the fixture reader only when `qualifyPermission` is true, which,
+  like the QA question `qaQuestion`, needs `AGENTDASH_SYNTHETIC_ONLY` at
+  compile time. The helpers have no command that writes them.
