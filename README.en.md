@@ -27,4 +27,4 @@ Requires an Apple silicon Mac with macOS 27 or later. The interface is available
 2. On first launch, choose the agents to index and click **Start Indexing**. If your sessions are stored elsewhere, add the folder in **Settings → Sources**.
 3. Optional: install hooks for your CLI agents in **Settings → Island**. If you move the app later, click **Repair** there.
 
-[MIT License](LICENSE) · [Third-party notices](App/Resources/THIRD-PARTY-NOTICES.txt) · [Developer guide](AGENTS.md)
+[MITNC-1.0](LICENSE) · [Third-party components retain their own licenses](App/Resources/THIRD-PARTY-NOTICES.txt) · [Developer guide](AGENTS.md)

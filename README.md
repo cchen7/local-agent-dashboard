@@ -27,4 +27,4 @@
 2. 首次启动时选择要索引的助手，点「开始索引」。会话存放在其他位置的话，到「设置 → 数据源」添加目录。
 3. 可选：在「设置 → 灵动岛」里为命令行助手安装钩子。以后移动应用的位置后，在那里点「修复」。
 
-[MIT 许可](LICENSE) · [第三方许可](App/Resources/THIRD-PARTY-NOTICES.txt) · [开发说明](AGENTS.md)
+[MITNC-1.0](LICENSE) · [第三方组件沿用各自的许可证](App/Resources/THIRD-PARTY-NOTICES.txt) · [开发说明](AGENTS.md)
